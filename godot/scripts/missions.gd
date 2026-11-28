@@ -306,7 +306,8 @@ func _start(id: String) -> void:
 			text = "Roube o esportivo vermelho"
 			timer = -1.0
 		"hit":
-			var base := Vector3(c._center(3), 0.2, c._center(4))
+			# na calçada (antes era o centro do quarteirão = dentro do prédio)
+			var base := _far_sidewalk(p.global_position, 120.0, 300.0)
 			_spawn_target(base, 3)
 			text = "Elimine o alvo (marcado em vermelho)"
 			timer = 180.0
@@ -355,7 +356,8 @@ func _spawn_target(base: Vector3, guards: int) -> void:
 		var t := Cop.new()
 		main.add_child(t)
 		t.setup(rng.randi(), "thug")
-		t.global_position = base + Vector3(cos(k * 2.1) * 3.0, 0.2, sin(k * 2.1) * 3.0)
+		var gp: Vector3 = main.gangs._free_spot(base, 1.8, 4.5) if main.gangs else base + Vector3(cos(k * 2.1) * 3.0, 0, sin(k * 2.1) * 3.0)
+		t.global_position = Vector3(gp.x, base.y + 0.2, gp.z)
 		thugs.append(t)
 	for t in thugs:
 		t.shot_player.connect(main.combat._on_cop_shot)
@@ -578,7 +580,7 @@ func _race_setup() -> void:
 	var kinds := ["super", "sport", "super"]
 	var cols := [Color(0.1, 0.3, 0.9), Color(0.85, 0.1, 0.1), Color(0.1, 0.1, 0.1)]
 	for k in 3:
-		var r := {"cp": 0, "lap": 0, "done": false, "kind": kinds[k], "col": cols[k],
+		var r := {"cp": 0, "lap": 0, "done": false, "kind": kinds[k], "col": cols[k], "name": ["Faísca", "Tubarão", "Sombra"][k], "time": -1.0,
 			"skill": rng.randf_range(1.02, 1.07), "dead_t": 0.0}
 		r.car = _racer_car(r, grid[k + 1][0], grid[k + 1][1])
 		racers.append(r)
@@ -644,8 +646,8 @@ func race_to_checkpoint() -> void:
 			job_car = _rent_car(sp[0], sp[1])
 		elif main.player.vehicle != job_car and main.player.vehicle != null:
 			main.eject_player(Vector3.ZERO)
-		if job_car.has_method("repair") and job_car.get("hp") != null and job_car.hp < 30.0:
-			job_car.repair()
+		if job_car.has_method("repair"):
+			job_car.repair()        # volta ao último ponto sempre consertado
 		_place(job_car, sp[0], sp[1])
 		if main.player.vehicle != job_car:
 			main.player.global_position = job_car.global_position + Vector3(2.5, 0, 0)
@@ -700,7 +702,10 @@ func _draft_tick(dt: float) -> void:
 			rcs.append(r.car)
 	var mine := 0.0
 	for c in rcs:
+		c.set_meta("dr_lead", maxf(0.0, c.get_meta("dr_lead", 0.0) - dt))
+	for c in rcs:
 		var best := 0.0
+		var lead = null
 		var fwd: Vector3 = c.global_transform.basis.z
 		var sp: float = c.linear_velocity.length()
 		if sp > 8.0:
@@ -715,7 +720,13 @@ func _draft_tick(dt: float) -> void:
 					continue
 				if o.linear_velocity.dot(fwd) < 6.0:
 					continue
-				best = maxf(best, 1.0 - (ahead - 3.0) / 19.0 * 0.6)
+				var k := 1.0 - (ahead - 3.0) / 19.0 * 0.6
+				if k > best:
+					best = k
+					lead = o
+		# o rastro aparece no carro DA FRENTE (quem está puxando o vácuo de quem vem atrás)
+		if lead != null and best > 0.05:
+			lead.set_meta("dr_lead", 0.35)
 		# saiu do vácuo: o embalo dura ~2,5 s (dá para ultrapassar) e depois cai devagar
 		if best > 0.05:
 			c.set_meta("dr_hold", 2.5)
@@ -725,10 +736,11 @@ func _draft_tick(dt: float) -> void:
 			c.set_meta("dr_hold", hold)
 			if hold <= 0.0:
 				c.draft = move_toward(c.draft, 0.0, dt * 0.35)
-		_draft_fx(c, best)
 		if c == job_car:
 			mine = c.draft
 	in_draft = mine > 0.2
+	for c in rcs:
+		_draft_fx(c, c.get_meta("dr_lead", 0.0))
 
 var in_draft := false
 
@@ -757,10 +769,10 @@ func _draft_fx(c, cur: float) -> void:
 			m.position = Vector3(sx, 0.55, -hz - 0.5)
 			tr.add_child(m)
 		c.set_meta("dr_fx", tr)
-	var on: bool = cur > 0.05 or c.get_meta("dr_hold", 0.0) > 0.0
+	var on: bool = cur > 0.0
 	tr.visible = on and c.linear_velocity.length() > 8.0
 	if tr.visible:
-		var ln: float = clampf(c.linear_velocity.length() * 0.12, 1.0, 6.0) * clampf(c.draft + 0.2, 0.3, 1.0)
+		var ln: float = clampf(c.linear_velocity.length() * 0.12, 1.0, 6.0)
 		var hz2: float = c.body_size.z * 0.5 if c.get("body_size") != null else 2.2
 		for m in tr.get_children():
 			m.scale = Vector3(1, 1, ln)
@@ -897,6 +909,7 @@ func _race_tick(dt: float, veh) -> void:
 				r.lap += 1
 				if r.lap >= RACE_LAPS:
 					r.done = true
+					r.time = race_t
 					finish_order.append(rc)
 	if veh != job_car:
 		text = "Volte para o carro da corrida!"
@@ -926,7 +939,21 @@ func _race_finish() -> void:
 	var prize: int = [0, 1000, 450, 150, 0][clampi(place, 0, 4)]
 	reward = prize
 	main.hud.banner("%dº LUGAR!" % place, Color(1, 0.85, 0.1) if place == 1 else Color(0.9, 0.9, 0.9), 3.0)
+	# placar: quem já chegou com o tempo real; quem ainda corre, estimado pelo quanto falta
+	var rows: Array = []
+	var total := float(RACE_LAPS * checkpoints.size())
+	rows.append({"name": "VOCÊ", "t": race_t, "est": false, "me": true})
+	for r in racers:
+		if r.done and r.time > 0.0:
+			rows.append({"name": r.name, "t": r.time, "est": false, "me": false})
+		else:
+			var pos: Vector3 = r.car.global_position if is_instance_valid(r.car) else checkpoints[0]
+			var pr: float = maxf(0.2, _race_progress(r.lap, r.cp, pos))
+			rows.append({"name": r.name, "t": race_t * maxf(1.02, total / pr), "est": true, "me": false})
+	rows.sort_custom(func(a, b): return a.t < b.t)
+	var lot: Dictionary = main.city.race_lot
 	_success()
+	main.ui.show_race_results(rows, prize, func(): main.race_reset_world(lot.get("giver", main.player.global_position)))
 
 ## piloto NPC: mira no ponto (antecipando a curva) e reduz antes das esquinas
 func drive_to(c, tgt: Vector3, nxt: Vector3, vmax: float) -> void:

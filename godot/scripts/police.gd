@@ -32,6 +32,9 @@ var knows := true
 var search_pos := Vector3.ZERO
 var last_known := Vector3.ZERO
 const ZONE_R := 75.0
+## zona de busca cresce com o nível de procurado (1★ 85 m … 5★ 185 m)
+func zone_r() -> float:
+	return 60.0 + clampi(main.wanted, 1, 5) * 25.0
 var _sk: Marker3D
 var _sw_t := 0.0
 var army: Array = []        # tanques e caças (5 estrelas)
@@ -81,6 +84,16 @@ func on_crime() -> void:
 	unseen = 0.0
 	seen = true
 
+func _los(a: Vector3, b: Vector3, self_body) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(a, b, 1)
+	var ex: Array = [main.player.get_rid()]
+	if main.player.vehicle:
+		ex.append(main.player.vehicle.get_rid())
+	if self_body is CollisionObject3D:
+		ex.append(self_body.get_rid())
+	q.exclude = ex
+	return main.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
 ## algum policial/viatura vê este ponto?
 func seen_by_cop(pos: Vector3) -> bool:
 	for cp in cops:
@@ -88,6 +101,19 @@ func seen_by_cop(pos: Vector3) -> bool:
 			return true
 	for u in units:
 		if is_instance_valid(u.car) and u.car.global_position.distance_to(pos) < 40.0:
+			return true
+	return false
+
+## há polícia passando perto (patrulha a pé, viatura de patrulha no trânsito, unidades)?
+func cop_near(pos: Vector3, r: float) -> bool:
+	for cp in cops + patrol_cops:
+		if is_instance_valid(cp) and not cp.down and cp.global_position.distance_to(pos) < r:
+			return true
+	for u in units:
+		if is_instance_valid(u.car) and u.car.global_position.distance_to(pos) < r:
+			return true
+	for c in main.cars:
+		if is_instance_valid(c) and c.get("police") == true and not c.get("dead") and c != main.player.vehicle and c.global_position.distance_to(pos) < r:
 			return true
 	return false
 
@@ -116,11 +142,16 @@ func tick(dt: float) -> void:
 		if _sw_t <= 0.0:
 			_sw_t = 7.0
 			var a := rng.randf() * TAU
-			_sk.global_position = search_pos + Vector3(cos(a), 0, sin(a)) * rng.randf_range(0.0, ZONE_R * 0.8)
+			_sk.global_position = search_pos + Vector3(cos(a), 0, sin(a)) * rng.randf_range(0.0, zone_r() * 0.8)
 	var real_p := p
 	if not knows and main.wanted < 5:
 		p = _sk
 		pp = _sk.global_position
+	elif not seen and main.wanted < 5:
+		# sabe quem você é, mas não está te vendo agora: vai até onde te viram por último
+		_sk.global_position = last_known
+		p = _sk
+		pp = last_known
 	# viatura mais próxima (sirene e minimapa)
 	var near = null
 	var nd := 1e9
@@ -320,6 +351,8 @@ func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 						cops.erase(cp)
 				u.out = false
 				c.brake_in = 0.0
+				if "siren_on" in c:
+					c.siren_on = true
 
 ## policial cai da moto: corpo em ragdoll com a velocidade da moto; levanta depois e continua a pé
 func _moto_fall(u: Dictionary, c) -> void:
@@ -354,6 +387,8 @@ func _moto_fall(u: Dictionary, c) -> void:
 func _crew_out(u: Dictionary, s: int) -> void:
 	u.out = true
 	var c = u.car
+	if "siren_on" in c:
+		c.siren_on = false        # desceram: a sirene para (o giroflex também)
 	c.ai_target = null
 	c.throttle = 0.0
 	c.brake_in = 1.0
@@ -439,16 +474,27 @@ func _heli_tick(dt: float, s: int, p: Node3D) -> void:
 		W.tracer(main, from, aim)
 		main.combat._on_cop_shot(9.0 if hitp else 0.0, from)
 
+var _vis_t := 0.0
 func _visibility(dt: float, s: int, pp: Vector3) -> void:
+	# só "vê" com linha de visão livre (parede/prédio no meio = não vê); checado 5×/s
+	_vis_t -= dt
+	if _vis_t > 0.0:
+		return
+	var vdt := 0.2 + maxf(0.0, -_vis_t)
+	_vis_t = 0.2
+	dt = vdt
 	seen = false
 	var sr := 1.0 if knows else 0.7       # procurando: precisa chegar mais perto para reconhecer
+	if main.get("masked") == true:
+		sr *= 0.6                         # de máscara: mais difícil de reconhecer (não impossível)
+	var eye := pp + Vector3(0, 1.3, 0)
 	for u in units:
-		if u.car.global_position.distance_to(pp) < 55.0 * sr:
+		if not seen and u.car.global_position.distance_to(pp) < 55.0 * sr and _los(u.car.global_position + Vector3(0, 1.4, 0), eye, u.car):
 			seen = true
 	for cp in cops:
-		if not cp.down and cp.global_position.distance_to(pp) < 42.0 * sr:
+		if not seen and not cp.down and cp.global_position.distance_to(pp) < 42.0 * sr and _los(cp.global_position + Vector3(0, 1.6, 0), eye, cp):
 			seen = true
-	if heli and is_instance_valid(heli) and not heli.dead and heli.global_position.distance_to(pp) < (95.0 if s >= 5 else 60.0) * sr:
+	if not seen and heli and is_instance_valid(heli) and not heli.dead and heli.global_position.distance_to(pp) < (95.0 if s >= 5 else 60.0) * sr and _los(heli.global_position - Vector3(0, 1.5, 0), eye, heli):
 		seen = true
 	if s >= 5:
 		seen = true      # nível máximo: o exército não desiste (só acaba morrendo)
@@ -465,8 +511,9 @@ func _visibility(dt: float, s: int, pp: Vector3) -> void:
 			search_pos = last_known
 			_sw_t = 0.0
 		# fora da zona amarela as estrelas caem mais rápido
-		var out_zone: bool = not knows and pp.distance_to(search_pos) > ZONE_R
-		if unseen > (7.0 + s * 2.0) * (0.5 if out_zone else 1.0):
+		var out_zone: bool = not knows and pp.distance_to(search_pos) > zone_r()
+		# fuga mais difícil: cada estrela leva bem mais tempo para cair (1★ ~32 s na zona amarela)
+		if unseen > (22.0 + s * 10.0) * (0.6 if out_zone else 1.0):
 			unseen = 0.0
 			main.wanted -= 1
 			main.heat = main.HEAT[main.wanted]

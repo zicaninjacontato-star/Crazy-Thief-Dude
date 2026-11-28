@@ -437,6 +437,18 @@ func show_mission_offer(title: String, desc: String, opts: Array) -> void:
 		_btn(box, o[0], func(): _close(); cb.call(), o[1])
 	_btn(box, "AGORA NÃO", _close)
 
+## placar do racha: posição, nome e tempo de cada um; CONTINUAR reinicia o mundo no estacionamento
+func show_race_results(rows: Array, prize: int, done: Callable) -> void:
+	var box := _open("RESULTADO DO RACHA")
+	for i in rows.size():
+		var r: Dictionary = rows[i]
+		var t: float = r.t
+		var ts := "%d:%04.1f" % [int(t) / 60, fmod(t, 60.0)]
+		var l := _info(box, "%dº   %s   %s%s" % [i + 1, r.name, "~" if r.est else "", ts], Color(1, 0.85, 0.2) if r.me else Color(0.92, 0.92, 0.92))
+		l.add_theme_font_size_override("font_size", 34)
+	_info(box, "Prêmio: $%d" % prize if prize > 0 else "Sem prêmio desta vez", Color(0.5, 1.0, 0.5) if prize > 0 else Color(0.7, 0.7, 0.7))
+	_btn(box, "CONTINUAR", func(): _close(); done.call())
+
 ## menu do racha: voltar ao último ponto, recomeçar ou desistir
 func show_race_menu() -> void:
 	var box := _open("RACHA")
@@ -505,6 +517,7 @@ func show_settings(back: Callable) -> void:
 	_btn(box, "Sangue: %s" % _on(settings.blood), func(): settings.blood = not settings.blood; _apply(); show_settings(back))
 	_btn(box, "Gore (membros arrancados): %s" % _on(settings.gore), func(): settings.gore = not settings.gore; _apply(); show_settings(back))
 	_btn(box, "Qualidade gráfica: %s" % QUAL[settings.quality], func(): settings.quality = (settings.quality + 1) % 3; _apply(); show_settings(back))
+	_btn(box, "Renderização (distância): %s" % ["Baixa (neblina perto)", "Média", "Alta (sem neblina)"][clampi(int(settings.get("render", 1)), 0, 2)], func(): settings.render = (clampi(int(settings.get("render", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
 	_btn(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
 	_btn(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
 	_btn(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
@@ -520,6 +533,8 @@ var _hed_drive := false
 func open_hud_editor(back: Callable) -> void:
 	_close()
 	_hed_back = back
+	_hed_mode = 0
+	_hed_drive = false
 	get_tree().paused = true
 	var h = main.hud
 	h.edit_mode = true
@@ -545,30 +560,38 @@ func open_hud_editor(back: Callable) -> void:
 		b.add_theme_font_size_override("font_size", 20)
 		b.pressed.connect(cb)
 		row.add_child(b)
-	mk.call("A pé / Dirigindo", func(): _hed_drive = not _hed_drive; _hed_flags())
+	mk.call("A pé / Dirigindo / Nadando", func(): _hed_mode = (_hed_mode + 1) % 3; _hed_drive = _hed_mode == 1; _hed_flags())
 	mk.call("  −  ", func(): h.edit_scale(0.9))
 	mk.call("  +  ", func(): h.edit_scale(1.1))
-	var tb := Button.new()
-	tb.text = "Transparência %d%%" % int(round((1.0 - h.hud_alpha) * 100.0))
-	tb.custom_minimum_size = Vector2(0, 54)
-	tb.add_theme_font_size_override("font_size", 20)
-	tb.pressed.connect(func():
-		h.hud_alpha = 1.0 if h.hud_alpha <= 0.45 else h.hud_alpha - 0.15
-		h.root.modulate.a = h.hud_alpha
-		tb.text = "Transparência %d%%" % int(round((1.0 - h.hud_alpha) * 100.0)))
-	row.add_child(tb)
-	mk.call("Restaurar", func(): h.layout_ovr = {}; h.hud_alpha = 1.0; h.root.modulate.a = 1.0; h.root.queue_redraw())
+	# transparência separada: botões, minimapa e textos (0% … 100%, um toque = +15%)
+	for g in [["Botões", "hud_alpha"], ["Minimapa", "mm_alpha"], ["Textos", "txt_alpha"]]:
+		var tb := Button.new()
+		var nm: String = g[0]
+		var key: String = g[1]
+		tb.text = "%s %d%%" % [nm, int(round((1.0 - float(h.get(key))) * 100.0))]
+		tb.custom_minimum_size = Vector2(0, 54)
+		tb.add_theme_font_size_override("font_size", 18)
+		tb.pressed.connect(func():
+			var tr: float = 1.0 - float(h.get(key))
+			tr = 0.0 if tr >= 0.99 else minf(1.0, tr + 0.15)
+			if tr > 0.89:
+				tr = 1.0
+			h.set(key, 1.0 - tr)
+			tb.text = "%s %d%%" % [nm, int(round(tr * 100.0))])
+		row.add_child(tb)
+	mk.call("Restaurar", func(): h.layout_ovr = {}; h.hud_alpha = 1.0; h.mm_alpha = 1.0; h.txt_alpha = 1.0; h.root.queue_redraw())
 	mk.call("SALVAR", func(): _hed_close(true))
 	mk.call("Cancelar", func(): _hed_close(false))
 	p.position = Vector2(s.x * 0.5 - 430, 8)
 	_hed = p
-	_hed_saved = [h.layout_ovr.duplicate(true), h.hud_alpha]
+	_hed_saved = [h.layout_ovr.duplicate(true), h.hud_alpha, h.mm_alpha, h.txt_alpha]
 	await get_tree().process_frame
 	if is_instance_valid(p):
 		p.position.x = s.x * 0.5 - p.size.x * 0.5
 		h.edit_block = Rect2(p.position, p.size)
 
 var _hed_saved := []
+var _hed_mode := 0
 ## mostra todos os botões possíveis do modo escolhido (a pé ou dirigindo) para poder arrumar
 func _hed_flags() -> void:
 	var h = main.hud
@@ -578,8 +601,9 @@ func _hed_flags() -> void:
 	h.siren_avail = _hed_drive
 	h.rob_avail = not _hed_drive
 	h.hostage_on = false
-	h.swim_mode = false
+	h.swim_mode = _hed_mode == 2         # nadando: MERGULHAR e SUBIR aparecem para arrumar
 	h.shop_label = "LOJA"
+	h.mask_avail = not _hed_drive
 	h.root.queue_redraw()
 
 func _hed_close(save: bool) -> void:
@@ -587,11 +611,14 @@ func _hed_close(save: bool) -> void:
 	if save:
 		settings["hud_layout"] = h.layout_ovr.duplicate(true)
 		settings["hud_alpha"] = h.hud_alpha
+		settings["hud_alpha_mm"] = h.mm_alpha
+		settings["hud_alpha_txt"] = h.txt_alpha
 		_apply()
 	else:
 		h.layout_ovr = _hed_saved[0]
 		h.hud_alpha = _hed_saved[1]
-		h.root.modulate.a = h.hud_alpha
+		h.mm_alpha = _hed_saved[2]
+		h.txt_alpha = _hed_saved[3]
 	h.edit_mode = false
 	h.edit_sel = ""
 	h.edit_block = Rect2()
@@ -604,6 +631,52 @@ func _hed_close(save: bool) -> void:
 
 func _on(v: bool) -> String:
 	return "LIGADO" if v else "DESLIGADO"
+
+## quiosque MERGULHO & PRAIA: roupa de praia, roupa de mergulho (fôlego ~4×), arpão e flechas
+func show_beach_shop() -> void:
+	var box := _open("MERGULHO & PRAIA")
+	var p = main.player
+	var c = main.combat
+	var st: String = str(p.outfit.get("style", ""))
+	_info(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4))
+	var wear := func(style: String, price: int) -> void:
+		if p.outfit.get("bought_" + style, false):
+			price = 0
+		if main.money < price:
+			main._msg("Dinheiro insuficiente", true)
+			return
+		main.money -= price
+		p.outfit["bought_" + style] = true
+		p.outfit.style = style
+		p.rebuild_body()
+		c._equip()
+		main.audio.play("cash")
+		save_game()
+		show_beach_shop()
+	_btn(box, ("USAR roupa de praia" if p.outfit.get("bought_beach", false) else "Roupa de praia (short e chinelo) · $150") + (" ✓" if st == "beach" else ""), func(): wear.call("beach", 150))
+	_btn(box, ("USAR roupa de mergulho" if p.outfit.get("bought_dive", false) else "Roupa de mergulho (fôlego ~4× maior) · $800") + (" ✓" if st == "dive" else ""), func(): wear.call("dive", 800))
+	if st != "":
+		_btn(box, "Voltar à roupa normal", func(): p.outfit.style = ""; p.rebuild_body(); c._equip(); save_game(); show_beach_shop())
+	var has_h: bool = c.owned.get("harpoon", false)
+	_btn(box, "Arpão (só funciona debaixo d'água) · $1200" if not has_h else "Arpão ✓ (comprado)", func():
+		if main.money < 1200:
+			main._msg("Dinheiro insuficiente", true)
+			return
+		main.money -= 1200
+		c.owned["harpoon"] = true
+		c.add_ammo("harpoon", 10)
+		main.audio.play("cash")
+		save_game()
+		show_beach_shop(), not has_h)
+	_btn(box, "10 flechas de arpão · $80", func():
+		if main.money < 80:
+			main._msg("Dinheiro insuficiente", true)
+			return
+		main.money -= 80
+		c.add_ammo("harpoon", 10)
+		main.audio.play("cash")
+		show_beach_shop(), has_h)
+	_btn(box, "SAIR", _close)
 
 func show_shop(kind: String) -> void:
 	if kind == "clothes":
@@ -653,7 +726,9 @@ const PANTS := ["1f2945", "141416", "4a4f57", "6b5a3e", "2f4a2a", "e8e4da"]
 const JACKETS := ["", "141416", "5a3a22", "263a5c", "7a1a1a", "3d4a2f", "b8b8b4"]
 const HATC := ["1a1a1f", "a3141a", "1d4fa8", "e8e4da", "2f4a2a", "e0a020"]
 const HAIRS := ["291a0f", "0d0d0d", "6b4a2a", "c9a25a", "8a8a8a", "9a3a1a"]
-const CPRICE := {"shirt": 60, "pants": 80, "jacket": 220, "hat": 50, "hat_c": 0, "glasses": 40, "hair": 30}
+const CPRICE := {"shirt": 60, "pants": 80, "jacket": 220, "hat": 50, "hat_c": 0, "glasses": 40, "hair": 30,
+	"top": 40, "jk": 90, "legs": 30, "shoes": 70, "shoe_c": 20, "mask": 120}
+const SHOEC := ["141416", "f2f2f0", "a3141a", "1d4fa8", "6b4a2a", "e0a020", "3d4a2f"]
 var _orig_outfit := {}
 var _cam_saved := Transform3D()
 
@@ -681,7 +756,7 @@ func _outfit_cost() -> int:
 	var o: Dictionary = main.player.outfit
 	var t := 0
 	for k in CPRICE:
-		if str(o[k]) != str(_orig_outfit[k]):
+		if str(o.get(k, "")) != str(_orig_outfit.get(k, "")):
 			t += CPRICE[k]
 	if str(o.hat_c) != str(_orig_outfit.hat_c) and int(o.hat) != 0 and str(o.hat) == str(_orig_outfit.hat):
 		t += CPRICE.hat
@@ -690,6 +765,8 @@ func _outfit_cost() -> int:
 func _set_outfit(k: String, v) -> void:
 	var p = main.player
 	p.outfit[k] = v
+	if k == "mask":
+		p.outfit.mask_on = true
 	p.rebuild_body()
 	main.combat._equip()
 	_clothes_cam()
@@ -712,7 +789,7 @@ func _swatches(box: Container, title: String, key: String, list: Array) -> void:
 			b.text = "✕"
 		else:
 			st.bg_color = Color.html(hx)
-		if str(main.player.outfit[key]) == hx:
+		if str(main.player.outfit.get(key, "")) == hx:
 			st.border_color = Color(1, 0.85, 0.2)
 			st.set_border_width_all(4)
 		for sn in ["normal", "hover", "pressed"]:
@@ -722,14 +799,16 @@ func _swatches(box: Container, title: String, key: String, list: Array) -> void:
 
 func _opts(box: Container, title: String, key: String, names: Array, values: Array) -> void:
 	_info(box, title, Color(0.95, 0.85, 0.5))
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var row := HFlowContainer.new()
+	row.alignment = FlowContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("h_separation", 6)
+	row.add_theme_constant_override("v_separation", 6)
 	box.add_child(row)
 	for i in names.size():
 		var b := Button.new()
 		b.text = names[i]
 		b.toggle_mode = true
-		b.button_pressed = str(main.player.outfit[key]) == str(values[i])
+		b.button_pressed = str(main.player.outfit.get(key, "")) == str(values[i])
 		b.custom_minimum_size = Vector2(120, 46)
 		b.add_theme_font_size_override("font_size", 20)
 		var v = values[i]
@@ -740,13 +819,25 @@ func _show_clothes() -> void:
 	var box := _open("LOJA DE ROUPAS", true)
 	var cost := _outfit_cost()
 	_info(box, "Dinheiro: $%d · Total: $%d" % [main.money, cost], Color(0.4, 1, 0.4) if main.money >= cost else Color(1, 0.4, 0.4))
-	_swatches(box, "Camiseta ($%d)" % CPRICE.shirt, "shirt", SHIRTS)
-	_swatches(box, "Calça ($%d)" % CPRICE.pants, "pants", PANTS)
+	var o: Dictionary = main.player.outfit
+	if str(o.get("style", "")) != "":
+		_btn(box, "Tirar a roupa de praia/mergulho", func(): _set_outfit("style", ""))
+	_opts(box, "Parte de cima ($%d)" % CPRICE.top, "top", ["Camiseta", "Regata", "Blusa", "Moletom", "Polo"], [0, 1, 2, 3, 4])
+	_swatches(box, "Cor da parte de cima ($%d)" % CPRICE.shirt, "shirt", SHIRTS)
 	_swatches(box, "Jaqueta ($%d)" % CPRICE.jacket, "jacket", JACKETS)
-	_opts(box, "Chapéu ($%d)" % CPRICE.hat, "hat", ["Nenhum", "Boné", "Touca"], [0, 1, 2])
-	if int(main.player.outfit.hat) != 0:
+	if str(o.jacket) != "":
+		_opts(box, "Modelo da jaqueta ($%d)" % CPRICE.jk, "jk", ["Aberta", "Colete", "Fechada"], [0, 1, 2])
+	_opts(box, "Pernas ($%d)" % CPRICE.legs, "legs", ["Calça", "Bermuda"], [0, 1])
+	_swatches(box, "Cor da calça/bermuda ($%d)" % CPRICE.pants, "pants", PANTS)
+	_opts(box, "Calçado ($%d)" % CPRICE.shoes, "shoes", ["Tênis", "Bota", "Chinelo", "Sapato"], [0, 1, 2, 3])
+	_swatches(box, "Cor do calçado ($%d)" % CPRICE.shoe_c, "shoe_c", SHOEC)
+	_opts(box, "Chapéu ($%d)" % CPRICE.hat, "hat", ["Nenhum", "Boné", "Touca", "Boné p/ trás", "Chapéu"], [0, 1, 2, 3, 4])
+	if int(o.hat) != 0:
 		_swatches(box, "Cor do chapéu", "hat_c", HATC)
-	_opts(box, "Óculos escuros ($%d)" % CPRICE.glasses, "glasses", ["Sem", "Com"], [false, true])
+	_opts(box, "Óculos ($%d)" % CPRICE.glasses, "glasses", ["Sem", "Escuros", "Redondos", "Aviador"], [0, 1, 2, 3])
+	_opts(box, "Máscara ($%d)" % CPRICE.mask, "mask", ["Nenhuma", "Balaclava", "Bandana", "Caveira", "Cirúrgica"], [0, 1, 2, 3, 4])
+	if int(o.mask) > 0:
+		_info(box, "De máscara a polícia demora mais para te reconhecer (botão da máscara no topo põe/tira).", Color(0.7, 0.8, 0.9))
 	_swatches(box, "Cabelo ($%d)" % CPRICE.hair, "hair", HAIRS)
 	var buy := _btn(box, "COMPRAR ($%d)" % cost, _clothes_buy, cost > 0 and main.money >= cost)
 	buy.custom_minimum_size.x = 420

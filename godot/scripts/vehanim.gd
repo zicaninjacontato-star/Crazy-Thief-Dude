@@ -195,7 +195,7 @@ func tick(dt: float) -> void:
 				_from = seated.position
 				_to = _local_door(car)
 				if _kind(car) == "boat":
-					_to.y = seated.position.y
+					_to = Vector3(0.0, seated.position.y + 0.2, -car.body_size.z * 0.28)   # fica em pé no barco
 				_go("x_out", 0.5 if _kind(car) not in ["plane", "heli"] else 0.75)
 		"x_out":
 			var e2 := k * k * (3.0 - 2.0 * k)
@@ -207,7 +207,13 @@ func tick(dt: float) -> void:
 				seated.sitting = false
 				seated.animate(0.1, 0.0)
 			if t >= dur:
-				main.finish_exit(car, car.door_world())
+				if _kind(car) == "boat" and car.get("subkind") != "jetski":
+					# sair do barco = ficar em pé no convés (não pula mais na água)
+					var deck: Vector3 = main.boat_deck(car)
+					main.finish_exit(car, deck)
+					main.player.start_ride(car, deck)
+				else:
+					main.finish_exit(car, car.door_world())
 				_go("x_close", 0.3 if _has_door(car) else 0.01)
 		"x_close":
 			car.set_door(1.0 - k)

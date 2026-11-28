@@ -64,12 +64,12 @@ func _equip() -> void:
 		p.body.gun_kind = weapon
 
 ## pente: balas carregadas na arma (o total fica em 'ammo'); acabou o pente = recarrega
-const MAG := {"pistol": 12, "smg": 30, "shotgun": 6, "rifle": 30, "sniper": 5, "rpg": 1}
-const RELOAD := {"pistol": 1.2, "smg": 1.6, "shotgun": 2.2, "rifle": 1.8, "sniper": 2.4, "rpg": 2.6}
+const MAG := {"pistol": 12, "smg": 30, "shotgun": 6, "rifle": 30, "sniper": 5, "rpg": 1, "harpoon": 1}
+const RELOAD := {"pistol": 1.2, "smg": 1.6, "shotgun": 2.2, "rifle": 1.8, "sniper": 2.4, "rpg": 2.6, "harpoon": 1.3}
 var clip := {}
 ## munição máxima que dá para carregar (nada de munição infinita) e recuo de cada arma
-const MAX_AMMO := {"pistol": 120, "smg": 300, "shotgun": 48, "rifle": 270, "sniper": 30, "rpg": 8, "grenade": 10}
-const RECOIL := {"pistol": 0.3, "smg": 0.38, "shotgun": 0.85, "rifle": 0.45, "sniper": 0.95, "rpg": 1.0, "grenade": 0.0}
+const MAX_AMMO := {"pistol": 120, "smg": 300, "shotgun": 48, "rifle": 270, "sniper": 30, "rpg": 8, "grenade": 10, "harpoon": 30}
+const RECOIL := {"pistol": 0.3, "smg": 0.38, "shotgun": 0.85, "rifle": 0.45, "sniper": 0.95, "rpg": 1.0, "grenade": 0.0, "harpoon": 0.2}
 
 func add_ammo(w: String, n: int) -> int:
 	var before: int = ammo.get(w, 0)
@@ -185,7 +185,8 @@ func _process(dt: float) -> void:
 	else:
 		_vy = p.velocity.y
 	pending_shot -= dt
-	if (fire_held or pending_shot > 0.0) and cool <= 0.0 and not p.swimming and carrying == null:
+	# nadando só o arpão funciona (e só debaixo d'água/na água)
+	if (fire_held or pending_shot > 0.0) and cool <= 0.0 and (not p.swimming or weapon == "harpoon") and carrying == null:
 		var auto: bool = W.DATA[weapon].auto
 		pending_shot = 0.0
 		if weapon != "fist":
@@ -202,6 +203,10 @@ func _aim_ray() -> Array:
 	return [cam.project_ray_origin(c), cam.project_ray_normal(c)]
 
 func shoot() -> void:
+	if carrying:
+		drop_body(true)     # carregando um corpo: o botão de ataque arremessa
+		cool = 0.6
+		return
 	var p = main.player
 	var d: Dictionary = W.DATA[weapon]
 	cool = d.rate
@@ -211,6 +216,10 @@ func shoot() -> void:
 		return
 	if ammo.get(weapon, 0) <= 0:
 		cycle()
+		return
+	if weapon == "harpoon" and not p.swimming:
+		main._msg("O arpão só funciona dentro d'água", true)
+		cool = 0.6
 		return
 	if reload_t > 0.0:
 		return
@@ -228,14 +237,22 @@ func shoot() -> void:
 	if d.get("throw", false):
 		_throw_grenade(fwd)
 		return
+	if weapon == "harpoon":
+		_harpoon()
+		return
 	var muzzle: Vector3 = p.global_position + Vector3(0, 1.38, 0)
 	var dir := fwd
 	var t = null
 	var ray := _aim_ray()
+	var aim_who = null
+	var aim_zone := "torso"
+	var aim_pt := Vector3.ZERO
 	if aim:
 		# mira manual: o ponto sob a retícula
 		var hit := _ray_hit(ray[0], ray[1], d.range + 10.0)
-		var aim_pt: Vector3 = hit.pos
+		aim_pt = hit.pos
+		aim_who = hit.who
+		aim_zone = hit.get("zone", "torso")
 		dir = (aim_pt - muzzle).normalized()
 		_face(aim_pt)
 	else:
@@ -253,6 +270,16 @@ func shoot() -> void:
 	for k in pellets:
 		var sd: Vector3 = (dir + Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 0.5), rng.randf_range(-1, 1)) * d.spread).normalized()
 		var end: Vector3
+		# retícula em cima de alguém (ex.: policial num telhado mais alto): vale se a arma enxerga
+		# o ponto mirado ou a cabeça dele (antes o raio da arma batia na mureta e nunca acertava)
+		if aim and aim_who != null and is_instance_valid(aim_who) and not aim_who.down:
+			var head_pt: Vector3 = aim_who.global_position + Vector3(0, 1.62, 0)
+			var vis_aim := _los(muzzle, aim_pt)
+			if vis_aim or _los(muzzle, head_pt):
+				if rng.randf() < (0.97 if pellets == 1 else 0.7):
+					_damage(aim_who, d.dmg, sd, aim_zone if vis_aim else "head")
+					W.tracer(main, tip, aim_pt if vis_aim else head_pt)
+					continue
 		if t != null and not aim:
 			if rng.randf() < (0.9 if pellets == 1 else 0.6):
 				end = t.global_position + Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.9, 1.5), rng.randf_range(-0.2, 0.2))
@@ -294,6 +321,57 @@ func shoot() -> void:
 		main._add_wanted(1)
 	if ammo[weapon] <= 0:
 		cycle()
+
+## arpão: única arma debaixo d'água. Acerta tubarão, moreias/barracudas e espanta a baleia
+func _harpoon() -> void:
+	var p = main.player
+	var ray := _aim_ray()
+	var from: Vector3 = p.global_position + Vector3(0, 1.1, 0)
+	var dir: Vector3 = ray[1]
+	var best = null
+	var bt := 26.0
+	var cands: Array = []
+	if main.islets:
+		cands += main.islets.alive_animals()
+	if main.shark and is_instance_valid(main.shark):
+		cands.append(main.shark)
+	if main.sea and main.sea.whale and is_instance_valid(main.sea.whale):
+		cands.append(main.sea.whale)
+	for c in cands:
+		var rel: Vector3 = c.global_position - from
+		var t := rel.dot(dir)
+		if t < 0.5 or t > bt:
+			continue
+		var rad := 1.3 if c == main.shark else (4.5 if main.sea and c == main.sea.whale else 0.9)
+		if (from + dir * t).distance_to(c.global_position) < rad + t * 0.05:
+			bt = t
+			best = c
+	var end := from + dir * bt
+	W.tracer(main, from + dir * 0.6, end)
+	main.audio.play("shot_pistol" if main.audio.sounds.has("shot_pistol") else "shot", from, -8.0)
+	if best == null:
+		return
+	FX.blood_burst(main, end, -dir, 18)
+	if best == main.shark:
+		main.shark_hp -= 140.0
+		main.shark_cd = maxf(main.shark_cd, 1.5)
+		if main.shark_hp <= 0.0:
+			main.kill_shark()
+	elif main.sea and best == main.sea.whale:
+		main.sea.whale_cd = 60.0
+		main.sea.whale.queue_free()
+		main.sea.whale = null
+		main._msg("A baleia fugiu!", true)
+	else:
+		best.damage(140.0, dir, false)
+
+func _los(a: Vector3, b: Vector3) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(a, b, 1)
+	q.exclude = [main.player.get_rid()]
+	if main.player.vehicle:
+		q.exclude.append(main.player.vehicle.get_rid())
+	var r := main.get_world_3d().direct_space_state.intersect_ray(q)
+	return r.is_empty() or a.distance_to(r.position) > a.distance_to(b) - 0.35
 
 ## pneus e motoristas na linha do tiro (antes do primeiro obstáculo)
 func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float) -> Dictionary:
@@ -347,7 +425,7 @@ func _ray_hit(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	var who = null
 	var head := false
 	var zone := "torso"
-	for c in main.peds + cops + main.missions.hostiles():
+	for c in main.peds + cops + main.missions.hostiles() + (main.islets.alive_animals().filter(func(a): return not a.water) if main.islets else []):
 		if not is_instance_valid(c) or c.down:
 			continue
 		var base: Vector3 = c.global_position
@@ -577,7 +655,7 @@ func _target(fwd: Vector3, rng_max: float, cone: float):
 	var p = main.player
 	var best = null
 	var bs := 1e9
-	var cands: Array = main.peds + cops + main.missions.hostiles()
+	var cands: Array = main.peds + cops + main.missions.hostiles() + (main.islets.alive_animals().filter(func(a): return not a.water) if main.islets else [])
 	for c in cands:
 		if not is_instance_valid(c) or c.down:
 			continue
@@ -596,6 +674,9 @@ func _target(fwd: Vector3, rng_max: float, cone: float):
 	return best
 
 func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
+	if t.get("is_animal") == true:
+		t.damage(dmg, dir, main.gore)       # animal: sem estrela
+		return
 	var was_cop: bool = t in cops
 	var hostile: bool = t in main.missions.hostiles()
 	if t.get("body") and t.body.has_method("add_wound") and dmg >= 8.0:
@@ -622,17 +703,41 @@ func drop_cash(pos: Vector3) -> void:
 	mi.global_position = Vector3(pos.x, pos.y + 0.3, pos.z)
 	cash.append({"n": mi, "v": rng.randi_range(8, 60), "t": 0.0, "y": pos.y + 0.3})
 
+## NPC armado morto larga a arma com munição (pega passando por cima)
+func drop_gun(pos: Vector3, w: String) -> void:
+	if not W.DATA.has(w) or w == "fist":
+		return
+	var g: Node3D = W.gun_mesh(w)
+	var holder := Node3D.new()
+	holder.add_child(g)
+	g.rotation = Vector3(0, 0, PI * 0.5)
+	main.add_child(holder)
+	holder.add_to_group("tmp")
+	var gy: float = main.ground_at(pos + Vector3(0.6, 0, 0.3), [], 0.6) + 0.15
+	holder.global_position = Vector3(pos.x + 0.6, gy, pos.z + 0.3)
+	var am: int = {"pistol": 24, "smg": 60, "shotgun": 10, "rifle": 45, "sniper": 5}.get(w, 12)
+	cash.append({"n": holder, "v": 0, "w": w, "a": am, "t": 0.0, "y": gy})
+
 func _cash_tick() -> void:
 	var p = main.player
 	for c in cash.duplicate():
-		var n: MeshInstance3D = c.n
+		var n: Node3D = c.n
+		if not is_instance_valid(n):
+			cash.erase(c)
+			continue
 		c.t += get_process_delta_time()
 		n.rotation.y += get_process_delta_time() * 2.5
 		n.position.y = c.y + sin(c.t * 3.0) * 0.08
 		if p.vehicle == null and not dead and n.global_position.distance_to(p.global_position + Vector3(0, 0.4, 0)) < 1.4:
-			main.money += c.v
-			main._msg("+$%d" % c.v)
-			main.audio.play("cash")
+			if c.has("w"):
+				owned[c.w] = true
+				var got: int = add_ammo(c.w, c.a)
+				main._msg("+%s (%d)" % [W.DATA[c.w].name, got], true)
+				main.audio.play("reload", null, -4.0) if main.audio.sounds.has("reload") else main.audio.play("cash")
+			else:
+				main.money += c.v
+				main._msg("+$%d" % c.v)
+				main.audio.play("cash")
 			n.queue_free()
 			cash.erase(c)
 		elif c.t > 45.0:
@@ -668,6 +773,8 @@ var _down_total := 0.0
 var force_dead := false
 var carrying: Node3D = null     # corpo no ombro
 var carry_cols := []
+var carry_ex := {}
+var carry_wounds: Array = []
 
 func knockdown(impulse: Vector3, dur := 2.4) -> void:
 	var p = main.player
@@ -800,6 +907,9 @@ func pick_body(ped) -> void:
 	if carrying or ped == null or not is_instance_valid(ped) or not ped.down:
 		return
 	carry_cols = ped._cols.duplicate()
+	# mesmo corpo de antes: roupa de praia e ferimentos (antes virava "outra pessoa" ao pegar/soltar)
+	carry_ex = {"beach": ped.beach}
+	carry_wounds = ped.body.wound_data.duplicate() if ped.body else []
 	for part in ped.body.parts:
 		if is_instance_valid(part):
 			part.queue_free()
@@ -810,7 +920,7 @@ func pick_body(ped) -> void:
 func _make_carried() -> void:
 	var p = main.player
 	var h = preload("res://scripts/humanoid.gd").new()
-	h.build(carry_cols[0], carry_cols[1], carry_cols[2], carry_cols[3])
+	h.build(carry_cols[0], carry_cols[1], carry_cols[2], carry_cols[3], carry_ex)
 	h.pose = "carried"
 	p.body.bones.chest.add_child(h)
 	h.scale = Vector3.ONE * 0.95
@@ -822,8 +932,8 @@ func _make_carried() -> void:
 	weapon = "fist"
 	_equip()
 
-## solta o corpo no chão (ragdoll)
-func drop_body() -> void:
+## solta o corpo no chão (ragdoll); throw = arremessa para a frente (botão de ataque carregando)
+func drop_body(throw := false) -> void:
 	if carrying == null:
 		return
 	var p = main.player
@@ -837,12 +947,20 @@ func drop_body() -> void:
 	main.add_child(d)
 	d.setup([pos, pos, pos, pos], 0, rng)
 	d._cols = carry_cols.duplicate()
+	d.beach = carry_ex.get("beach", false)
 	d.body.queue_free()
 	d._make_body()
+	d.body.apply_wounds(carry_wounds)
 	d.global_position = Vector3(pos.x, p.global_position.y, pos.z)
 	main.peds.append(d)
 	d.down = true
-	d.body.ragdoll(Vector3(0, -1, 0), null, false)
+	var fwd := Vector3(sin(main.cam_yaw + PI), 0, cos(main.cam_yaw + PI))
+	if p.body:
+		fwd = Vector3(sin(p.body.rotation.y), 0, cos(p.body.rotation.y))
+	if throw:
+		d.global_position = Vector3(pos.x, p.global_position.y + 0.4, pos.z) + fwd * 0.6
+		main.audio.play("hit", pos, -4.0)
+	d.body.ragdoll(fwd * 7.5 + Vector3(0, 3.2, 0) if throw else Vector3(0, -1, 0), main.player, false)
 	d._rag = d.body.parts
 
 ## põe o corpo carregado no porta-malas (ou tira de lá)
@@ -851,11 +969,23 @@ func trunk_action(car) -> void:
 		carrying.queue_free()
 		carrying = null
 		main.player.body.pose = ""
+		var lst: Array = car.get_meta("bodies", [])
+		lst.append([carry_cols.duplicate(), carry_ex.duplicate(), carry_wounds.duplicate()])
+		car.set_meta("bodies", lst)
 		car.cargo += 1
 		main._msg("Corpo no porta-malas (%d)" % car.cargo)
 	elif car.cargo > 0:
 		car.cargo -= 1
-		carry_cols = [Color(0.5, 0.5, 0.5), Color(0.15, 0.16, 0.2), Color(0.78, 0.56, 0.38), Color(0.1, 0.07, 0.05)]
+		var lst: Array = car.get_meta("bodies", [])
+		if lst.size() > 0:
+			var bd: Array = lst.pop_back()
+			carry_cols = bd[0]
+			carry_ex = bd[1]
+			carry_wounds = bd[2]
+		else:
+			carry_cols = [Color(0.5, 0.5, 0.5), Color(0.15, 0.16, 0.2), Color(0.78, 0.56, 0.38), Color(0.1, 0.07, 0.05)]
+			carry_ex = {}
+			carry_wounds = []
 		_make_carried()
 
 ## volta o jogador ao normal em pé em "pos": sem ragdoll, vivo, fora do veículo, com colisão.

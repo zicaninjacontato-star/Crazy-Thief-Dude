@@ -238,7 +238,7 @@ func _ground() -> void:
 		var bx := BoxShape3D.new()
 		bx.size = Vector3(r.size.x + 8.0, 20.0, r.size.y)
 		cs.shape = bx
-		cs.position = Vector3(r.get_center().x + (4.0 if r.end.x >= W2.SHORE_X else 0.0), -10.0, r.get_center().y)
+		cs.position = Vector3(r.get_center().x + (4.0 if W2.beach_rect(r) else 0.0), -10.0, r.get_center().y)
 		body.add_child(cs)
 
 func _block(cx: float, cz: float) -> void:
@@ -1515,6 +1515,7 @@ func _hospital(cx: float, cz: float) -> void:
 # ---------------------------------------------------------------- ponto de encontro da corrida
 ## Estacionamento ao norte (longe do hospital), com carros tunados e gente conversando
 var race_lot := {}
+var bridges: Array = []       # [início, fim, altura] (rotas de carros que atravessam)
 func _race_lot() -> void:
 	var c := Vector3(-160.0, 0.0, 262.0)
 	_box(Vector3(60.0, 0.08, 40.0), c + Vector3(0, 0.04, 0), M.asphalt(), true)
@@ -2013,7 +2014,7 @@ func _districts() -> void:
 		var xx: float = street[1]
 		while xx < street[2]:
 			var near_cross := false
-			for cxr in [-96.0, 96.0, 224.0]:
+			for cxr in [-96.0, 96.0, 200.0, 224.0]:
 				if absf(xx - cxr) < 13.0:
 					near_cross = true
 			if not near_cross:
@@ -2024,6 +2025,11 @@ func _districts() -> void:
 					_box(Vector3(22.0, 0.05, 22.0), lc + Vector3(0, 0.07, 0), M.grass(), false)
 					_house(Transform3D(Basis(Vector3.UP, PI if sg > 0.0 else 0.0), lc), 22.0, rng.randf() < 0.25)
 			xx += 24.0
+	# ---- PONTE NORTE: rua x=200 sai da rua das casas (z 378) e atravessa o mar até a ilhota norte
+	_road(Vector3(200, 0, 378), Vector3(200, 0, 414), 10.0)
+	_bridge(Vector3(200, 0, 414), Vector3(200, 0, 534), 3.2)
+	_road(Vector3(200, 0, 534), Vector3(200, 0, 590), 7.0, true)
+	_road(Vector3(150, 0, 560), Vector3(222, 0, 560), 6.0, true)
 	# pedestres nas ruas de casas (norte e sul): percursos pela beira da rua, em trechos de ~70 m
 	for st in [[300.0, -30.0, 285.0], [378.0, -20.0, 285.0], [-400.0, -190.0, 160.0]]:
 		var x0: float = st[1]
@@ -2048,7 +2054,7 @@ func _districts() -> void:
 	_road(Vector3(-236, 0, -330), Vector3(236, 0, -330), 12.0)
 	for x in [-160.0, 32.0, 210.0]:
 		_road(Vector3(x, 0, -e - 7.0), Vector3(x, 0, -436.0 if x == 210.0 else -330.0), 12.0)
-	_road(Vector3(-200, 0, -400), Vector3(170, 0, -400), 11.0)
+	_road(Vector3(-200, 0, -400), Vector3(236, 0, -400), 11.0)      # chega até a ponte (acesso pelos dois lados)
 	_road(Vector3(-160, 0, -330), Vector3(-160, 0, -400), 11.0)
 	_viaduct(-150.0, 160.0, -330.0, 8.0)
 	_construction(40.0, -282.0, 42.0)
@@ -2073,6 +2079,10 @@ func _districts() -> void:
 	_road(Vector3(210, 0, -516), Vector3(210, 0, -560), 7.0, true)
 	_road(Vector3(210, 0, -560), Vector3(isl.end.x - 14.0, 0, isl.position.y + 24.0), 6.0, true)
 	_road(Vector3(210, 0, -560), Vector3(isl.position.x + 20.0, 0, -540.0), 6.0, true)
+	# ---- PONTE LESTE: da ilha do sul até a ilhota leste (e estrada de terra lá)
+	_road(Vector3(210, 0, -530), Vector3(isl.end.x - 2.0, 0, -530), 8.0)
+	_bridge(Vector3(isl.end.x - 22.0, 0, -530), Vector3(W2.ISLETS[0].position.x + 22.0, 0, -530), 3.2)
+	_road(Vector3(W2.ISLETS[0].position.x + 22.0, 0, -530), Vector3(W2.ISLETS[0].end.x - 6.0, 0, -530), 6.0, true)
 	for k in 3:
 		var hc := Vector3(isl.position.x + 30.0 + k * 22.0, 0.0, -512.0)
 		_house(Transform3D(Basis(Vector3.UP, PI), hc), 18.0, k == 1)
@@ -2119,6 +2129,7 @@ func _bridge(a: Vector3, b: Vector3, h: float) -> void:
 		for sx in [-1.0, 1.0]:
 			_boxr(Vector3(0.25, 1.1, dir.length()), xf * Transform3D(Basis(), Vector3(sx * (w * 0.5 - 0.12), 0.8, 0)), steel, true)
 	var L := r0.distance_to(r1)
+	var perp := Vector3((b - a).z, 0, -(b - a).x).normalized()    # lado da ponte (qualquer direção)
 	for k in 4:
 		var p := r0.lerp(r1, (k + 0.5) / 4.0)
 		_box(Vector3(2.0, h + 12.0, 2.0), Vector3(p.x, (h - 12.0) * 0.5, p.z), conc, true)
@@ -2127,10 +2138,11 @@ func _bridge(a: Vector3, b: Vector3, h: float) -> void:
 		var t0 := float(k) / 12.0
 		var t1 := float(k + 1) / 12.0
 		for sx in [-1.0, 1.0]:
-			var q0 := r0.lerp(r1, t0) + Vector3(sx * (w * 0.5 + 0.3), h + sin(t0 * PI) * 9.0, 0)
-			var q1 := r0.lerp(r1, t1) + Vector3(sx * (w * 0.5 + 0.3), h + sin(t1 * PI) * 9.0, 0)
-			var d := q1 - q0
+			var q0: Vector3 = r0.lerp(r1, t0) + perp * sx * (w * 0.5 + 0.3) + Vector3(0, h + sin(t0 * PI) * 9.0, 0)
+			var q1: Vector3 = r0.lerp(r1, t1) + perp * sx * (w * 0.5 + 0.3) + Vector3(0, h + sin(t1 * PI) * 9.0, 0)
+			var d: Vector3 = q1 - q0
 			_boxr(Vector3(0.5, 0.5, d.length()), Transform3D(Basis.looking_at(-d.normalized(), Vector3.UP), (q0 + q1) * 0.5), steel, false)
 			if k % 2 == 1:
 				_box(Vector3(0.12, sin(t1 * PI) * 9.0, 0.12), Vector3(q1.x, h + sin(t1 * PI) * 4.5, q1.z), steel, false)
 	extra_roads.append([a, b, w, Color(0.6, 0.6, 0.6)])
+	bridges.append([a, b, h])

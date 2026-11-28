@@ -54,6 +54,7 @@ func setup(path: Array, start: int, rng: RandomNumberGenerator) -> void:
 
 var beach := false
 var swim_y := 0.0           # altura no mar (modo "swim")
+var swim_area := Rect2()    # piscina: nunca sai dela (antes fugia nadando no ar, fora do prédio)
 func _make_body() -> void:
 	body = Humanoid.new()
 	body.build(_cols[0], _cols[1], _cols[2], _cols[3], {"beach": beach})
@@ -389,7 +390,15 @@ func _mode_tick(dt: float) -> void:
 			idx = (idx + 1) % loop.size()
 		else:
 			var dn := dv.normalized()
-			position += dn * sp * dt
+			var np: Vector3 = position + dn * sp * dt
+			if swim_area.size.x > 0.0:
+				np.x = clampf(np.x, swim_area.position.x, swim_area.end.x)
+				np.z = clampf(np.z, swim_area.position.y, swim_area.end.y)
+			elif main.get("world2") and not main.world2.is_swim(np.x, np.z):
+				np = position - dn * sp * dt * 0.5       # no mar: não nada para a areia/para dentro da terra
+				if flee > 0.0:
+					flee = 0.0
+			position = np
 			body.rotation.y = lerp_angle(body.rotation.y, atan2(dn.x, dn.z), minf(1.0, dt * 3.0))
 		position.y = swim_y + sin(Time.get_ticks_msec() * 0.002 + float(idx)) * 0.05
 		body.animate(sp, dt)

@@ -10,10 +10,24 @@ signal rob_pressed
 signal hostage_pressed
 signal cam_pressed
 signal phone_pressed
+signal mask_pressed
+var mask_avail := false
+var mask_on := false
 signal reload_pressed
 # ---- editor de HUD: posição/tamanho de cada botão, do minimapa e do joystick (salvo nas configurações)
 var layout_ovr := {}          # nome -> [dx, dy, escala]
-var hud_alpha := 1.0
+var hud_alpha := 1.0        # botões e joystick
+var mm_alpha := 1.0         # minimapa
+var txt_alpha := 1.0        # textos (dinheiro, vida, missão, avisos)
+var mm_group: CanvasGroup
+func _apply_alpha() -> void:
+	var lo := 0.3 if edit_mode else 0.0
+	root.self_modulate.a = 1.0 if map_full else maxf(lo, hud_alpha)
+	if mm_group:
+		mm_group.self_modulate.a = maxf(lo, mm_alpha)
+	for c in root.get_children():
+		if c is Label:
+			c.modulate.a = maxf(lo, txt_alpha)
 var edit_mode := false
 var edit_sel := ""
 var edit_block := Rect2()     # painel do editor (os toques ali são dos botões do painel)
@@ -188,7 +202,12 @@ func _ready() -> void:
 	mm_ctrl = Control.new()
 	mm_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mm_ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(mm_ctrl)
+	# CanvasGroup: o minimapa é desenhado inteiro e só depois fica transparente (antes cada rua
+	# sobreposta somava a transparência e o desenho ficava "bugado")
+	mm_group = CanvasGroup.new()
+	root.add_child(mm_group)
+	mm_group.add_child(mm_ctrl)
+	mm_ctrl.size = root.get_viewport_rect().size
 	mm_ctrl.draw.connect(func():
 		var r0 := root
 		root = mm_ctrl
@@ -270,6 +289,8 @@ func _layout() -> void:
 		buttons["shop"] = Rect2(s.x - b - 24, s.y * 0.38 - b - 16, b, b)
 	buttons["cam"] = Rect2(236, 30, 64, 64)
 	buttons["phone"] = Rect2(310, 30, 64, 64)
+	if mask_avail and not driving:
+		buttons["mask"] = Rect2(384, 30, 64, 64)
 	# passageiro (ônibus/Uber): só descer, sentar/levantar, câmera e celular
 	if passenger:
 		for k in ["gas", "brake", "fire", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "rob", "hostage"]:
@@ -385,6 +406,8 @@ func _press(k: String, on: bool) -> void:
 			if on: cam_pressed.emit()
 		"phone":
 			if on: phone_pressed.emit()
+		"mask":
+			if on: mask_pressed.emit()
 		"reload":
 			if on: reload_pressed.emit()
 		"siren":
@@ -497,6 +520,13 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 			root.draw_arc(c, r * 0.55, 0.4, TAU - 0.5, 20, col, 3.0)
 			var tip := c + Vector2(cos(0.4), sin(0.4)) * r * 0.55
 			root.draw_colored_polygon(PackedVector2Array([tip + Vector2(-0.05, -0.38) * r, tip + Vector2(0.3, 0.05) * r, tip + Vector2(-0.32, 0.12) * r]), col)
+		"mask":
+			# máscara: rosto com dois olhos (riscado quando está no rosto)
+			root.draw_arc(c, r * 0.7, 0, TAU, 20, col, 2.5)
+			root.draw_circle(c + Vector2(-0.25, -0.1) * r, r * 0.13, col)
+			root.draw_circle(c + Vector2(0.25, -0.1) * r, r * 0.13, col)
+			if mask_on:
+				root.draw_line(c + Vector2(-0.7, 0.7) * r, c + Vector2(0.7, -0.7) * r, col, 2.5)
 		"phone":
 			# celular: corpo + tela + botão
 			root.draw_rect(Rect2(c + Vector2(-0.42, -0.78) * r, Vector2(0.84, 1.56) * r), col, false, 2.5)
@@ -518,7 +548,11 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 		"a_enter", "a_exit":
 			root.draw_rect(Rect2(c + Vector2(-0.5, -0.85) * r, Vector2(1.0, 1.7) * r), col, false, w)
 			root.draw_circle(c + Vector2(0.28, 0.05) * r, w, col)
-		"a_buy":
+		"a_chest":
+			root.draw_rect(Rect2(c + Vector2(-0.75, -0.2) * r, Vector2(1.5, 0.9) * r), Color(0.55, 0.33, 0.15))
+			root.draw_rect(Rect2(c + Vector2(-0.75, -0.55) * r, Vector2(1.5, 0.35) * r), Color(0.45, 0.27, 0.12))
+			root.draw_rect(Rect2(c + Vector2(-0.12, -0.3) * r, Vector2(0.24, 0.3) * r), Color(1, 0.82, 0.25))
+		"a_beachshop", "a_buy":
 			root.draw_rect(Rect2(c + Vector2(-0.6, -0.3) * r, Vector2(1.2, 1.1) * r), col)
 			root.draw_arc(c + Vector2(0, -0.3) * r, r * 0.35, PI, TAU, 16, col, w)
 			root.draw_string(ThemeDB.fallback_font, c + Vector2(-0.3, 0.55) * r, "$", HORIZONTAL_ALIGNMENT_LEFT, -1, int(r * 0.8), Color(0.1, 0.5, 0.15))
@@ -614,6 +648,11 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 			root.draw_rect(Rect2(c + Vector2(-1.3, -0.18) * r, Vector2(2.1, 0.36) * r), col)
 			_poly(c, r, [[0.8, -0.35], [1.4, 0.0], [0.8, 0.35]], col)
 			root.draw_rect(Rect2(c + Vector2(-0.2, 0.15) * r, Vector2(0.2, 0.5) * r), col)
+		"w_harpoon":
+			root.draw_rect(Rect2(c + Vector2(-1.0, -0.12) * r, Vector2(1.2, 0.3) * r), col)
+			root.draw_line(c + Vector2(0.2, -0.0) * r, c + Vector2(1.5, -0.0) * r, col, w * 0.7)
+			_poly(c, r, [[1.5, -0.25], [2.0, 0.0], [1.5, 0.25]], col)
+			root.draw_rect(Rect2(c + Vector2(-0.5, 0.15) * r, Vector2(0.2, 0.45) * r), col)
 		"w_grenade":
 			root.draw_circle(c + Vector2(0, 0.15) * r, r * 0.55, col)
 			root.draw_rect(Rect2(c + Vector2(-0.2, -0.65) * r, Vector2(0.4, 0.3) * r), col)
@@ -685,6 +724,9 @@ func _draw_rating() -> void:
 	root.draw_string(ThemeDB.fallback_font, c + Vector2(-60, r + 26), {"star": "Excelente!", "smile": "Boa corrida", "confused": "Corrida ruim", "angry": "Péssima!"}.get(rating_icon, ""), HORIZONTAL_ALIGNMENT_CENTER, 120, 20, Color(1, 1, 1, a))
 
 func _process(_dt: float) -> void:
+	_apply_alpha()
+	if mm_ctrl and mm_ctrl.size != root.get_viewport_rect().size:
+		mm_ctrl.size = root.get_viewport_rect().size
 	rating_t = maxf(0.0, rating_t - _dt)
 	_mm_t -= _dt
 	if _mm_t <= 0.0 and mm_ctrl:

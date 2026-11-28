@@ -288,6 +288,11 @@ func _physics_process(dt: float) -> void:
 	if world2 and world2.is_water(global_position.x, global_position.z) and global_position.y < world2.WATER_Y + (0.6 if kind != "boat" else -0.2) and (kind != "boat" or dead):
 		_sink()
 		return
+	# destroços de avião/helicóptero: caem, deslizam um pouco pelo impacto e PARAM; depois de ~30 s
+	# afundam devagar no chão e somem (antes o "motor" morto continuava empurrando a carcaça)
+	if dead and kind in ["plane", "heli"]:
+		_wreck_phys(dt)
+		return
 	var before := velocity
 	# piloto pulou com a aeronave no ar: ela perde o controle, cai girando e explode no que bater
 	if kind in ["plane", "heli"] and not dead:
@@ -325,6 +330,35 @@ func _physics_process(dt: float) -> void:
 			if kind == "plane" and dv > 14.0:
 				explode()
 
+var _wreck_t := 0.0
+func _wreck_phys(dt: float) -> void:
+	_wreck_t += dt
+	_fall = false
+	v = 0.0
+	throttle = 0.0
+	if _wreck_t > 32.0:
+		global_position.y -= dt * 0.35
+		if _wreck_t > 48.0:
+			var mn = get_tree().current_scene
+			if mn and mn.get("cars") != null:
+				mn.cars.erase(self)
+			queue_free()
+		return
+	velocity.y -= 14.0 * dt
+	var grounded := is_on_floor() or global_position.y <= 0.02
+	var hv := Vector3(velocity.x, 0, velocity.z)
+	hv = hv.move_toward(Vector3.ZERO, dt * (14.0 if grounded else 1.5))
+	velocity = Vector3(hv.x, velocity.y, hv.z)
+	move_and_slide()
+	if global_position.y < 0.0:
+		global_position.y = 0.0
+		velocity.y = 0.0
+	if grounded:
+		pitch = lerpf(pitch, 0.0, dt * 2.0)
+		roll = lerpf(roll, 0.0, dt * 2.0)
+		basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch) * Basis(Vector3.FORWARD, roll)
+	linear_velocity = velocity
+
 # ---------------------------------------------------------------- barco
 func _boat_phys(dt: float) -> void:
 	# piloto NPC: segue a rota de patrulha em volta da ilha
@@ -347,10 +381,15 @@ func _boat_phys(dt: float) -> void:
 	yaw += steer_in * (1.6 if subkind == "jetski" else (0.18 if subkind == "ship" else 1.1)) * clampf(absf(v) / 5.0, 0.0, 1.0) * signf(v + 0.01) * dt
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	var next := global_position + fwd * v * dt
-	if world2 and not world2.is_water(next.x, next.z):
-		v = -v * 0.3
-		if absf(v) > 4.0:
-			take_damage(absf(v) * 2.0)
+	# perto da areia: encalha devagar (sem "parede invisível" na linha da água); bem dentro da terra, bate
+	if world2:
+		var sdn: float = world2.sea_dist(next.x, next.z)
+		if sdn < -6.0:
+			v = -v * 0.3
+			if absf(v) > 4.0:
+				take_damage(absf(v) * 2.0)
+		elif sdn < 3.0:
+			v = move_toward(v, 0.0, dt * (6.0 + absf(v) * 0.8))
 	velocity = fwd * v
 	var float_y := WATER_Y - (0.55 if subkind != "ship" else 3.2)
 	velocity.y = (float_y - global_position.y) * 6.0 if not dead else -0.6

@@ -39,7 +39,7 @@ func close() -> void:
 func _frame(title: String) -> VBoxContainer:
 	if _root:
 		_root.queue_free()
-	get_tree().paused = true
+	# o jogo continua rodando com o celular aberto (pedido do usuário); o HUD fica bloqueado
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_root)
@@ -226,7 +226,7 @@ func _drag(e: InputEvent) -> void:
 	if e is InputEventScreenDrag or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0):
 		var rel: Vector2 = e.relative
 		main.cam_yaw -= rel.x * 0.006
-		main.cam_pitch = clampf(main.cam_pitch + rel.y * 0.004, -1.0, 1.0)
+		main.cam_pitch = clampf(main.cam_pitch - rel.y * 0.004, -1.0, 1.0)   # mesmo sentido da câmera do jogo
 
 func _take_photo() -> void:
 	if _shot_ui == null:

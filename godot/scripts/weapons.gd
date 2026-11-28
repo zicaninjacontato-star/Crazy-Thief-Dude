@@ -12,9 +12,10 @@ const DATA := {
 	"sniper": {"name": "SNIPER", "dmg": 160.0, "rate": 1.3, "range": 140.0, "auto": false, "spread": 0.0, "mag": 20},
 	"rpg": {"name": "BAZUCA", "dmg": 200.0, "rate": 1.6, "range": 120.0, "auto": false, "spread": 0.0, "mag": 6, "rocket": true},
 	"grenade": {"name": "GRANADA", "dmg": 180.0, "rate": 1.0, "range": 30.0, "auto": false, "spread": 0.0, "mag": 8, "throw": true},
+	"harpoon": {"name": "ARPÃO", "dmg": 140.0, "rate": 1.1, "range": 26.0, "auto": false, "spread": 0.0, "mag": 10, "water": true},
 }
-const ORDER := ["fist", "pistol", "smg", "shotgun", "rifle", "sniper", "rpg", "grenade"]
-const ICON := {"fist": "👊", "pistol": "🔫", "smg": "SMG", "shotgun": "ESP", "rifle": "FZL", "sniper": "SNP", "rpg": "RPG", "grenade": "GRN"}
+const ORDER := ["fist", "pistol", "smg", "shotgun", "rifle", "sniper", "rpg", "grenade", "harpoon"]
+const ICON := {"fist": "👊", "pistol": "🔫", "smg": "SMG", "shotgun": "ESP", "rifle": "FZL", "sniper": "SNP", "rpg": "RPG", "grenade": "GRN", "harpoon": "ARP"}
 
 static func gun_mesh(kind: String) -> Node3D:
 	var root := Node3D.new()
@@ -36,6 +37,12 @@ static func gun_mesh(kind: String) -> Node3D:
 		_b(root, Vector3(0.12, 1.05, 0.12), Vector3(0, -0.1, 0.0), M.plain(Color(0.25, 0.3, 0.18), 0.6))
 		_b(root, Vector3(0.18, 0.2, 0.18), Vector3(0, -0.66, 0.0), M.plain(Color(0.3, 0.32, 0.2), 0.6))
 		_b(root, Vector3(0.04, 0.05, 0.14), Vector3(0, 0.02, -0.06), grip)
+		return root
+	if kind == "harpoon":
+		_b(root, Vector3(0.07, 0.6, 0.08), Vector3(0, -0.24, 0.02), M.plain(Color(0.9, 0.75, 0.15), 0.5))
+		_b(root, Vector3(0.015, 0.95, 0.015), Vector3(0, -0.5, 0.07), M.plain(Color(0.8, 0.82, 0.85), 0.2, 0.9))
+		_b(root, Vector3(0.05, 0.06, 0.05), Vector3(0, -0.98, 0.07), M.plain(Color(0.8, 0.82, 0.85), 0.2, 0.9))
+		_b(root, Vector3(0.04, 0.05, 0.12), Vector3(0, 0.02, -0.04), grip)
 		return root
 	var length := 0.22 if kind == "pistol" else (0.42 if kind == "smg" else (0.85 if kind in ["rifle", "sniper"] else 0.75))
 	if kind == "rifle":

@@ -165,7 +165,9 @@ func _assign() -> void:
 		l.visible = lit and i < n_lamp and i < lamps.size()
 		if l.visible:
 			l.global_position = lamps[i] + Vector3(0, 6.6, 0)
-	var cars: Array = main.cars.filter(func(c): return is_instance_valid(c) and c.global_position.distance_to(pp) < 70.0)
+	# só carro com alguém dirigindo acende o farol (estacionado/abandonado fica apagado)
+	var cars: Array = main.cars.filter(func(c): return is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(pp) < 70.0 \
+		and (c == main.player.vehicle or c.has_meta("drv_node") or c.get("npc_drv") != null or c.get("ai_target") != null))
 	cars.sort_custom(func(a, b): return a.global_position.distance_squared_to(pp) < b.global_position.distance_squared_to(pp))
 	if main.player.vehicle and main.player.vehicle in cars:
 		cars.erase(main.player.vehicle)

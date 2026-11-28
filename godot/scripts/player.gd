@@ -37,7 +37,9 @@ func _ready() -> void:
 	collision_layer = 2
 	collision_mask = 1
 
-const OUTFIT0 := {"shirt": "216b42", "pants": "1f2945", "hair": "291a0f", "jacket": "", "hat": 0, "hat_c": "1a1a1f", "glasses": false}
+const OUTFIT0 := {"shirt": "216b42", "pants": "1f2945", "hair": "291a0f", "jacket": "", "hat": 0, "hat_c": "1a1a1f", "glasses": 0,
+	"top": 0, "jk": 0, "legs": 0, "shoes": 0, "shoe_c": "141416", "mask": 0, "mask_on": true, "style": "", "bought_beach": false, "bought_dive": false}
+const INT_KEYS := ["hat", "glasses", "top", "jk", "legs", "shoes", "mask"]
 var outfit: Dictionary = OUTFIT0.duplicate()
 
 func rebuild_body(keep_wounds := true) -> void:
@@ -55,14 +57,22 @@ func rebuild_body(keep_wounds := true) -> void:
 func make_body():
 	var h := Humanoid.new()
 	var o := outfit
+	var st: String = str(o.get("style", ""))
 	h.build(Color.html(o.shirt), Color.html(o.pants), Color(0.86, 0.66, 0.5), Color.html(o.hair),
-		{"jacket": Color.html(o.jacket) if o.jacket != "" else Color(0, 0, 0, 0), "hat": int(o.hat), "hat_c": Color.html(o.hat_c), "glasses": bool(o.glasses)})
+		{"jacket": Color.html(o.jacket) if o.jacket != "" else Color(0, 0, 0, 0), "hat": int(o.hat), "hat_c": Color.html(o.hat_c), "glasses": int(o.glasses),
+		"top": int(o.get("top", 0)), "jk": int(o.get("jk", 0)), "legs": int(o.get("legs", 0)), "shoes": int(o.get("shoes", 0)), "shoe_c": Color.html(str(o.get("shoe_c", "141416"))),
+		"mask": int(o.get("mask", 0)) if bool(o.get("mask_on", true)) else 0, "beach": st == "beach", "dive": st == "dive"})
 	return h
 
 func jump() -> void:
 	if ride != null:
 		jump_off_ride()
 		return
+	if swimming:
+		# nadando ao lado de um barco: sobe nele (sem roubar)
+		var mn = get_tree().current_scene
+		if mn and mn.has_method("climb_boat") and mn.climb_boat():
+			return
 	if is_on_floor() and not swimming:
 		velocity.y = jump_v
 
@@ -153,7 +163,7 @@ func _check_ride() -> void:
 	for i in get_slide_collision_count():
 		var col := get_slide_collision(i)
 		var o = col.get_collider()
-		if col.get_normal().y > 0.7 and o is VehicleBody3D and o.get("kind") != "moto":
+		if col.get_normal().y > 0.7 and (o is VehicleBody3D and o.get("kind") != "moto" or o.get("kind") == "boat"):
 			ride = o
 			ride_local = o.global_transform.affine_inverse() * global_position
 			_ride_yaw = o.global_rotation.y
@@ -198,6 +208,15 @@ func _ride_tick(dt: float) -> void:
 		ride = null
 		velocity = c.linear_velocity
 		return
+
+func start_ride(c, pos: Vector3) -> void:
+	global_position = pos
+	ride = c
+	ride_local = c.global_transform.affine_inverse() * pos
+	_ride_yaw = c.global_rotation.y
+	_ride_v = c.linear_velocity
+	_ride_acc = Vector3.ZERO
+	velocity = Vector3.ZERO
 
 func jump_off_ride() -> void:
 	if ride != null:

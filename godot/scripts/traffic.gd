@@ -255,7 +255,7 @@ func _grid_build() -> void:
 				_g_cars[k] = []
 			_g_cars[k].append(o)
 	var bl: Array = main.peds.duplicate()
-	if main.player.vehicle == null:
+	if main.player.vehicle == null and main.bus_ride.is_empty() and not main.passenger_ride:
 		bl.append(main.player)
 	for p in bl:
 		if is_instance_valid(p) and not p.get("down"):

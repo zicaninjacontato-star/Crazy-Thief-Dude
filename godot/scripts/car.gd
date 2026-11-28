@@ -65,6 +65,8 @@ var stick := Vector2.ZERO    # joystick do jogador (moto: puxar para trás + ace
 var wheelie_key := false
 var wheelie := 0.0            # ângulo do empinado (rad)
 signal wheelie_fall(car)
+signal flipped(car)          # capotou e parou de cabeça para baixo/de lado (chama o guincho)
+var _flip_sent := false
 var mods := {}             # oficina tuning (tuning.gd)
 var eng_mult := 1.0
 var hold := false          # largada do racha: preso até o "VAI!"
@@ -826,9 +828,13 @@ func _physics_process(dt: float) -> void:
 			lean.rotation.z = lerpf(lean.rotation.z, -steering * clampf(absf(fs) / 12.0, 0.0, 1.0) * 0.9, minf(1.0, dt * 5.0))
 			_wheelie_tick(dt, fs)
 	_hop_cd -= dt
+	# freio (ré) em alta velocidade: a traseira escorrega um pouco e ajuda a contornar (pedido do usuário)
+	var bdrift: bool = kind == "car" and throttle < -0.05 and fs > 13.0 and not down
+	if bdrift and absf(steer_in) > 0.1:
+		apply_torque(Vector3.UP * steer_in * mass * clampf(fs / 20.0, 0.6, 1.6) * 1.1)
 	for w in wheels:
 		if w.use_as_traction and not (w in broken_wheels) and not (w in burst):
-			w.wheel_friction_slip = 1.6 if handbrake else 2.6
+			w.wheel_friction_slip = 1.6 if handbrake else (1.55 if bdrift else 2.6)
 
 ## empinar: acelerando e puxando o joystick para trás a roda da frente sobe; passou do ponto = cai
 ## moto: as rodas visuais ficam no modelo (presas ao chassi) e a suspensão mole abaixa o chassi —
@@ -886,7 +892,7 @@ func _wheelie_tick(dt: float, fs: float) -> void:
 		var goal: float = 1.35 if (stick.y < -0.9 or wheelie_key) else lerpf(0.2, 0.75, pull)
 		wheelie = move_toward(wheelie, goal, dt * 0.7)
 	else:
-		wheelie = maxf(0.0, wheelie - dt * 1.8)
+		wheelie = maxf(0.0, wheelie - dt * (0.35 + wheelie * 0.45))     # solta o analógico: desce aos poucos
 		if wheelie > 0.0 and wheelie < 0.04:
 			wheelie = 0.0
 	# segurando o equilíbrio: perto de 0,85 rad ainda dá para voltar; passou de 1,15 = tomba para trás
@@ -938,11 +944,9 @@ func _anti_flip(dt: float) -> void:
 		apply_torque(-global_transform.basis.x * pitch * mass * 4.0)
 	if up.y < 0.35 and linear_velocity.length() < 3.0:
 		_flip_t += dt
-		if _flip_t > 2.5:
-			_flip_t = 0.0
-			var yaw := atan2(global_transform.basis.z.x, global_transform.basis.z.z)
-			global_transform = Transform3D(Basis(Vector3.UP, yaw), global_position + Vector3(0, 1.2, 0))
-			linear_velocity = Vector3.ZERO
-			angular_velocity = Vector3.ZERO
+		if _flip_t > 2.5 and not _flip_sent:
+			# não "teletransporta" mais de pé: o motorista sai e chama o guincho (main._on_flipped)
+			_flip_sent = true
+			flipped.emit(self)
 	else:
 		_flip_t = 0.0

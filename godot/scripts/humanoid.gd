@@ -74,13 +74,29 @@ var _pc := [Color.WHITE, Color.GRAY, Color.WHITE]
 func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> void:
 	skin_c = skin
 	_pc = [shirt if not ex.get("beach", false) else skin, pants, skin]
-	var shoe := Color(0.07, 0.07, 0.08)
+	var shoe: Color = ex.get("shoe_c", Color(0.07, 0.07, 0.08))
+	var shoes: int = int(ex.get("shoes", 0))        # 0 tênis · 1 bota · 2 chinelo · 3 sapato
+	var top: int = int(ex.get("top", 0))            # 0 camiseta · 1 regata · 2 blusa · 3 moletom · 4 polo
+	var shorts: bool = int(ex.get("legs", 0)) == 1
 	var shin_c := pants
+	var dive: bool = ex.get("dive", false)
 	if ex.get("beach", false):
 		# praia: sem camiseta, de short e descalço
 		shirt = skin
 		shin_c = skin
 		shoe = skin.darkened(0.1)
+		shoes = 2
+		top = 1
+	elif dive:
+		# roupa de mergulho: macacão de neoprene escuro com faixas e nadadeiras
+		shirt = Color(0.05, 0.07, 0.12)
+		pants = shirt
+		shin_c = shirt
+		shoe = Color(0.02, 0.02, 0.03)
+		top = 2
+		shorts = false
+	elif shorts:
+		shin_c = skin
 	# ossos (pivôs)
 	_bone("hips", null, Vector3(0, 0.98, 0))
 	_bone("chest", "hips", Vector3(0, 0.08, 0))
@@ -94,48 +110,123 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 	# geometria fundida por osso
 	_mesh("hips", [[_cap(0.17, 0.32), Transform3D(Basis().scaled(Vector3(1.05, 1, 0.75)), Vector3(0, 0.02, 0)), pants]])
 	var jacket: Color = ex.get("jacket", Color(0, 0, 0, 0))
-	var has_j := jacket.a > 0.5
-	var chest_items := [[_cap(0.19, 0.58), Transform3D(Basis().scaled(Vector3(1.0, 1, 0.68)), Vector3(0, 0.26, 0)), shirt],
-		[_cap(0.055, 0.14), Transform3D(Basis(), Vector3(0, 0.56, 0)), skin]]
+	var has_j: bool = jacket.a > 0.5 and not dive and not ex.get("beach", false)
+	var jk: int = int(ex.get("jk", 0))              # 0 aberta · 1 colete · 2 casaco fechado
+	var chest_items := [[_cap(0.055, 0.14), Transform3D(Basis(), Vector3(0, 0.56, 0)), skin]]
+	if not has_j or jk == 0:
+		chest_items.append([_cap(0.19, 0.58), Transform3D(Basis().scaled(Vector3(1.0, 1, 0.68)), Vector3(0, 0.26, 0)), shirt])
 	if has_j:
-		# jaqueta aberta: casca um pouco maior + camiseta aparecendo na frente + gola
-		chest_items.append([_cap(0.2, 0.56), Transform3D(Basis().scaled(Vector3(1.04, 1, 0.72)), Vector3(0, 0.25, -0.004)), jacket])
-		chest_items.append([_box(Vector3(0.11, 0.36, 0.03)), Transform3D(Basis(), Vector3(0, 0.27, 0.138)), shirt])
-		chest_items.append([_box(Vector3(0.3, 0.06, 0.2)), Transform3D(Basis(), Vector3(0, 0.5, -0.01)), jacket.darkened(0.15)])
+		# a jaqueta é uma casca MAIOR e mais comprida que a camiseta (antes quase do mesmo tamanho:
+		# as duas "brigavam" e a camiseta furava a jaqueta em cima e embaixo)
+		var jr := 0.215 if jk == 2 else 0.205
+		chest_items.append([_cap(jr, 0.64), Transform3D(Basis().scaled(Vector3(1.06, 1, 0.76)), Vector3(0, 0.25, -0.004)), jacket])
+		if jk == 0:
+			chest_items.append([_box(Vector3(0.11, 0.38, 0.02)), Transform3D(Basis(), Vector3(0, 0.27, jr * 0.76 + 0.004)), shirt])
+		chest_items.append([_box(Vector3(0.32, 0.06, 0.22)), Transform3D(Basis(), Vector3(0, 0.52, -0.01)), jacket.darkened(0.15)])
+		if jk == 2:
+			chest_items.append([_box(Vector3(0.015, 0.5, 0.02)), Transform3D(Basis(), Vector3(0, 0.26, jr * 0.76 + 0.004)), jacket.darkened(0.35)])   # zíper
+	if not has_j:
+		match top:
+			3:  # moletom: capuz nas costas e bolso canguru
+				chest_items.append([_sph(0.12), Transform3D(Basis().scaled(Vector3(1.1, 0.7, 0.6)), Vector3(0, 0.5, -0.13)), shirt.darkened(0.1)])
+				chest_items.append([_box(Vector3(0.2, 0.1, 0.02)), Transform3D(Basis(), Vector3(0, 0.12, 0.135)), shirt.darkened(0.15)])
+			4:  # polo: gola
+				chest_items.append([_box(Vector3(0.26, 0.05, 0.2)), Transform3D(Basis(), Vector3(0, 0.53, -0.005)), shirt.lightened(0.25)])
+	if dive:
+		chest_items.append([_box(Vector3(0.05, 0.5, 0.02)), Transform3D(Basis(), Vector3(0.1, 0.26, 0.135)), Color(0.1, 0.5, 0.9)])
+		chest_items.append([_box(Vector3(0.05, 0.5, 0.02)), Transform3D(Basis(), Vector3(-0.1, 0.26, 0.135)), Color(0.1, 0.5, 0.9)])
+		chest_items.append([_box(Vector3(0.26, 0.5, 0.12)), Transform3D(Basis(), Vector3(0, 0.3, -0.19)), Color(0.75, 0.78, 0.8)])     # cilindro de ar
 	_mesh("chest", chest_items)
+	var hat: int = int(ex.get("hat", 0))
+	var hat_c: Color = ex.get("hat_c", Color(0.1, 0.1, 0.12))
+	var mask: int = int(ex.get("mask", 0))
 	var head_items := [[_sph(0.115), Transform3D(Basis().scaled(Vector3(0.9, 1.08, 1.0)), Vector3(0, 0.12, 0)), skin],
-		[_sph(0.12), Transform3D(Basis().scaled(Vector3(0.96, 0.82, 1.02)), Vector3(0, 0.17, -0.015)), hair],
-		[_sph(0.018), Transform3D(Basis(), Vector3(-0.04, 0.13, 0.103)), Color(0.04, 0.04, 0.04)],
-		[_sph(0.018), Transform3D(Basis(), Vector3(0.04, 0.13, 0.103)), Color(0.04, 0.04, 0.04)],
-		[_sph(0.022), Transform3D(Basis().scaled(Vector3(1, 1.2, 1)), Vector3(0, 0.1, 0.113)), skin],
 		[_sph(0.03), Transform3D(Basis().scaled(Vector3(0.4, 1, 0.7)), Vector3(-0.11, 0.12, 0)), skin],
 		[_sph(0.03), Transform3D(Basis().scaled(Vector3(0.4, 1, 0.7)), Vector3(0.11, 0.12, 0)), skin]]
-	var hat: int = ex.get("hat", 0)
-	var hat_c: Color = ex.get("hat_c", Color(0.1, 0.1, 0.12))
-	if hat == 1:
-		head_items.append([_sph(0.125), Transform3D(Basis().scaled(Vector3(0.98, 0.62, 1.02)), Vector3(0, 0.2, -0.01)), hat_c])
-		head_items.append([_box(Vector3(0.2, 0.018, 0.13)), Transform3D(Basis(Vector3.RIGHT, -0.12), Vector3(0, 0.205, 0.13)), hat_c.darkened(0.1)])
-	elif hat == 2:
-		head_items.append([_sph(0.128), Transform3D(Basis().scaled(Vector3(0.97, 0.8, 1.0)), Vector3(0, 0.205, -0.012)), hat_c])
-		head_items.append([_sph(0.035), Transform3D(Basis(), Vector3(0, 0.31, -0.015)), hat_c.lightened(0.2)])
-	if ex.get("glasses", false):
-		var gl := Color(0.03, 0.03, 0.035)
+	if mask != 1:
+		head_items.append([_sph(0.018), Transform3D(Basis(), Vector3(-0.04, 0.13, 0.103)), Color(0.04, 0.04, 0.04)])
+		head_items.append([_sph(0.018), Transform3D(Basis(), Vector3(0.04, 0.13, 0.103)), Color(0.04, 0.04, 0.04)])
+		head_items.append([_sph(0.022), Transform3D(Basis().scaled(Vector3(1, 1.2, 1)), Vector3(0, 0.1, 0.113)), skin])
+	# cabelo: com chapéu só aparece a nuca (antes a "bola" do cabelo atravessava o boné/touca)
+	if hat == 0 and mask != 1:
+		head_items.append([_sph(0.12), Transform3D(Basis().scaled(Vector3(0.96, 0.82, 1.02)), Vector3(0, 0.17, -0.015)), hair])
+	elif mask != 1:
+		head_items.append([_sph(0.1), Transform3D(Basis().scaled(Vector3(1.0, 0.6, 0.8)), Vector3(0, 0.11, -0.05)), hair])
+	match hat:
+		1, 3:   # boné (3 = aba para trás)
+			var bk := -1.0 if hat == 3 else 1.0
+			head_items.append([_sph(0.13), Transform3D(Basis().scaled(Vector3(0.98, 0.62, 1.02)), Vector3(0, 0.2, -0.01)), hat_c])
+			head_items.append([_box(Vector3(0.2, 0.018, 0.13)), Transform3D(Basis(Vector3.RIGHT, -0.12 * bk), Vector3(0, 0.205, 0.13 * bk)), hat_c.darkened(0.1)])
+		2:      # touca
+			head_items.append([_sph(0.133), Transform3D(Basis().scaled(Vector3(0.97, 0.8, 1.0)), Vector3(0, 0.205, -0.012)), hat_c])
+			head_items.append([_sph(0.035), Transform3D(Basis(), Vector3(0, 0.33, -0.015)), hat_c.lightened(0.2)])
+		4:      # chapéu de aba
+			head_items.append([_sph(0.13), Transform3D(Basis().scaled(Vector3(0.95, 0.75, 0.98)), Vector3(0, 0.22, -0.01)), hat_c])
+			head_items.append([_cap(0.21, 0.42), Transform3D(Basis().scaled(Vector3(1, 0.05, 1)), Vector3(0, 0.2, -0.01)), hat_c.darkened(0.12)])
+	var glasses: int = int(ex.get("glasses", 0))
+	if dive:
+		glasses = 5
+	if glasses > 0:
+		var gl: Color = [Color(0.03, 0.03, 0.035), Color(0.03, 0.03, 0.035), Color(0.2, 0.12, 0.05), Color(0.75, 0.6, 0.2), Color(0.03, 0.03, 0.035), Color(0.1, 0.4, 0.75)][glasses]
+		var lens := Color(0.05, 0.05, 0.07) if glasses != 3 else Color(0.25, 0.18, 0.08)
+		var w: float = 0.075 if glasses == 5 else (0.06 if glasses == 2 else 0.07)
 		for gx in [-0.045, 0.045]:
-			head_items.append([_box(Vector3(0.07, 0.04, 0.012)), Transform3D(Basis(), Vector3(gx, 0.135, 0.112)), gl])
-		head_items.append([_box(Vector3(0.21, 0.012, 0.012)), Transform3D(Basis(), Vector3(0, 0.145, 0.11)), gl])
+			if glasses == 2:
+				head_items.append([_sph(0.03), Transform3D(Basis().scaled(Vector3(1, 1, 0.3)), Vector3(gx, 0.135, 0.112)), lens])
+			else:
+				head_items.append([_box(Vector3(w, 0.045 if glasses != 5 else 0.06, 0.014)), Transform3D(Basis(), Vector3(gx, 0.135, 0.113)), lens if glasses != 5 else Color(0.5, 0.75, 0.85)])
+		head_items.append([_box(Vector3(0.23 if glasses == 5 else 0.21, 0.012, 0.012)), Transform3D(Basis(), Vector3(0, 0.145, 0.11)), gl])
+		if glasses == 5:
+			head_items.append([_box(Vector3(0.25, 0.02, 0.22)), Transform3D(Basis(), Vector3(0, 0.14, 0.0)), gl])
+	# máscara (só quando está no rosto): balaclava, bandana, caveira (hóquei) ou cirúrgica
+	match mask:
+		1:
+			head_items.append([_sph(0.124), Transform3D(Basis().scaled(Vector3(0.92, 1.1, 1.02)), Vector3(0, 0.13, 0)), Color(0.06, 0.06, 0.07)])
+			head_items.append([_box(Vector3(0.13, 0.035, 0.02)), Transform3D(Basis(), Vector3(0, 0.135, 0.118)), skin])
+			head_items.append([_sph(0.012), Transform3D(Basis(), Vector3(-0.035, 0.135, 0.128)), Color(0.04, 0.04, 0.04)])
+			head_items.append([_sph(0.012), Transform3D(Basis(), Vector3(0.035, 0.135, 0.128)), Color(0.04, 0.04, 0.04)])
+		2:
+			head_items.append([_sph(0.11), Transform3D(Basis().scaled(Vector3(0.95, 0.55, 1.0)), Vector3(0, 0.06, 0.012)), Color(0.65, 0.08, 0.08)])
+		3:
+			head_items.append([_box(Vector3(0.17, 0.2, 0.03)), Transform3D(Basis(), Vector3(0, 0.11, 0.118)), Color(0.92, 0.9, 0.84)])
+			for gx in [-0.04, 0.04]:
+				head_items.append([_box(Vector3(0.035, 0.03, 0.01)), Transform3D(Basis(), Vector3(gx, 0.135, 0.134)), Color(0.05, 0.05, 0.05)])
+			head_items.append([_box(Vector3(0.07, 0.015, 0.01)), Transform3D(Basis(), Vector3(0, 0.06, 0.134)), Color(0.05, 0.05, 0.05)])
+		4:
+			head_items.append([_box(Vector3(0.14, 0.07, 0.02)), Transform3D(Basis(), Vector3(0, 0.085, 0.115)), Color(0.55, 0.78, 0.88)])
 	_mesh("head", head_items)
 	for sd in ["L", "R"]:
 		_mesh("thigh" + sd, [[_cap(0.085, 0.5), Transform3D(Basis(), Vector3(0, -0.23, 0)), pants]])
-		_mesh("shin" + sd, [[_cap(0.065, 0.48), Transform3D(Basis(), Vector3(0, -0.23, 0)), shin_c],
-			[_box(Vector3(0.11, 0.08, 0.27)), Transform3D(Basis(), Vector3(0, -0.47, 0.05)), shoe]])
-		if has_j:
-			_mesh("upper" + sd, [[_cap(0.066, 0.33), Transform3D(Basis(), Vector3(0, -0.14, 0)), jacket]])
-			_mesh("fore" + sd, [[_cap(0.054, 0.22), Transform3D(Basis(), Vector3(0, -0.1, 0)), jacket], [_cap(0.047, 0.28), Transform3D(Basis(), Vector3(0, -0.13, 0)), skin],
+		var shin_items := [[_cap(0.065, 0.48), Transform3D(Basis(), Vector3(0, -0.23, 0)), shin_c]]
+		if shorts:
+			shin_items.append([_cap(0.075, 0.12), Transform3D(Basis(), Vector3(0, 0.0, 0)), pants])
+		match shoes if not dive else 9:
+			1:   # bota: cano alto
+				shin_items.append([_box(Vector3(0.13, 0.1, 0.29)), Transform3D(Basis(), Vector3(0, -0.47, 0.05)), shoe])
+				shin_items.append([_cap(0.075, 0.24), Transform3D(Basis(), Vector3(0, -0.38, 0)), shoe])
+			2:   # chinelo: sola fina e pé à mostra
+				shin_items.append([_box(Vector3(0.1, 0.06, 0.25)), Transform3D(Basis(), Vector3(0, -0.47, 0.05)), skin])
+				shin_items.append([_box(Vector3(0.11, 0.02, 0.27)), Transform3D(Basis(), Vector3(0, -0.505, 0.05)), shoe])
+			3:   # sapato social
+				shin_items.append([_box(Vector3(0.1, 0.07, 0.28)), Transform3D(Basis(), Vector3(0, -0.47, 0.06)), shoe])
+			9:   # nadadeiras
+				shin_items.append([_box(Vector3(0.14, 0.04, 0.48)), Transform3D(Basis(), Vector3(0, -0.49, 0.16)), shoe])
+			_:   # tênis: cabedal colorido e sola branca
+				shin_items.append([_box(Vector3(0.11, 0.08, 0.27)), Transform3D(Basis(), Vector3(0, -0.465, 0.05)), shoe])
+				shin_items.append([_box(Vector3(0.115, 0.025, 0.28)), Transform3D(Basis(), Vector3(0, -0.5, 0.05)), Color(0.95, 0.95, 0.94)])
+		_mesh("shin" + sd, shin_items)
+		if has_j and jk != 1:
+			_mesh("upper" + sd, [[_cap(0.068, 0.34), Transform3D(Basis(), Vector3(0, -0.14, 0)), jacket]])
+			_mesh("fore" + sd, [[_cap(0.056, 0.26), Transform3D(Basis(), Vector3(0, -0.11, 0)), jacket],
 				[_sph(0.05), Transform3D(Basis().scaled(Vector3(0.8, 1.1, 0.6)), Vector3(0, -0.3, 0)), skin]])
 			continue
-		_mesh("upper" + sd, [[_cap(0.06, 0.32), Transform3D(Basis(), Vector3(0, -0.14, 0)), shirt]])
-		_mesh("fore" + sd, [[_cap(0.047, 0.28), Transform3D(Basis(), Vector3(0, -0.13, 0)), skin],
-			[_sph(0.05), Transform3D(Basis().scaled(Vector3(0.8, 1.1, 0.6)), Vector3(0, -0.3, 0)), skin]])
+		var arm_c: Color = skin if (top == 1 and not (has_j and jk == 1)) or (top == 1 and not has_j) else shirt
+		if has_j and jk == 1:
+			arm_c = shirt if top != 1 else skin
+		_mesh("upper" + sd, [[_cap(0.06, 0.32), Transform3D(Basis(), Vector3(0, -0.14, 0)), arm_c]])
+		var long_sl: bool = (top == 2 or top == 3) and not ex.get("beach", false)
+		_mesh("fore" + sd, [[_cap(0.049 if long_sl else 0.047, 0.28), Transform3D(Basis(), Vector3(0, -0.13, 0)), shirt if long_sl else skin],
+			[_sph(0.05), Transform3D(Basis().scaled(Vector3(0.8, 1.1, 0.6)), Vector3(0, -0.3, 0)), skin if not dive else Color(0.05, 0.05, 0.06)]])
 	spec = {"hips": {"len": 0.3, "rad": 0.16, "mass": 12.0}, "chest": {"len": 0.55, "rad": 0.17, "mass": 22.0},
 		"head": {"len": 0.24, "rad": 0.12, "mass": 5.0}}
 	for sd in ["L", "R"]:
@@ -805,6 +896,11 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 	ragdolled = true
 	if _proxy:
 		_proxy.visible = false
+	# o corpo em queda não tem LOD (antes sumia a >22 m: caindo do prédio só aparecia já no chão)
+	for b0 in bones.values():
+		for c0 in b0.get_children():
+			if c0 is MeshInstance3D:
+				c0.visibility_range_end = 0.0
 	var world := get_tree().current_scene
 	var rbs := {}
 	var order := ["hips", "chest", "head", "thighL", "thighR", "shinL", "shinR", "upperL", "upperR", "foreL", "foreR"]

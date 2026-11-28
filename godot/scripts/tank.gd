@@ -104,9 +104,13 @@ func _physics_process(dt: float) -> void:
 	if global_position.x < ix0:
 		_path = PackedVector3Array()
 		goal = Vector3(global_position.x + 30.0, 0, 0) if absf(global_position.z) > 8.0 else Vector3(ix0 + 30.0, 0, 0)
+
+	# dentro da base (canto noroeste): sai pelo portão sul antes de seguir pelas ruas
+	var br: Rect2 = main.world2.BASE
+	if br.grow(2.0).has_point(Vector2(global_position.x, global_position.z)):
+		_path = PackedVector3Array()
 		var gate: Vector3 = main.world2.base_gate
-		if global_position.z > 50.0:
-			goal = gate + Vector3(0, 0, 4.0) if Vector2(global_position.x - gate.x, global_position.z - gate.z).length() > 6.0 else gate + Vector3(0, 0, -12.0)
+		goal = gate + Vector3(0, 0, 4.0) if Vector2(global_position.x - gate.x, global_position.z - gate.z).length() > 6.0 else gate + Vector3(0, 0, -14.0)
 	while _path.size() > 1 and Vector2(_path[0].x - global_position.x, _path[0].z - global_position.z).length() < 4.0:
 		_path.remove_at(0)
 	if _path.size() > 0:

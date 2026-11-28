@@ -14,6 +14,8 @@ signal hurt(cop)
 var gang := ""             # "g" verde / "p" rosa (membro de gangue)
 
 var target: Node3D
+var _alt_on := false
+var _main_target = null
 var alt_target: Node3D = null   # alvo que tem prioridade (gangster × policial em tiroteio)
 var searching := false
 var _idle_skip := 0.0     # a polícia ainda não sabe onde o jogador está (zona amarela): não atira
@@ -148,6 +150,8 @@ func knock(vel: Vector3, _dmg := 0.0) -> void:
 	if down or knocked > 0.0:
 		return
 	knocked = 3.0
+	if _fall_y < -1e8:
+		_fall_y = global_position.y
 	collision_mask = 0
 	body.rag_alive = true
 	body.ragdoll(vel, null, false)
@@ -161,10 +165,41 @@ func set_weapon(w: String) -> void:
 		body.give_gun(W.gun_mesh(w))
 		body.gun_kind = w
 
+var _air_y := -1e9
+var _fall_y := -1e9
+func _drop_weapon() -> void:
+	var mn = get_tree().current_scene
+	if mn == null or mn.get("combat") == null or swimming:
+		return
+	var pos := global_position
+	if body and body.parts.size() > 0 and is_instance_valid(body.parts[0]):
+		pos = body.parts[0].global_position
+	mn.combat.drop_gun(pos, weapon)
 func _get_up() -> void:
 	var hips := global_position
 	if body.parts.size() > 0 and is_instance_valid(body.parts[0]):
 		hips = body.parts[0].global_position
+	# dano de queda: >3,5 m machuca e manca, >11 m (ou sem vida) morre
+	if _fall_y > -1e8:
+		var drop := _fall_y - hips.y
+		_fall_y = -1e9
+		if drop > 3.5:
+			hp -= (drop - 3.5) * 22.0
+			limp_t = 10.0
+			var mn = get_tree().current_scene
+			if mn.get("audio"):
+				mn.audio.play("bones", hips, 0.0)
+		if drop > 11.0 or hp <= 0.0:
+			global_position = Vector3(hips.x, maxf(hips.y - 0.9, 0.05), hips.z)
+			down = true
+			died.emit(self)
+			_drop_weapon()
+			if kind in ["cop", "swat", "heavy"]:
+				var mk = get_tree().current_scene
+				if mk.get("cop_kills") != null and mk.wanted > 0:
+					mk.cop_kills += 1
+			get_tree().create_timer(30.0).timeout.connect(_cleanup)
+			return
 	var fd: bool = body.rag_face_down()
 	var wd: Array = body.wound_data.duplicate()
 	var col_parts: Array = body.parts.duplicate()
@@ -184,6 +219,7 @@ func _die(imp: Vector3, src, gore: bool) -> void:
 	collision_mask = 0
 	body.ragdoll(imp, src, gore)
 	died.emit(self)
+	_drop_weapon()
 	if kind in ["cop", "swat", "heavy"]:
 		var mn = get_tree().current_scene
 		if mn.get("cop_kills") != null and mn.wanted > 0:
@@ -196,6 +232,7 @@ var _side_dir := 1.0
 var cover_pos := Vector3.INF
 var _cover_t := 0.0
 var _peek := 0.0
+var _cover_total := 0.0
 var rescue_rb: RigidBody3D = null
 var rescue_dest := Vector3.ZERO
 var _rescue_t := 0.0
@@ -454,8 +491,17 @@ func _physics_process(dt: float) -> void:
 	speed = _base_speed * (1.0 - 0.55 * body.limp)
 	if not is_on_floor():
 		velocity.y -= 18.0 * dt
+		if _air_y < -1e8:
+			_air_y = global_position.y
+		# caindo de verdade (beirada, telhado): vira ragdoll e a queda dá dano ao levantar
+		if velocity.y < -8.5 and not swimming:
+			_fall_y = _air_y
+			_air_y = -1e9
+			knock(Vector3(velocity.x, velocity.y, velocity.z))
+			return
 	else:
 		velocity.y = -0.5
+		_air_y = -1e9
 	# no mar: nada na superfície (mais devagar e sem atirar)
 	var w2 = get_tree().current_scene.get("world2")
 	swimming = w2 != null and w2.is_swim(global_position.x, global_position.z) and global_position.y < w2.WATER_Y - 0.2
@@ -494,8 +540,18 @@ func _physics_process(dt: float) -> void:
 		return
 	if alt_target != null and (not is_instance_valid(alt_target) or alt_target.get("down") == true):
 		alt_target = null
+	# alvo prioritário temporário: guarda o alvo normal e volta para ele quando o outro sai
 	if alt_target != null:
+		if not _alt_on:
+			_alt_on = true
+			_main_target = target
 		target = alt_target
+	elif _alt_on:
+		_alt_on = false
+		target = _main_target if (_main_target != null and is_instance_valid(_main_target)) else target
+		_main_target = null
+	if target == null or not is_instance_valid(target):
+		return
 	var tp: Vector3 = target.global_position
 	var to := tp - global_position
 	to.y = 0
@@ -545,6 +601,12 @@ func _physics_process(dt: float) -> void:
 		else:
 			in_cover = true
 			_peek += dt
+			# não fica escondido para sempre: depois de ~7 s sai e avança/troca de lugar por um tempo
+			_cover_total += dt
+			if _cover_total > rng.randf_range(6.0, 9.0):
+				_cover_total = 0.0
+				cover_pos = Vector3.INF
+				_cover_t = rng.randf_range(7.0, 11.0)
 			var cyc := fmod(_peek, 3.0)
 			body.pose = "cover" if cyc < 1.6 else ""
 			if body.pose == "cover":

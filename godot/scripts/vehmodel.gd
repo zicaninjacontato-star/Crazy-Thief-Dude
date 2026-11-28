@@ -148,7 +148,7 @@ static func _bus(paint: Color) -> Dictionary:
 	var root := Node3D.new()
 	var L := 11.0
 	var W := 2.5
-	var H := 3.05
+	var H := 3.75     # pé-direito ~2 m por dentro (antes 1,33 m: a cabeça atravessava o teto)
 	var wr := 0.5
 	var body := _st()
 	var lit := _st()
@@ -164,16 +164,20 @@ static func _bus(paint: Color) -> Dictionary:
 			var zl: float = seg[1] - seg[0]
 			_sbox(body, Vector3(0.06, 0.55, zl), Vector3((W * 0.5 - 0.03) * s, 0.73, (seg[0] + seg[1]) * 0.5), paint)
 		_sbox(body, Vector3(0.06, 0.12, L - 0.02), Vector3((W * 0.5 - 0.04) * s, 1.48, 0), white)
+		_sbox(body, Vector3(0.06, 0.28, L), Vector3((W * 0.5 - 0.03) * s, 1.68, 0), paint)
+		_sbox(body, Vector3(0.06, 0.34, L), Vector3((W * 0.5 - 0.03) * s, H - 0.48, 0), white)
 	# frente e traseira (chapas), chassi escuro por baixo e piso de borracha cinza por dentro
 	_sbox(body, Vector3(W, 1.15, 0.08), Vector3(0, 0.95, hz - 0.04), paint)
 	_sbox(body, Vector3(W, 1.15, 0.08), Vector3(0, 0.95, -hz + 0.04), paint)
+	_sbox(body, Vector3(W, 0.8, 0.08), Vector3(0, 1.92, -hz + 0.04), paint)
+	CM._box(body, Vector3(W, 0.3, 0.08), Vector3(0, H - 0.47, hz - 0.04), white)
 	CM._box(body, Vector3(W - 0.2, 0.3, L - 0.4), Vector3(0, 0.6, 0), dark)
 	CM._box(body, Vector3(W - 0.12, 0.06, L - 0.2), Vector3(0, 1.36, 0), Color(0.24, 0.25, 0.27))
 	for wz in [3.6, -3.0]:
 		CM._box(body, Vector3(W - 0.75, 0.6, 1.6), Vector3(0, 0.72, wz), dark)   # interior da caixa de roda
 	# paredes internas (painéis claros) abaixo das janelas e forro do teto
 	for s in [-1.0, 1.0]:
-		CM._box(body, Vector3(0.03, 0.2, L - 0.3), Vector3((W * 0.5 - 0.09) * s, 1.48, 0), Color(0.78, 0.78, 0.75))
+		CM._box(body, Vector3(0.03, 0.44, L - 0.3), Vector3((W * 0.5 - 0.09) * s, 1.6, 0), Color(0.78, 0.78, 0.75))
 	_sbox(body, Vector3(W, 0.32, L), Vector3(0, H - 0.16, 0), white)
 	CM._box(body, Vector3(W - 0.14, 0.03, L - 0.2), Vector3(0, H - 0.33, 0), Color(0.86, 0.86, 0.84))
 	CM._box(body, Vector3(W - 0.3, 0.12, L - 1.6), Vector3(0, H + 0.06, -0.3), Color(0.75, 0.76, 0.78))   # ar-condicionado
@@ -182,16 +186,16 @@ static func _bus(paint: Color) -> Dictionary:
 	for i in n + 1:
 		var z := lerpf(-hz + 0.25, hz - 1.9, float(i) / n)
 		for s in [-1.0, 1.0]:
-			CM._box(body, Vector3(0.06, 1.1, 0.14), Vector3((W * 0.5 - 0.02) * s, 2.1, z), white)
+			CM._box(body, Vector3(0.06, 1.3, 0.14), Vector3((W * 0.5 - 0.02) * s, 2.47, z), white)
 	# vidros laterais e frontal/traseiro (malha separada)
 	for s in [-1.0, 1.0]:
-		CM._box(glass, Vector3(0.02, 1.1, L - 2.2), Vector3((W * 0.5 - 0.01) * s, 2.1, -0.85), Color(0.1, 0.14, 0.18))
-	CM._box(glass, Vector3(W - 0.15, 1.45, 0.04), Vector3(0, 2.0, hz - 0.02), Color(0.1, 0.14, 0.18))
-	CM._box(glass, Vector3(W - 0.5, 0.8, 0.04), Vector3(0, 2.2, -hz + 0.02), Color(0.1, 0.14, 0.18))
+		CM._box(glass, Vector3(0.02, 1.3, L - 2.2), Vector3((W * 0.5 - 0.01) * s, 2.47, -0.85), Color(0.1, 0.14, 0.18))
+	CM._box(glass, Vector3(W - 0.15, 1.66, 0.04), Vector3(0, 2.3, hz - 0.02), Color(0.1, 0.14, 0.18))
+	CM._box(glass, Vector3(W - 0.5, 0.83, 0.04), Vector3(0, 2.71, -hz + 0.02), Color(0.1, 0.14, 0.18))
 	# porta dianteira e do meio (lado direito = -X)
 	for dz in [hz - 1.0, -0.5]:
-		CM._box(glass, Vector3(0.03, 2.2, 1.1), Vector3(-W * 0.5 - 0.005, 1.55, dz), Color(0.12, 0.16, 0.2))
-		CM._box(body, Vector3(0.04, 2.25, 0.05), Vector3(-W * 0.5 - 0.01, 1.55, dz), dark)
+		CM._box(glass, Vector3(0.03, 2.75, 1.1), Vector3(-W * 0.5 - 0.005, 1.82, dz), Color(0.12, 0.16, 0.2))
+		CM._box(body, Vector3(0.04, 2.8, 0.05), Vector3(-W * 0.5 - 0.01, 1.82, dz), dark)
 	# parachoques, painel frontal, letreiro
 	CM._box(body, Vector3(W + 0.04, 0.35, 0.14), Vector3(0, 0.45, hz + 0.02), dark)
 	CM._box(body, Vector3(W + 0.04, 0.35, 0.14), Vector3(0, 0.45, -hz - 0.02), dark)
@@ -220,8 +224,8 @@ static func _bus(paint: Color) -> Dictionary:
 	# catraca, barras verticais e corrimão no teto
 	CM._box(body, Vector3(0.6, 0.9, 0.08), Vector3(-0.5, 1.85, hz - 2.2), metal)
 	for i in 5:
-		CM._prim(body, _cyl(0.025, H - 1.7, 6), Transform3D(Basis(), Vector3(0.22, 1.39 + (H - 1.7) * 0.5, hz - 2.0 - i * 2.0)), Color(0.85, 0.75, 0.15))
-	CM._prim(body, _cyl(0.025, L - 2.0, 6), Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, 2.6, -0.6)), Color(0.75, 0.75, 0.2))
+		CM._prim(body, _cyl(0.025, H - 1.72, 6), Transform3D(Basis(), Vector3(0.22, 1.39 + (H - 1.72) * 0.5, hz - 2.0 - i * 2.0)), Color(0.85, 0.75, 0.15))
+	CM._prim(body, _cyl(0.025, L - 2.0, 6), Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, H - 0.6, -0.6)), Color(0.75, 0.75, 0.2))
 	var bm := MeshInstance3D.new()
 	bm.mesh = body.commit()
 	bm.material_override = CM.vc_mat()

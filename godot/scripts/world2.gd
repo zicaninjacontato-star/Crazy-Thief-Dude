@@ -51,13 +51,18 @@ const PEN_X0 := -584.0       # península estreita a oeste só com o aeroporto (
 const PEN_Z := 50.0
 var fish_spots: Array = []   # [pos do pescador, yaw]
 
-const BASE := Rect2(-584.0, 50.0, 150.0, 110.0)   # base do exército: canto isolado ao norte da ponta da península
+const BASE := Rect2(-244.0, 440.0, 150.0, 110.0)  # base do exército: canto noroeste da ilha (longe do aeroporto, que fica a oeste)
 const ISLAND := Rect2(110.0, -660.0, 200.0, 170.0) # ilha ao sul, ligada por ponte
+const ISLETS := [Rect2(430.0, -575.0, 95.0, 80.0), Rect2(140.0, 524.0, 95.0, 80.0), Rect2(-860.0, 250.0, 90.0, 80.0)]   # leste (ponte), norte (ponte) e oeste (só de barco)   # ilhas pequenas (islets.gd)
 const RIM_W := 7.0                                  # o mar começa logo depois do costão rochoso
+
+## a terra que termina na praia leste (linha SHORE_X): só a ilha principal/ilha do sul, não as ilhotas do mar
+static func beach_rect(r: Rect2) -> bool:
+	return r.position.x < SHORE_X - 1.0 and r.end.x >= SHORE_X - 1.0
 
 ## retângulos de terra (o resto é mar)
 static func land_rects() -> Array:
-	return [Rect2(ISL_X0, ISL_Z0, SHORE_X - ISL_X0, ISL_Z1 - ISL_Z0), Rect2(PEN_X0, -PEN_Z, ISL_X0 - PEN_X0 + 2.0, PEN_Z * 2.0), BASE, ISLAND]
+	return [Rect2(ISL_X0, ISL_Z0, SHORE_X - ISL_X0, ISL_Z1 - ISL_Z0), Rect2(PEN_X0, -PEN_Z, ISL_X0 - PEN_X0 + 2.0, PEN_Z * 2.0), BASE, ISLAND] + ISLETS
 
 static func _on_land(p: Vector2) -> bool:
 	for r in land_rects():
@@ -75,13 +80,14 @@ static func rim_edges() -> Array:
 		var x1: float = r.end.x
 		var z1: float = r.end.y
 		var sides := [[Vector2(x0, z1), Vector2(x1, z1), Vector2(0, 1)], [Vector2(x0, z0), Vector2(x1, z0), Vector2(0, -1)], [Vector2(x0, z0), Vector2(x0, z1), Vector2(-1, 0)]]
-		if x1 < SHORE_X - 1.0:
+		var bch := beach_rect(r)
+		if not bch:
 			sides.append([Vector2(x1, z0), Vector2(x1, z1), Vector2(1, 0)])
 		for sd in sides:
 			var a: Vector2 = sd[0]
 			var b: Vector2 = sd[1]
 			var n: Vector2 = sd[2]
-			if n.y != 0.0 and b.x > SHORE_X - 6.0:
+			if bch and n.y != 0.0 and b.x > SHORE_X - 6.0:
 				b.x = SHORE_X - 6.0
 			var L := a.distance_to(b)
 			var t := (b - a).normalized()
@@ -109,7 +115,7 @@ func sea_dist(x: float, z: float) -> float:
 	# leste: a água começa na linha da praia; nos outros lados, 24 m depois da borda (costão)
 	var best := 1e9
 	for r in land_rects():
-		var x1: float = SHORE_X if r.end.x >= SHORE_X else r.end.x + RIM_W
+		var x1: float = SHORE_X if beach_rect(r) else r.end.x + RIM_W
 		var dx := maxf(x - x1, r.position.x - RIM_W - x)
 		var dz := maxf(z - (r.end.y + RIM_W), (r.position.y - RIM_W) - z)
 		var d := Vector2(dx, dz).length() if dx > 0.0 and dz > 0.0 else maxf(dx, dz)
@@ -226,10 +232,17 @@ func _beach() -> void:
 		var pa: Vector3 = re[0]
 		var pb: Vector3 = re[1]
 		var n: Vector3 = re[2]
+		# rampa reta só ao longo da borda; nos cantos convexos uma peça em leque com o mesmo perfil
+		# pela distância ao canto (antes as duas rampas se estendiam 60 m e se cruzavam: "buraco" em V)
 		if n.x != 0.0:
-			_strip("x", n.x, pa.x, rim, minf(pa.z, pb.z) - (60.0 if re[3] else 0.0), maxf(pa.z, pb.z) + (60.0 if re[4] else 0.0))
+			_strip("x", n.x, pa.x, rim, minf(pa.z, pb.z), maxf(pa.z, pb.z))
 		else:
-			_strip("z", n.z, pa.z, rim, minf(pa.x, pb.x) - (60.0 if re[3] else 0.0), maxf(pa.x, pb.x) + (60.0 if re[4] else 0.0))
+			_strip("z", n.z, pa.z, rim, minf(pa.x, pb.x), maxf(pa.x, pb.x))
+		var t: Vector3 = (pb - pa).normalized()
+		if re[3]:
+			_corner(pa, n, -t, rim)
+		if re[4]:
+			_corner(pb, n, t, rim)
 	_rocks()
 	# pontas da faixa da praia: rampa de areia até o fundo (antes ficava um "buraco" no fim da faixa)
 	for sg in [-1.0, 1.0]:
@@ -415,6 +428,39 @@ func _interior(type: String, o: Vector3) -> void:
 
 
 ## faixa de areia com rampa: eixo "x" (perfil em x, extensão em z) ou "z"; sign = para fora da ilha
+## canto convexo do costão: um quarto de "cone" entre as direções u e v (as duas para o mar)
+func _corner(c: Vector3, u: Vector3, v: Vector3, prof: Array) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seg := 12
+	for i in seg:
+		var a0 := float(i) / seg * PI * 0.5
+		var a1 := float(i + 1) / seg * PI * 0.5
+		var d0: Vector3 = u * cos(a0) + v * sin(a0)
+		var d1: Vector3 = u * cos(a1) + v * sin(a1)
+		for k in prof.size() - 1:
+			var r0: float = prof[k][0]
+			var r1: float = prof[k + 1][0]
+			var y0: float = prof[k][1]
+			var y1: float = prof[k + 1][1]
+			var q := [c + d0 * r0 + Vector3(0, y0, 0), c + d0 * r1 + Vector3(0, y1, 0), c + d1 * r1 + Vector3(0, y1, 0), c + d1 * r0 + Vector3(0, y0, 0)]
+			# as duas faces (o sentido do leque muda com o canto): nunca fica invisível
+			for tri in [[q[0], q[1], q[2], q[0], q[2], q[3]], [q[0], q[2], q[1], q[0], q[3], q[2]]]:
+				for vv in tri:
+					st.set_uv(Vector2(vv.x, vv.z) * 0.2)
+					st.add_vertex(vv)
+	st.generate_normals()
+	var sm := st.commit()
+	var mi := MeshInstance3D.new()
+	mi.mesh = sm
+	mi.material_override = M.sand()
+	add_child(mi)
+	var cs := CollisionShape3D.new()
+	var shp := sm.create_trimesh_shape()
+	shp.backface_collision = true
+	cs.shape = shp
+	body.add_child(cs)
+
 func _strip(axis: String, sgn: float, edge: float, prof: Array, a0: float, a1: float, mat: Material = null) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -559,16 +605,16 @@ func _army_base() -> void:
 	_label("BASE MILITAR · ACESSO RESTRITO", Vector3(gate_x, 4.4, z0 - 0.4), 140, Color(1.0, 0.3, 0.2), PI, 0.012)
 
 static func fish_defs() -> Array:
-	return [[Vector3(-90.0, 0, ISL_Z1), Vector3(0, 0, 1)], [Vector3(120.0, 0, ISL_Z1), Vector3(0, 0, 1)],
+	return [[Vector3(-30.0, 0, ISL_Z1), Vector3(0, 0, 1)], [Vector3(120.0, 0, ISL_Z1), Vector3(0, 0, 1)],
 			[Vector3(-120.0, 0, ISL_Z0), Vector3(0, 0, -1)], [Vector3(40.0, 0, ISL_Z0), Vector3(0, 0, -1)], [Vector3(ISL_X0, 0, 200.0), Vector3(-1, 0, 0)],
-			[Vector3(-364.0, 0, PEN_Z), Vector3(0, 0, 1)], [Vector3(-324.0, 0, -PEN_Z), Vector3(0, 0, -1)], [Vector3(ISLAND.position.x, 0, -600.0), Vector3(-1, 0, 0)]]
+			[Vector3(ISLAND.position.x, 0, -600.0), Vector3(-1, 0, 0)]]     # (sem os 2 deques da península do aeroporto)
 
 ## mar: uma malha só (1 draw call) cobrindo tudo menos a terra (+ faixa do costão), em faixas de z
 func _water_mesh() -> void:
 	var holes := []
 	for r in land_rects():
 		var x0: float = r.position.x - RIM_W + 1.0
-		var x1: float = SHORE_X - 4.0 if r.end.x >= SHORE_X else r.end.x + RIM_W - 1.0
+		var x1: float = SHORE_X - 4.0 if beach_rect(r) else r.end.x + RIM_W - 1.0
 		holes.append(Rect2(x0, r.position.y - RIM_W + 1.0, x1 - x0, r.size.y + 2.0 * RIM_W - 2.0))
 	var X0 := -3200.0
 	var X1 := 3200.0

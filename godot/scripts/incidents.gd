@@ -30,6 +30,7 @@ func clear() -> void:
 	gang_resp = {}
 	cases = []
 	_leaving = []
+	tows = []
 
 func _all_nodes() -> Array:
 	var out: Array = _leaving.duplicate()
@@ -37,6 +38,8 @@ func _all_nodes() -> Array:
 		for u in gang_resp.units:
 			out.append(u.car)
 		out += gang_resp.cops
+	for tj in tows:
+		out.append(tj.tow)
 	for cs in cases:
 		for k in ["unit", "tow", "suspect"]:
 			if cs.get(k) != null:
@@ -75,6 +78,8 @@ func _crew(c, n: int) -> Array:
 		c.set_door(1.0)
 		main.get_tree().create_timer(1.2).timeout.connect(func(): if is_instance_valid(c): c.set_door(0.0))
 	main.audio.play("door", c.global_position)
+	if "siren_on" in c:
+		c.siren_on = false
 	for i in n:
 		var side: float = 1.0 if i % 2 == 0 else -1.0
 		var cp := Cop.new()
@@ -145,6 +150,24 @@ func tick(dt: float) -> void:
 		_scan_runover()
 	for cs in cases.duplicate():
 		_case_tick(cs, dt)
+	for tj in tows.duplicate():
+		if tj.tow == null or not is_instance_valid(tj.tow):
+			tows.erase(tj)
+			continue
+		if is_instance_valid(tj.car) and tj.car == main.player.vehicle:
+			_leave(tj.tow)          # o jogador desvirou/voltou para o carro: dispensa o guincho
+			tows.erase(tj)
+			continue
+		_tow_tick(tj, dt)
+
+## guincho para qualquer carro (capotado, quebrado): vem pela rua, engata e leva para o pátio
+var tows: Array = []
+func call_tow(c) -> void:
+	if not is_instance_valid(c) or c.has_meta("tow_called"):
+		return
+	c.set_meta("tow_called", true)
+	var tw = _spawn_unit(c.global_position, true)
+	tows.append({"car": c, "tow": tw, "tnav": {}, "state": "tow"})
 
 # ---------------------------------------------------------------- gangue × polícia
 ## um membro de gangue atirou no jogador
@@ -155,9 +178,12 @@ func on_gang_shot(m) -> void:
 	# o jogador está revidando: a polícia não se mete (só quem estiver passando)
 	if _now() - main.combat.last_shot_t < 8.0:
 		return
-	if rng.randf() > 0.35:
-		return            # nem todo tiro vira chamado; uma rajada sim
 	var pos: Vector3 = m.global_position
+	# só vem se algum policial estiver passando por perto na hora e ouvir/ver o tiroteio
+	if not main.police.cop_near(pos, 70.0) and not main.police.cop_near(main.player.global_position, 70.0):
+		return
+	if rng.randf() > 0.5:
+		return
 	gang_resp = {"pos": pos, "units": [], "cops": [], "t": 0.0, "extra_t": 30.0}
 	_gang_add_unit()
 
@@ -216,9 +242,14 @@ func _gang_tick(dt: float) -> void:
 		cp.target = t
 		cp.searching = false
 		cp.cool = minf(cp.cool, 1.2)
+	# gangsters alternam: ora no policial mais perto, ora no jogador (antes ignoravam o jogador)
 	for q in gs:
+		if _now() < q.get_meta("alt_t", 0.0):
+			continue
+		q.set_meta("alt_t", _now() + rng.randf_range(2.5, 5.0))
 		var cp = _nearest(q.global_position, gang_resp.cops, 35.0)
-		q.alt_target = cp
+		var pl_d: float = q.global_position.distance_to(main.player.global_position)
+		q.alt_target = cp if (cp != null and (rng.randf() < 0.55 or pl_d > 40.0)) else null
 	# acabou: ninguém da gangue por perto (ou demorou demais) → voltam para as viaturas e vão embora
 	if (gs.is_empty() and gang_resp.t > 8.0) or gang_resp.t > 150.0 or main.wanted > 0:
 		for q in _gangsters_near(pos, 80.0):
