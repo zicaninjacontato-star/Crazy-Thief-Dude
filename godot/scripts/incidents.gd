@@ -470,7 +470,7 @@ func _tow_tick(cs: Dictionary, dt: float) -> void:
 		_leave(tw)
 		cs.tow = null
 		return
-	var hooked = tw.get_meta("towing", null)
+	var hooked = tw.get_meta("towing") if tw.has_meta("towing") else null
 	if hooked == null:
 		var d: float = tw.global_position.distance_to(wreck.global_position)
 		_drive(tw, wreck.global_position, cs.tnav, dt, clampf((d - 8.0) * 0.8, 0.0, 22.0))

@@ -4317,7 +4317,7 @@ func _test_views() -> void:
 			for r in missions.racers:
 				if is_instance_valid(r.car):
 					print("RACE r pos=", r.car.global_position.snapped(Vector3.ONE), " st=", snappedf(r.get("st", 0.0), 0.1), " thr=", snappedf(r.car.throttle, 0.1), " brk=", r.car.brake_in, " hold=", r.car.hold, " frz=", r.car.freeze, " steer=", snappedf(r.car.steer_in, 0.1))
-			print("RACE ", frames, " active=", missions.active, " text=", missions.text, " money=", money, " racers=", rs, " veh=", player.vehicle != null)
+			print("RACE ", frames, " active=", missions.active, " text=", missions.text, " money=", money, " racers=", rs, " veh=", player.vehicle != null, " hp=", int(hp), " dead=", combat.dead, " busted=", combat.busted_t, " wanted=", wanted, " pos=", player.global_position.snapped(Vector3.ONE))
 	if v == "busjack":
 		if frames == 4:
 			var b = null
