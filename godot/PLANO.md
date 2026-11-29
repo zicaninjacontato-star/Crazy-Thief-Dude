@@ -1,0 +1,93 @@
+# Plano do Crazy Thief Dude (versão Godot)
+
+Plano combinado com o usuário depois do Lote 23 (build 63, `b95770b6`). **Nada daqui foi feito ainda.**
+Cada item é feito aos poucos, em lotes pequenos, testando no celular antes de seguir.
+Responder sempre em português. Os detalhes técnicos do que já existe estão no `CLAUDE.md` (parágrafo da fatia Godot).
+
+## Ordem das atualizações (definida pelo usuário)
+
+1. **Visual e animação**
+2. **Som e vida**
+3. **Variedade de gente**
+4. **O que fazer com o dinheiro**
+5. **Parte técnica**
+6. **História** (campanha abaixo)
+7. **Otimização completa e polimento**
+
+## 1. Visual e animação
+
+- Personagem com **esqueleto e animações de verdade** (andar, correr, pular, entrar/sair do carro, atirar, nadar, cair, levantar), no lugar do corpo de cápsulas.
+  - Risco alto: mexe em ragdoll (`humanoid.ragdoll`, `ragmuscle.gd`), roupas (`humanoid.build` ex), ferimentos/gore, sentar em veículo (`seat_pos`, `seat_npc`), natação, poses do celular (`arm_pose`) e LOD (`set_far`).
+  - Fazer em etapas: **só o jogador → testar → pedestres e polícia → testar**.
+- **Carros** com modelos 3D melhores (low-poly bem feito) no lugar dos gerados por código (`carmodel.gd`/`vehmodel.gd`), mantendo dano por peça, portas, tuning e motoristas.
+- **Clima**: chuva com rua molhada, neblina de manhã, tempestade no mar (o ciclo dia/noite já existe em `daynight.gd`).
+
+## 2. Som e vida
+
+- **Rádio nos carros**: estações e locutor gerado.
+- Mais **falas de NPCs** (xingar, pedir socorro, comentar a roupa) e **rádio da polícia** ("suspeito indo para o norte").
+- **Música dinâmica**: tensão em perseguição, calma na praia.
+
+## 3. Variedade de gente
+
+- Tipos de corpo diferentes, mulheres e homens com modelos próprios, idosos, crianças.
+- Roupas de trabalho (médico, gari, segurança etc.).
+- Cachorros na rua.
+
+## 4. O que fazer com o dinheiro
+
+- **Imóveis à venda** (placa "VENDE-SE"): apartamento no terraço, casa de praia na ilha do sul, galpão-garagem para 6 carros. Cada um vira ponto de save, de renascer e garagem.
+- **Negócios**: oficina do Tio, lanchonete, loja 24h e boate.
+  - Rendem **$ por dia de jogo**; o dinheiro é buscado no cofre do negócio.
+  - **Eventos** de vez em quando: gangue ataca (defender) ou assalto (perseguir).
+- **Coleções**: tesouros das ilhotas, carros raros escondidos, fotos de lugares com o celular.
+- Outros lugares para entrar: bar/boate com dança, academia (força), quadra com mini-jogo, posto de gasolina, metrô/trem dentro da cidade.
+- Save com mais coisas do mundo: imóveis, negócios, progresso.
+
+## 5. Parte técnica
+
+- Separar o `main.gd` (mais de 5 mil linhas) em módulos menores. Se surgirem erros em lugares sem relação com a mudança, **antecipar este item**.
+- Teste de desempenho direto no celular do usuário (FPS e o que pesa) para guiar o item 7.
+- Lembrete: os testes da sessão são só no PC, com renderização por software (`run7.sh`, vistas `--view=`).
+
+## 6. História — campanha (aprovada pelo usuário)
+
+**Premissa:** o **Dude** sai da cadeia sem nada. O **Tio Bigode** (dono da oficina, amigo da família) dá abrigo na casa segura em troca de favores. A cidade é dividida entre a **gangue Verde** e a **gangue Rosa**, e a polícia está comprada por alguém de cima. O Dude quer subir de ladrão de rua a dono da cidade e descobrir quem armou a prisão dele.
+
+### Ato 1 — Ladrão de rua (só a cidade liberada)
+1. **Liberdade** (tutorial): sair da delegacia, ir à casa segura, pegar o carro na garagem. Ensina dirigir, minimapa e salvar dormindo.
+2. **Primeiro serviço**: roubar um carro específico estacionado e levar à oficina do Tio. Ensina roubo (vidro/mixa) e oficina.
+3. **Lição de rua**: assaltar a loja 24h com a pistola que o Tio dá, fugir de 2★ e usar a máscara. Ensina procurado, zona amarela e máscara.
+4. **Racha da verdade**: o Tio aposta em você; precisa ficar em 1º. Libera a **ponte norte** e a ilhota norte.
+
+### Ato 2 — Entre duas gangues (libera ilhotas e aeroporto)
+5. **Recado da Verde**: entregar drogas em 3 pontos com policial patrulhando.
+6. **Recado da Rosa**: eliminar um alvo numa festa no terraço. **Escolha moral**: matar ou deixar fugir (muda quem ajuda no final).
+7. **O cofre**: invadir o esconderijo da gangue escolhida (ou da outra), abrir o cofre (senha ou explosivo) e aguentar as ondas.
+8. **Tesouro afundado**: mapa do cofre leva ao baú no fundo do mar da ilhota leste. Exige roupa de mergulho e arpão; tubarão no caminho. Libera a **ponte leste**.
+9. **Pista privada**: invadir o aeroporto (rampa escondida ou portão) e roubar um avião com carga. Descobre que quem armou foi o **Delegado Vargas**.
+
+### Ato 3 — Contra a polícia (libera armas pesadas e a base)
+10. **Prova**: fotografar com o celular o Vargas recebendo dinheiro de uma gangue, sem ser visto (furtivo, distância, máscara).
+11. **Fuga do hospital**: o Tio leva um tiro e está no hospital com a polícia chegando; tirá-lo pelo heliponto ou pela escada.
+12. **Arsenal**: roubar a base do exército (helicóptero de ataque ou caça).
+13. **Final — Cidade sem dono**: invadir a delegacia e enfrentar o Vargas no telhado, com 5★ e o exército atrás. **Dois finais** conforme a escolha da missão 6 (gangue aliada ajuda ou termina sozinho).
+
+**Pós-jogo:** cidade toda liberada, gangues aliadas/inimigas permanentes, missões repetíveis, o Tio entrega os negócios.
+
+### Como aparece na tela
+- Marcador **"★" amarelo** no mapa para a missão da história (separado das paralelas).
+- **Cena de abertura curta** por missão (câmera de cinema + faixas pretas + diálogo em legenda; o sistema de cinema já existe em `ui.cinematic`/`main.cine_cam`).
+- **Telefonemas** pelo celular (`phone.gd`): o Tio liga para passar a próxima missão.
+- **Áreas travadas** com aviso ("Ponte em obras — volte depois") até liberar.
+- Progresso salvo: missão atual, escolhas, o que está liberado.
+
+### Pendente de decisão do usuário
+- Nomes (Dude, Tio Bigode, Delegado Vargas) — o usuário "amou tudo", então ficam, salvo pedido contrário.
+- Tom: sério ou zoeira — perguntar antes de escrever os diálogos.
+- Fazer por atos (recomendado: Ato 1 + imóveis primeiro, testar no celular, depois o resto).
+
+## 7. Otimização completa e polimento
+
+- Medir no celular e atacar o que mais pesa (CPU de física/IA, draw calls, sombras).
+- Polir: bugs restantes, sons, textos, menus, transições.
