@@ -9,6 +9,31 @@ Responder sempre em português. Os detalhes técnicos do que já existe estão n
 - Seguir também as observações do Claude: cada item em **etapas pequenas**, testando no celular entre elas (ex.: no item 1, primeiro só o personagem do jogador, depois pedestres/polícia, depois carros).
 - Se aparecerem erros em lugares sem relação com a mudança, **antecipar a parte técnica (item 5)** — separar o `main.gd` em módulos.
 
+## Passo 0 — Lote 24 (fazer ANTES do item 1)
+
+Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coisas novas** (se ficar grande, dividir em 24a/24b para testar no meio).
+
+**Bugs**
+- **Moto cai em toda curva** — provável causa: `main._moto_tip_tick` (Lote 23) confunde a inclinação da curva com moto tombada (`basis.y.y < 0,55`). Só valer parada/quase deitada no chão.
+- **Ônibus**: dá para atravessar o vidro da frente (limite do corredor em `_bus_ride_tick`) e o jogador em pé é **atropelado dentro do ônibus** (`main._car_vs_player` não ignora o ônibus em que ele está).
+- **Sair do barco = fica nadando em cima** (o `player.swimming` considera o mar embaixo; precisa respeitar o convés/`ride`).
+- **Barcos/jet-skis flutuando dentro da base militar** (rotas/pontos de barco antigos ficaram dentro da base nova no noroeste).
+- **Ilhotas só pelo mar**: remover as pontes norte e leste até as ilhotas (manter a ponte sul da ilha original e a rua z=−400 até ela) e as rotas de `BRIDGE_ROUTES` que iam para elas.
+
+**Ajustes simples**
+- Som **abafado debaixo d'água** (filtro no áudio com a câmera submersa).
+- **Tubarão e baleia** mais lentos e matando em **3 mordidas** (não 1).
+- **Remover o tubarão gigante com cena** (`sea.gd` `_squid_*`/boca gigante): o veículo para, afunda e vêm **vários tubarões** atacar.
+- **Remover o guincho** (`incidents.call_tow`/`tows`, guincho dos casos de atropelamento); carro capotado/carcaça volta a sumir fora da vista.
+- **Mirar com o arpão debaixo d'água** (mira/câmera submersa).
+
+**Coisas novas**
+- **Paraquedas**: abre ao pular de avião/helicóptero ou cair de altura, desce devagar, guiável pelo analógico, comprável. Pose simples agora; bonita no item 1.
+- **Base militar de verdade**: soldados patrulhando; roubar/matar lá dentro = **5★ na hora**; cabanas, hangar menor, veículos militares (jipe, caminhão, tanque estacionado) e um **prédio de comando** pequeno e detalhado (estilo delegacia).
+- **Dano por peça em avião/helicóptero**: asa → rola e cai; cauda/rotor de cauda → helicóptero gira descontrolado; hélice → perde potência.
+
+**Deixar para o item 1:** cair na água em ragdoll — agora só corrigir o comportamento (fica na água e começa a nadar, não "levanta do chão"); a animação exclusiva de se recompor na água vem com o esqueleto novo. Bugs de corpo/pose/roupa/ragdoll também esperam o item 1.
+
 ## Ordem das atualizações (definida pelo usuário)
 
 1. **Visual e animação**
