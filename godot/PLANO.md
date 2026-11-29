@@ -4,6 +4,11 @@ Plano combinado com o usuário depois do Lote 23 (build 63, `b95770b6`). **Nada 
 Cada item é feito aos poucos, em lotes pequenos, testando no celular antes de seguir.
 Responder sempre em português. Os detalhes técnicos do que já existe estão no `CLAUDE.md` (parágrafo da fatia Godot).
 
+## Como trabalhar (aprovado pelo usuário)
+
+- Seguir também as observações do Claude: cada item em **etapas pequenas**, testando no celular entre elas (ex.: no item 1, primeiro só o personagem do jogador, depois pedestres/polícia, depois carros).
+- Se aparecerem erros em lugares sem relação com a mudança, **antecipar a parte técnica (item 5)** — separar o `main.gd` em módulos.
+
 ## Ordem das atualizações (definida pelo usuário)
 
 1. **Visual e animação**
@@ -82,10 +87,10 @@ Responder sempre em português. Os detalhes técnicos do que já existe estão n
 - **Áreas travadas** com aviso ("Ponte em obras — volte depois") até liberar.
 - Progresso salvo: missão atual, escolhas, o que está liberado.
 
-### Pendente de decisão do usuário
-- Nomes (Dude, Tio Bigode, Delegado Vargas) — o usuário "amou tudo", então ficam, salvo pedido contrário.
-- Tom: sério ou zoeira — perguntar antes de escrever os diálogos.
-- Fazer por atos (recomendado: Ato 1 + imóveis primeiro, testar no celular, depois o resto).
+### Decisões do usuário
+- Nomes: **Dude, Tio Bigode, Delegado Vargas** (aprovados).
+- Tom **misturado**: algumas missões sérias (crime, traição, o Vargas, Fuga do hospital, Final) e outras zoeira/engraçadas (ex.: Primeiro serviço, Lição de rua, Racha da verdade, Recado da Verde, Tesouro afundado). Diálogos com humor nas leves e drama nas pesadas.
+- Campanha feita **por atos**: Ato 1 → testar no celular → Ato 2 → testar → Ato 3.
 
 ## 7. Otimização completa e polimento
 
