@@ -96,7 +96,8 @@ func apply(dt: float, force := false) -> void:
 	var day := smoothstep(-0.12, 0.25, e)
 	night = 1.0 - day
 	var dusk := clampf(1.0 - absf(e) / 0.32, 0.0, 1.0)
-	var key := "%d_%d_%d" % [roundi(day * 30.0), roundi(dusk * 15.0), roundi(tod * 2.0)]
+	var wcl: float = main.weather.cloud if main.get("weather") != null else 0.0
+	var key := "%d_%d_%d_%d" % [roundi(day * 30.0), roundi(dusk * 15.0), roundi(tod * 2.0), roundi(wcl * 12.0)]
 	if key != _sky_key or force:
 		_sky_key = key
 		var tq := roundf(tod * 2.0) / 2.0
@@ -123,6 +124,18 @@ func apply(dt: float, force := false) -> void:
 		env.ambient_light_color = Color(0.34, 0.39, 0.52).lerp(Color(0.56, 0.56, 0.58), day)
 		env.fog_light_color = Color(0.09, 0.11, 0.18).lerp(Color(0.68, 0.75, 0.84), day).lerp(Color(0.85, 0.6, 0.45), dusk * 0.5)
 		env.tonemap_exposure = lerpf(1.3, 0.95, day)
+		# clima (1e): nublado = céu e neblina cinza, sol fraco (quase sem sombra na tempestade),
+		# luz ambiente mais difusa
+		if wcl > 0.01:
+			var cq := roundf(wcl * 12.0) / 12.0
+			var grey_t := Color(0.42, 0.45, 0.5).lerp(Color(0.06, 0.07, 0.09), night)
+			var grey_h := Color(0.6, 0.62, 0.65).lerp(Color(0.1, 0.11, 0.14), night)
+			sky.sky_top_color = sky.sky_top_color.lerp(grey_t, cq * 0.9)
+			sky.sky_horizon_color = sky.sky_horizon_color.lerp(grey_h, cq * 0.85)
+			sky.sun_angle_max = lerpf(sky.sun_angle_max, 2.0, cq)
+			sun.light_energy *= lerpf(1.0, 0.22, cq)
+			env.ambient_light_energy *= lerpf(1.0, 1.12, cq * day)
+			env.fog_light_color = env.fog_light_color.lerp(Color(0.55, 0.58, 0.62).lerp(Color(0.08, 0.09, 0.12), night), cq * 0.8)
 	# janelas e postes: só mexe nos materiais quando a noite muda de verdade (cada mudança
 	# de material reenvia os parâmetros para a GPU; fazer isso todo quadro custava caro)
 	var nq := roundf(night * 60.0) / 60.0

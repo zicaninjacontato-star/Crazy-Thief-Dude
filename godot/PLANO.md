@@ -50,7 +50,8 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 - **Etapa 1a FEITA**: corpo de pele contínua com `Skeleton3D` só no jogador (ver CLAUDE.md).
 - **Etapa 1b FEITA**: o mesmo corpo em pedestres/polícia/gangues/soldados/motoristas (cores por shader, malhas compartilhadas). 
 - **Etapa 1c FEITA**: corrida, curvas, parado vivo, aterrissagem, queda longa, natação e recuperação na água. 
-- **Etapa 1d FEITA**: carros com faróis/lanternas/grade/retrovisores/frisos/caixas de roda/limpadores/escapamento e rodas torneadas (mesmo gerador, sem custo de draw call). Próxima: 1e = clima.
+- **Etapa 1d FEITA**: carros com faróis/lanternas/grade/retrovisores/frisos/caixas de roda/limpadores/escapamento e rodas torneadas (mesmo gerador, sem custo de draw call). 
+- **Etapa 1e FEITA**: clima (chuva com rua molhada, neblina de manhã, tempestade com raios e mar agitado, aderência menor no molhado, opção em Configurações). **Item 1 concluído.**
 
 - Personagem com **esqueleto e animações de verdade** (andar, correr, pular, entrar/sair do carro, atirar, nadar, cair, levantar), no lugar do corpo de cápsulas.
   - Risco alto: mexe em ragdoll (`humanoid.ragdoll`, `ragmuscle.gd`), roupas (`humanoid.build` ex), ferimentos/gore, sentar em veículo (`seat_pos`, `seat_npc`), natação, poses do celular (`arm_pose`) e LOD (`set_far`).

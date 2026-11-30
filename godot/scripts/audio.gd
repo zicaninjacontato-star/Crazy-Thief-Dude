@@ -78,6 +78,8 @@ func _ready() -> void:
 		_job("shot_" + w, _gun.bind(w, 1), true)
 	_job("@city", _city_loop)
 	_job("@sea", _sea_loop)
+	_job("rain", _rain_loop)
+	_job("thunder", _thunder)
 	# vozes, baleia, tanque e caça: gerados aos poucos (não atrasam o carregamento)
 	var specs := _voice_specs()
 	sounds["scream"] = []
@@ -464,6 +466,53 @@ func _sea_loop() -> AudioStreamWAV:
 			var tt := i / RATE
 			var f := 1800.0 - tt * 1400.0 + sin(tt * 60.0) * 120.0
 			out[idx] += sin(TAU * f * tt) * sin(PI * tt / 0.5) * 0.05
+	return _wav(out)
+
+## chuva (1e): ruído claro filtrado + gotas estalando, em loop de 3 s
+func _rain_loop() -> AudioStreamWAV:
+	var dur := 3.0
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41
+	var y := 0.0
+	var y2 := 0.0
+	for i in n:
+		var r := rng.randf() * 2.0 - 1.0
+		y += 0.55 * (r - y)
+		y2 += 0.06 * (r - y2)
+		out[i] = (y - y2) * 0.32 + y2 * 0.4
+	for k in 260:
+		var i0 := rng.randi_range(0, n - 200)
+		var amp := rng.randf_range(0.04, 0.16)
+		for j in 120:
+			out[i0 + j] += (rng.randf() * 2.0 - 1.0) * amp * exp(-j / 18.0)
+	# emenda suave do loop
+	var f := int(0.05 * RATE)
+	for i in f:
+		var t := float(i) / f
+		out[i] = out[i] * t + out[n - f + i] * (1.0 - t)
+	return _wav(out)
+
+## trovão (1e): estalo + ronco grave que rola e some
+func _thunder() -> AudioStreamWAV:
+	var dur := 4.5
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var y := 0.0
+	var y2 := 0.0
+	for i in n:
+		var t := i / RATE
+		var r := rng.randf() * 2.0 - 1.0
+		y += 0.04 * (r - y)
+		y2 += 0.25 * (r - y2)
+		var env := exp(-t * 0.9) * (0.6 + 0.4 * sin(t * 5.3) * sin(t * 1.7 + 1.0))
+		var crack := exp(-t * 9.0) * 0.6
+		out[i] = clampf(y * 6.0 * env + y2 * crack, -1.0, 1.0) * 0.9
 	return _wav(out)
 
 func _whoosh() -> AudioStreamWAV:

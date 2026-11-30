@@ -518,12 +518,14 @@ func show_settings(back: Callable) -> void:
 	_btn(box, "Gore (membros arrancados): %s" % _on(settings.gore), func(): settings.gore = not settings.gore; _apply(); show_settings(back))
 	_btn(box, "Qualidade gráfica: %s" % QUAL[settings.quality], func(): settings.quality = (settings.quality + 1) % 3; _apply(); show_settings(back))
 	_btn(box, "Renderização (distância): %s" % ["Baixa (neblina perto)", "Média", "Alta (sem neblina)"][clampi(int(settings.get("render", 1)), 0, 2)], func(): settings.render = (clampi(int(settings.get("render", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
+	_btn(box, "Clima: %s" % CLIMA[clampi(int(settings.get("weather", 0)), 0, 3)], func(): settings.weather = (clampi(int(settings.get("weather", 0)), 0, 3) + 1) % 4; _apply(); show_settings(back))
 	_btn(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
 	_btn(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
 	_btn(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
 	_btn(box, "EDITAR HUD (posição e tamanho dos botões)", func(): open_hud_editor(back))
 	_btn(box, "VOLTAR", back)
 
+const CLIMA := ["Automático (muda sozinho)", "Sempre limpo", "Sempre chuva", "Tempestade"]
 const CAMS := ["Perto", "Média", "Longe", "Primeira pessoa"]
 
 # ---------------------------------------------------------------- editor de HUD

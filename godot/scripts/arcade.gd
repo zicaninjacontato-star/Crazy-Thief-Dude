@@ -442,7 +442,11 @@ func _boat_phys(dt: float) -> void:
 		queue_free()
 	# balanço nas ondas e empinar com a aceleração
 	rotation = Vector3(0, yaw, 0)
-	model_root.rotation.x = -clampf(v / 26.0, 0.0, 1.0) * 0.12 + sin(_t * 1.7) * 0.025
+	var wk: float = world2.wave_k if world2 else 0.0
+	var big := 1.0 + wk * (6.0 if subkind != "ship" else 1.5)
+	model_root.rotation.x = -clampf(v / 26.0, 0.0, 1.0) * 0.12 + sin(_t * 1.7) * 0.025 * big
+	model_root.rotation.z = sin(_t * 1.1 + 0.7) * 0.02 * big * wk
+	model_root.position.y = sin(_t * 0.9) * 0.25 * wk
 	model_root.rotation.z = sin(_t * 1.3) * 0.03 - steer_in * clampf(v / 20.0, 0.0, 1.0) * 0.12
 
 # ---------------------------------------------------------------- avião

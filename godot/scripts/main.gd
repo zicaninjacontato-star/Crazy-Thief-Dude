@@ -83,6 +83,7 @@ var autosave_t := 0.0
 var tod := 10.0          # hora do dia (0-24)
 var quality := 1
 var daynight: Node
+var weather: Node3D
 var police: Node
 var world2: Node3D
 var missions: Node
@@ -213,6 +214,9 @@ func _ready() -> void:
 	add_child(phone)
 	hud.phone_pressed.connect(func(): phone.open_home())
 	hud.reload_pressed.connect(func(): combat.reload())
+	weather = preload("res://scripts/weather.gd").new()
+	add_child(weather)
+	weather.setup(self)
 	daynight = DayNight.new()
 	add_child(daynight)
 	daynight.setup(self)
@@ -607,6 +611,9 @@ func apply_settings(s: Dictionary) -> void:
 		world_env.fog_aerial_perspective = 0.4 if q > 0 else 0.0
 	if hud:
 		hud.info.visible = s.fps
+	if weather:
+		weather.set_mode(clampi(int(s.get("weather", 0)), 0, 3))
+		weather.set_quality(q)
 
 func _on_ped_died(p) -> void:
 	_drop_cash_later(p)
@@ -3807,6 +3814,26 @@ func _test9(v: String) -> void:
 			cam_yaw = 0.0
 			cam_pitch = float(OS.get_environment("CPITCH")) if OS.get_environment("CPITCH") != "" else -0.12
 			player.visible = false
+	if v == "weather":
+		# clima (1e): WEATHER=clear|cloudy|rain|storm|fog, HOUR=hora, WVIEW=street|sea|car
+		if frames == 2:
+			if OS.get_environment("HOUR") != "":
+				tod = float(OS.get_environment("HOUR"))
+				daynight.apply(0.0, true)
+			cam_mode = 1
+			var wv := OS.get_environment("WVIEW")
+			player.global_position = Vector3(0, 0.3, -32)
+			if wv == "sea":
+				player.global_position = Vector3(world2.SHORE_X - 6.0, 1.5, 20.0)
+				cam_yaw = -PI * 0.5
+			elif wv == "car":
+				_spawn_car(road_snap(player.global_position) + Vector3(0, 0.6, -6.0), 0.0, Color(0.7, 0.1, 0.1), false, "sedan")
+		if frames > 2:
+			cam_pitch = -0.12
+		if frames == 40 and OS.get_environment("BOLT") != "":
+			weather._bolt_t = 0.0
+		if frames % 30 == 0:
+			print("WTH ", frames, " state=", weather.state, " cloud=", snappedf(weather.cloud, 0.01), " rain=", snappedf(weather.rain, 0.01), " wet=", snappedf(weather.wet, 0.01), " fog=", snappedf(world_env.fog_density, 0.0001), " sun=", snappedf(sun.light_energy, 0.01), " drops=", weather._rain_p.emitting, " wetmats=", weather._wet_mats.size(), " wave=", snappedf(world2.wave_k, 0.01), " indoor=", snappedf(_indoor, 0.01), " interior=", interior, " paused=", get_tree().paused)
 	if v == "walkanim":
 		if frames == 4:
 			cam_yaw = PI * 0.5

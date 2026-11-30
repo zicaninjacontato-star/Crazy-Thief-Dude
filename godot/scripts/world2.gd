@@ -40,11 +40,22 @@ func build(m: Node3D) -> void:
 	for z in _batch:
 		_flush(z)
 
+var wave_k := 0.0
+var _wo := Vector2.ZERO
+var _wq := -1.0
 func _process(dt: float) -> void:
 	_wt += dt
 	if water:
 		var wm: StandardMaterial3D = water.material_override
-		wm.uv1_offset = Vector3(_wt * 0.004, _wt * 0.0025, 0)
+		# clima (1e): mar agitado = ondas maiores, mais rápidas e água mais cinza
+		var spd := 1.0 + wave_k * 3.0
+		_wo += Vector2(0.004, 0.0025) * spd * dt
+		wm.uv1_offset = Vector3(_wo.x, _wo.y, 0)
+		var wq := roundf(wave_k * 20.0) / 20.0
+		if wq != _wq:
+			_wq = wq
+			wm.normal_scale = lerpf(0.7, 1.9, wq)
+			wm.albedo_color = Color(0.05, 0.2, 0.3, 0.86).lerp(Color(0.12, 0.16, 0.19, 0.9), wq)
 
 const ISL_X0 := -244.0       # ilha: cidade + distritos norte/sul + praia (x de ISL_X0 até SHORE_X, z de ISL_Z0 até ISL_Z1)
 const ISL_Z0 := -440.0
