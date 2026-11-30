@@ -6,6 +6,7 @@ signal jump_pressed
 signal weapon_pressed
 signal shop_pressed
 signal siren_pressed
+signal radio_pressed
 signal rob_pressed
 signal hostage_pressed
 signal cam_pressed
@@ -137,6 +138,8 @@ var missile := false
 var rise_held := false        # SUBIR (debaixo d'água)
 var siren_avail := false      # dirigindo viatura
 var siren_on := false
+var radio_avail := false      # dirigindo carro comum (rádio)
+var radio_on := false
 var rob_avail := false        # NPC rendido na mira
 var hostage_on := false
 var map_route: PackedVector3Array = PackedVector3Array()   # rastro até o destino
@@ -284,6 +287,8 @@ func _layout() -> void:
 			buttons["rob"] = Rect2(s.x - b * 3.2 - 64, s.y * 0.38, b, b)
 	if driving and siren_avail:
 		buttons["siren"] = Rect2(s.x - b * 2 - 44, s.y * 0.38, b, b)
+	if driving and radio_avail:
+		buttons["radio"] = Rect2(s.x - b * 2 - 44 - (b + 20 if siren_avail else 0), s.y * 0.38, b, b)
 	buttons["weapon"] = Rect2(s.x - 170, 122, 150, 78)
 	if reload_avail and not driving:
 		buttons["reload"] = Rect2(s.x - 240, 128, 64, 64)
@@ -295,11 +300,11 @@ func _layout() -> void:
 		buttons["mask"] = Rect2(384, 30, 64, 64)
 	# passageiro (ônibus/Uber): só descer, sentar/levantar, câmera e celular
 	if passenger:
-		for k in ["gas", "brake", "fire", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "rob", "hostage"]:
+		for k in ["gas", "brake", "fire", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "radio", "rob", "hostage"]:
 			buttons.erase(k)
 	# na oficina: nada de sair do carro/acelerar (o painel da oficina controla tudo)
 	if tuning:
-		for k in ["enter", "gas", "brake", "fire", "missile", "siren", "shop", "weapon", "phone"]:
+		for k in ["enter", "gas", "brake", "fire", "missile", "siren", "radio", "shop", "weapon", "phone"]:
 			buttons.erase(k)
 	# editor de HUD: deslocamento e escala de cada botão (em volta do centro)
 	for k in buttons.keys():
@@ -414,6 +419,8 @@ func _press(k: String, on: bool) -> void:
 			if on: reload_pressed.emit()
 		"siren":
 			if on: siren_pressed.emit()
+		"radio":
+			if on: radio_pressed.emit()
 		"rob":
 			if on: rob_pressed.emit()
 		"hostage":
@@ -584,6 +591,16 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 				for a in [-0.9, -0.5, 0.5, 0.9]:
 					var d := Vector2(sin(a), -cos(a))
 					root.draw_line(c + Vector2(0, -0.1) * r + d * r * 0.6, c + Vector2(0, -0.1) * r + d * r * 0.95, col, w * 0.7)
+		"radio":
+			# rádio: caixa com alto-falante, antena e ondas quando ligado
+			root.draw_rect(Rect2(c + Vector2(-0.8, -0.35) * r, Vector2(1.6, 0.95) * r), col, false, w)
+			root.draw_circle(c + Vector2(-0.35, 0.12) * r, r * 0.26, col)
+			for q in 3:
+				root.draw_line(c + Vector2(0.15, -0.15 + q * 0.18) * r, c + Vector2(0.65, -0.15 + q * 0.18) * r, col, w * 0.6)
+			root.draw_line(c + Vector2(0.4, -0.35) * r, c + Vector2(0.75, -0.85) * r, col, w * 0.7)
+			if radio_on:
+				for q in 2:
+					root.draw_arc(c + Vector2(0.75, -0.85) * r, r * (0.2 + q * 0.18), -PI * 0.8, -PI * 0.2, 6, Color(0.5, 0.9, 1.0), w * 0.6)
 		"rob":
 			root.draw_rect(Rect2(c + Vector2(-0.7, -0.35) * r, Vector2(1.4, 0.8) * r), Color(0.3, 0.75, 0.35))
 			root.draw_string(ThemeDB.fallback_font, c + Vector2(-0.25, 0.3) * r, "$", HORIZONTAL_ALIGNMENT_LEFT, -1, int(r * 0.9), Color(0.05, 0.25, 0.08))

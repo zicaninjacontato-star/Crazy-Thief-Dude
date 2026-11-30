@@ -84,6 +84,7 @@ var tod := 10.0          # hora do dia (0-24)
 var quality := 1
 var daynight: Node
 var weather: Node3D
+var music: Node
 var police: Node
 var world2: Node3D
 var missions: Node
@@ -214,6 +215,10 @@ func _ready() -> void:
 	add_child(phone)
 	hud.phone_pressed.connect(func(): phone.open_home())
 	hud.reload_pressed.connect(func(): combat.reload())
+	music = preload("res://scripts/music.gd").new()
+	add_child(music)
+	music.setup(self)
+	hud.radio_pressed.connect(func(): music.next_station())
 	weather = preload("res://scripts/weather.gd").new()
 	add_child(weather)
 	weather.setup(self)
@@ -614,6 +619,9 @@ func apply_settings(s: Dictionary) -> void:
 	if weather:
 		weather.set_mode(clampi(int(s.get("weather", 0)), 0, 3))
 		weather.set_quality(q)
+	if music:
+		music.enabled = bool(s.get("music", true))
+		music.radio_vol = float(s.get("radio_vol", 80)) / 100.0
 
 func _on_ped_died(p) -> void:
 	_drop_cash_later(p)
@@ -2430,6 +2438,8 @@ func _process(dt: float) -> void:
 	var pv = player.vehicle
 	var own_siren: bool = pv != null and pv.get("police") == true and pv.get("siren_on") == true
 	hud.siren_avail = pv != null and pv.get("police") == true
+	hud.radio_avail = pv != null and pv.get("police") != true and pv is VehicleBody3D
+	hud.radio_on = music != null and music.station >= 0
 	hud.siren_on = own_siren
 	if own_siren:
 		audio.set_siren(true, 0.0)
@@ -3834,6 +3844,47 @@ func _test9(v: String) -> void:
 			weather._bolt_t = 0.0
 		if frames % 30 == 0:
 			print("WTH ", frames, " state=", weather.state, " cloud=", snappedf(weather.cloud, 0.01), " rain=", snappedf(weather.rain, 0.01), " wet=", snappedf(weather.wet, 0.01), " fog=", snappedf(world_env.fog_density, 0.0001), " sun=", snappedf(sun.light_energy, 0.01), " drops=", weather._rain_p.emitting, " wetmats=", weather._wet_mats.size(), " wave=", snappedf(world2.wave_k, 0.01), " indoor=", snappedf(_indoor, 0.01), " interior=", interior, " paused=", get_tree().paused)
+	if v == "radio":
+		# 2a: gera cada faixa na hora (mede tempo e confere o sinal), salva WAV e testa o rádio no carro
+		if frames == 3 and OS.get_environment("RENDER") != "":
+			var out_dir := OS.get_environment("RENDER")
+			for spec in [{"style": "funk", "bpm": 130.0, "seed": 100}, {"style": "pop", "bpm": 122.0, "seed": 117}, {"style": "rock", "bpm": 146.0, "seed": 134}, {"style": "lofi", "bpm": 78.0, "seed": 151}, {"style": "forro", "bpm": 112.0, "seed": 168}, {"style": "chase", "bpm": 150.0, "seed": 11}, {"style": "beach", "bpm": 96.0, "seed": 21}]:
+				var t0 := Time.get_ticks_msec()
+				var smp: PackedFloat32Array = music.render(spec)
+				var dt_ms := Time.get_ticks_msec() - t0
+				var rms := 0.0
+				var pk := 0.0
+				var bad := 0
+				for x in smp:
+					if is_nan(x):
+						bad += 1
+						continue
+					rms += x * x
+					pk = maxf(pk, absf(x))
+				rms = sqrt(rms / smp.size())
+				print("MUS ", spec.style, " ms=", dt_ms, " len=", snappedf(smp.size() / 22050.0, 0.1), "s rms=", snappedf(rms, 0.01), " peak=", snappedf(pk, 0.01), " nan=", bad)
+				music._wav(smp).save_to_wav(out_dir + "/m_" + spec.style + ".wav")
+			var t1 := Time.get_ticks_msec()
+			var dj: AudioStreamWAV = music._dj_voice(401)
+			print("MUS dj ms=", Time.get_ticks_msec() - t1, " len=", snappedf(dj.data.size() / 2.0 / 22050.0, 0.1))
+			dj.save_to_wav(out_dir + "/m_dj.wav")
+		if frames == 4 and OS.get_environment("MOOD") != "":
+			if OS.get_environment("MOOD") == "beach":
+				player.global_position = Vector3(world2.SHORE_X - 6.0, 1.5, 20.0)
+			else:
+				player.global_position = Vector3(0, 0.3, -32)
+				wanted = 2
+				police.on_crime()
+				police.knows = true
+		elif frames == 4:
+			player.global_position = Vector3(0, 0.3, -32)
+			_spawn_car(road_snap(player.global_position) + Vector3(2.5, 0.6, 0), 0.0, Color(0.1, 0.3, 0.7), false, "sedan")
+		if frames == 8 and OS.get_environment("MOOD") == "":
+			_toggle_car()
+		if frames == 70 and OS.get_environment("MOOD") == "":
+			music.next_station()
+		if frames % 20 == 0:
+			print("RAD ", frames, " veh=", player.vehicle != null, " st=", music.station, " cur=", music._cur_key, " tracks=", music.tracks.keys(), " btn=", hud.buttons.has("radio"), " playing=", music._pa.playing)
 	if v == "walkanim":
 		if frames == 4:
 			cam_yaw = PI * 0.5
