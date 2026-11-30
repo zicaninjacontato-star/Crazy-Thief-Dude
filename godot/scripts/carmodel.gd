@@ -43,7 +43,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	var paint_m: Material = M.car_paint(Color(0.04, 0.04, 0.05) if police else paint)
 	var door_m: Material = M.car_paint(Color(0.93, 0.93, 0.94)) if police else paint_m
 	var glass_m := StandardMaterial3D.new()
-	glass_m.albedo_color = Color(0.05, 0.07, 0.09, 0.62)
+	glass_m.albedo_color = Color(0.09, 0.12, 0.15, 0.58)
 	glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass_m.metallic = 0.85
 	glass_m.roughness = 0.04
@@ -200,10 +200,12 @@ static func build(kind: String, paint: Color) -> Dictionary:
 				var cw: bool = (side > 0) != front      # (estava invertido: a tampa de trás sumia)
 				# tampas em malhas próprias: normais retas (antes se misturavam com as laterais e a
 				# traseira da van/SUV ficava escura)
+				# tudo na tinta: a parte de baixo fica atrás do para-choque (antes o leque escuro do
+				# centro até a base desenhava um "V" preto na traseira da SUV/van)
 				if cw:
-					_tri(cap_t if j < 3 else cap_p, c, a, b)
+					_tri(cap_p, c, a, b)
 				else:
-					_tri(cap_t if j < 3 else cap_p, c, b, a)
+					_tri(cap_p, c, b, a)
 	var root := Node3D.new()
 	root.name = "Carroceria"
 	_add(root, st_p, paint_m)
@@ -266,6 +268,26 @@ static func build(kind: String, paint: Color) -> Dictionary:
 		lst.begin(Mesh.PRIMITIVE_TRIANGLES)
 		_box(lst, Vector3(W * 0.8, 0.07, 0.2), Vector3(0, -0.12, 0.04 * bs), Color(0.05, 0.05, 0.055))
 		_box(lst, Vector3(0.5, 0.12, 0.02), Vector3(0, 0.0, 0.13 * bs), Color(0.92, 0.92, 0.9))      # placa
+		_box(lst, Vector3(0.52, 0.14, 0.012), Vector3(0, 0.0, 0.125 * bs), Color(0.1, 0.1, 0.11))     # moldura da placa
+		if bs > 0.0:
+			# entrada de ar inferior com grelha e faróis de neblina
+			_box(lst, Vector3(W * 0.5, 0.08, 0.03), Vector3(0, -0.075, 0.115), Color(0.03, 0.03, 0.035))
+			for gx in 5:
+				_box(lst, Vector3(0.012, 0.07, 0.035), Vector3(-W * 0.2 + gx * W * 0.1, -0.075, 0.118), Color(0.18, 0.18, 0.19))
+			for sx in [-1.0, 1.0]:
+				_ell(lst, Vector3(sx * W * 0.34, -0.06, 0.1), Vector3(0.11, 0.07, 0.05), Color(0.1, 0.1, 0.11))
+				_ell(lst, Vector3(sx * W * 0.34, -0.06, 0.12), Vector3(0.08, 0.05, 0.03), Color(0.95, 0.93, 0.8))
+		else:
+			# refletores e escapamento
+			for sx in [-1.0, 1.0]:
+				_box(lst, Vector3(0.14, 0.035, 0.02), Vector3(sx * W * 0.36, 0.03, -0.12), Color(0.6, 0.04, 0.04))
+			var ex := preload("res://scripts/vehmodel.gd")._cyl(0.03, 0.1, 10)
+			var exb := Basis(Vector3.RIGHT, PI * 0.5)
+			var n_ex := 2 if kind in ["sport", "super"] else 1
+			for q in n_ex:
+				var ex_x := (-W * 0.3 + q * 0.1) if n_ex == 1 else (W * 0.3 * (1.0 if q == 0 else -1.0))
+				_prim(lst, ex, Transform3D(exb, Vector3(ex_x, -0.11, -0.1)), Color(0.72, 0.72, 0.74))
+				_prim(lst, preload("res://scripts/vehmodel.gd")._cyl(0.02, 0.105, 10), Transform3D(exb, Vector3(ex_x, -0.11, -0.1)), Color(0.04, 0.04, 0.04))
 		_commit(bn, lst, vc_mat())
 		bumpers[bs] = bn
 	# --- detalhes (fundidos: 1 malha com cor por vértice + 1 malha de luzes) ---
@@ -286,17 +308,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	var chrome := Color(0.78, 0.79, 0.8)
 	var pc: Color = Color(0.04, 0.04, 0.05) if police else paint
 	var za := _first_cabin_z(top, belt, true)
-	for s in [-1.0, 1.0]:
-		_ell(litf, Vector3(hwf * 0.72 * s, maxf(yf - 0.08, 0.56), zf - 0.03), Vector3(0.36, 0.11, 0.14), head_c)
-		var ty := minf(_top(top, -zf + 0.15) - 0.1, belt + 0.08)
-		if top[0][1] > belt + 0.2:
-			_box(lit, Vector3(0.12, 0.42, 0.06), Vector3(W * 0.5 * 0.78 * s, belt - 0.05, -zf - 0.01), tail_c)   # lanterna vertical
-		else:
-			_ell(lit, Vector3(hwf * 0.75 * s, ty, -zf + 0.06), Vector3(0.34, 0.09, 0.1), tail_c)
-		_ell(mir, Vector3((W * 0.5 + 0.06) * s, belt + 0.1, za - 0.15), Vector3(0.14, 0.09, 0.2), pc)
-		_ell(det, Vector3((W * 0.5 - 0.01) * s, belt - 0.08, 0.25), Vector3(0.03, 0.03, 0.14), chrome)
-		_ell(det, Vector3((W * 0.5 - 0.01) * s, belt - 0.08, -0.75), Vector3(0.03, 0.03, 0.14), chrome)
-	_ell(det, Vector3(0, yf - 0.22, zf - 0.03), Vector3(0.75, 0.13, 0.06), Color(0.05, 0.05, 0.055))
+	_details(det, lit, litf, mir, door_node, kind, L, W, wr, belt, top, wheel_z, zc0, zc1, d_zf, d_zb, d_piv, police, taxi)
 	# interior: bancos da frente logo atrás do volante (antes ficavam no meio da cabine: na van o
 	# motorista ia sentado lá atrás), banco traseiro só em cabine longa; altura pela linha de cintura
 	var seat_c := Color(0.09, 0.09, 0.1)
@@ -370,32 +382,11 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	_commit(root, lit, vc_lit())
 	_commit(root, litf, vc_lit())
 	root.get_child(root.get_child_count() - 1).name = "lights_front"
-	# --- rodas (1 malha cada: pneu + aro + raios) ---
+	# --- rodas (1 malha cada, torneadas: pneu de lateral arredondada, aro com raios, freio, porcas) ---
 	var wheels := []
-	var tire := CylinderMesh.new()
-	tire.top_radius = wr
-	tire.bottom_radius = wr
-	tire.height = 0.24
-	tire.radial_segments = 20
-	tire.rings = 1
-	var rimm := CylinderMesh.new()
-	rimm.top_radius = wr * 0.66
-	rimm.bottom_radius = wr * 0.66
-	rimm.height = 0.245
-	rimm.radial_segments = 16
-	rimm.rings = 1
-	var spoke := BoxMesh.new()
-	spoke.size = Vector3(0.03, wr * 1.2, 0.06)
 	var wmesh := {}
 	for s in [-1.0, 1.0]:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var rz := Basis(Vector3.FORWARD, PI * 0.5)
-		_prim(st, tire, Transform3D(rz, Vector3.ZERO), Color(0.06, 0.06, 0.065))
-		_prim(st, rimm, Transform3D(rz, Vector3.ZERO), Color(0.55, 0.56, 0.58))
-		for q in 5:
-			_prim(st, spoke, Transform3D(Basis(Vector3.RIGHT, q * TAU / 5.0), Vector3(0.125 * s, 0, 0)), Color(0.82, 0.82, 0.84))
-		wmesh[s] = st.commit()
+		wmesh[s] = wheel_mesh(wr, s, _wheel_style(kind, police, taxi))
 	for wz in wheel_z:
 		for s in [-1.0, 1.0]:
 			var n := MeshInstance3D.new()
@@ -520,3 +511,215 @@ static func _commit(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 	mi.mesh = st.commit()
 	mi.material_override = mat
 	root.add_child(mi)
+
+
+# ---------------------------------------------------------------- etapa 1d: detalhes e rodas
+## estilo de roda por tipo: [raios, largura do raio, cor do aro, aro escuro (calota de aço)]
+static func _wheel_style(kind: String, police: bool, taxi: bool) -> Array:
+	if police or taxi:
+		return [0, 0.0, Color(0.62, 0.63, 0.65), true]
+	match kind:
+		"sport":
+			return [10, 0.035, Color(0.7, 0.71, 0.73), false]
+		"super":
+			return [7, 0.05, Color(0.14, 0.14, 0.15), false]
+		"suv", "offroad", "pickup":
+			return [6, 0.07, Color(0.58, 0.59, 0.6) if kind != "offroad" else Color(0.12, 0.12, 0.13), false]
+		"van":
+			return [0, 0.0, Color(0.55, 0.56, 0.58), true]
+	return [5, 0.06, Color(0.75, 0.76, 0.78), false]
+
+## superfície de revolução em torno do eixo X: prof = [Vector2(x, r)...]; `hint` = direção "para
+## fora" no plano (x, r) — se for ZERO, para fora = longe de `ctr`. Ângulos a0..a1 (volta inteira
+## por padrão). Front face no Godot = horário (o produto vetorial aponta para DENTRO).
+static func _lathe(st: SurfaceTool, prof: Array, seg: int, col: Color, hint := Vector2.ZERO, ctr := Vector2.ZERO, a0 := 0.0, a1 := TAU, xf := Transform3D()) -> void:
+	for i in prof.size() - 1:
+		var p0: Vector2 = prof[i]
+		var p1: Vector2 = prof[i + 1]
+		var mid := (p0 + p1) * 0.5
+		var out2: Vector2 = hint if hint != Vector2.ZERO else (mid - ctr)
+		var tn := (p1 - p0).normalized()
+		var n2 := Vector2(-tn.y, tn.x)
+		if n2.dot(out2) < 0.0:
+			n2 = -n2
+		for k in seg:
+			var t0 := lerpf(a0, a1, float(k) / seg)
+			var t1 := lerpf(a0, a1, float(k + 1) / seg)
+			var c0 := Vector2(cos(t0), sin(t0))
+			var c1 := Vector2(cos(t1), sin(t1))
+			var v00 := Vector3(p0.x, p0.y * c0.x, p0.y * c0.y)
+			var v01 := Vector3(p0.x, p0.y * c1.x, p0.y * c1.y)
+			var v10 := Vector3(p1.x, p1.y * c0.x, p1.y * c0.y)
+			var v11 := Vector3(p1.x, p1.y * c1.x, p1.y * c1.y)
+			var tm := (t0 + t1) * 0.5
+			var nrm := Vector3(n2.x, n2.y * cos(tm), n2.y * sin(tm))
+			var fa := [v00, v10, v11]
+			var fb := [v00, v11, v01]
+			if (v10 - v00).cross(v11 - v00).dot(nrm) > 0.0:
+				fa = [v00, v11, v10]
+				fb = [v00, v01, v11]
+			var nw := (xf.basis * nrm).normalized()
+			for tri in [fa, fb]:
+				for v in tri:
+					st.set_color(col)
+					st.set_normal(nw)
+					st.add_vertex(xf * v)
+
+## roda completa (lado s: +1 direita, −1 esquerda; a face de fora fica em x = s·0,12)
+static var _wcache := {}
+static func wheel_mesh(wr: float, s: float, style: Array) -> ArrayMesh:
+	var key := "%.3f|%d|%s" % [wr, int(s), str(style)]
+	if _wcache.has(key):
+		return _wcache[key]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := 0.12
+	var ri := wr * 0.66       # raio do aro
+	var tire_c := Color(0.06, 0.06, 0.065)
+	var wall_c := Color(0.09, 0.09, 0.095)
+	# pneu: banda de rodagem + laterais arredondadas (cada lado com "barriga")
+	var tp := [Vector2(-hw * 0.88, ri * 0.98), Vector2(-hw, ri + (wr - ri) * 0.35), Vector2(-hw * 0.97, ri + (wr - ri) * 0.75),
+		Vector2(-hw * 0.82, wr * 0.99), Vector2(-hw * 0.55, wr), Vector2(hw * 0.55, wr), Vector2(hw * 0.82, wr * 0.99),
+		Vector2(hw * 0.97, ri + (wr - ri) * 0.75), Vector2(hw, ri + (wr - ri) * 0.35), Vector2(hw * 0.88, ri * 0.98)]
+	_lathe(st, tp, 22, tire_c, Vector2.ZERO, Vector2(0, (wr + ri) * 0.5))
+	# sulcos da banda (2 faixas mais escuras)
+	for gx in [-hw * 0.3, hw * 0.3]:
+		_lathe(st, [Vector2(gx - 0.012, wr + 0.001), Vector2(gx + 0.012, wr + 0.001)], 22, Color(0.025, 0.025, 0.03), Vector2(0, 1))
+	# faixa da lateral (letreiro) no lado de fora
+	_lathe(st, [Vector2(s * hw * 1.005, ri + (wr - ri) * 0.45), Vector2(s * hw * 1.005, ri + (wr - ri) * 0.6)], 22, wall_c, Vector2(s, 0))
+	var rim_c: Color = style[2]
+	var steel: bool = style[3]
+	var xo := s * hw * 0.92
+	# tambor interno do aro (escuro: aparece entre os raios) e disco de freio
+	_lathe(st, [Vector2(-hw * 0.85, ri * 0.97), Vector2(hw * 0.85, ri * 0.97)], 18, rim_c.darkened(0.55), Vector2(0, -1))
+	_lathe(st, [Vector2(s * 0.01, ri * 0.82), Vector2(s * 0.01, ri * 0.3)], 18, Color(0.36, 0.36, 0.37), Vector2(s, 0))
+	# borda do aro (lábio) na frente
+	_lathe(st, [Vector2(xo - s * 0.012, ri * 1.0), Vector2(xo + s * 0.004, ri * 0.97), Vector2(xo + s * 0.004, ri * 0.88), Vector2(xo - s * 0.01, ri * 0.84)], 18, rim_c, Vector2(s, 0))
+	if steel or int(style[0]) == 0:
+		# roda de aço/calota: disco fechado com furos e anel
+		_lathe(st, [Vector2(xo - s * 0.02, ri * 0.84), Vector2(xo - s * 0.005, ri * 0.55), Vector2(xo + s * 0.006, ri * 0.25), Vector2(xo + s * 0.008, 0.0)], 18, rim_c, Vector2(s, 0))
+		for q in 8:
+			var a := TAU * q / 8.0
+			_ell(st, Vector3(xo + s * 0.0, cos(a) * ri * 0.6, sin(a) * ri * 0.6), Vector3(0.01, ri * 0.14, ri * 0.14), rim_c.darkened(0.6))
+	else:
+		# raios: do cubo até o lábio
+		var n: int = style[0]
+		var sw: float = style[1]
+		for q in n:
+			var a := TAU * q / n
+			var b := BoxMesh.new()
+			b.size = Vector3(0.03, ri * 0.66, sw)
+			var bs := Basis(Vector3.RIGHT, a)
+			_prim(st, b, Transform3D(bs * Basis(Vector3.FORWARD, -s * 0.18), Vector3(xo - s * 0.012, 0, 0) + bs * Vector3(0, ri * 0.52, 0)), rim_c)
+		# cubo
+		_lathe(st, [Vector2(xo - s * 0.01, ri * 0.3), Vector2(xo + s * 0.006, ri * 0.26), Vector2(xo + s * 0.01, ri * 0.12), Vector2(xo + s * 0.012, 0.0)], 14, rim_c.lightened(0.1), Vector2(s, 0))
+	# porcas e calotinha central
+	for q in 5:
+		var a := TAU * q / 5.0
+		_ell(st, Vector3(xo + s * 0.012, cos(a) * ri * 0.19, sin(a) * ri * 0.19), Vector3(0.018, 0.022, 0.022), Color(0.8, 0.8, 0.82))
+	_ell(st, Vector3(xo + s * 0.014, 0, 0), Vector3(0.012, ri * 0.16, ri * 0.16), Color(0.12, 0.12, 0.13))
+	var m := st.commit()
+	_wcache[key] = m
+	return m
+
+## detalhes da lataria (1d): faróis com carcaça e luz diurna, grade com frisos, lanternas com seta e
+## ré, retrovisores com espelho, maçanetas, frisos das janelas, soleiras, caixas de roda fechadas,
+## limpadores e antena. Tudo em malhas que já existiam (det/lit/litf/mir) = sem draw call a mais.
+static func _details(det: SurfaceTool, lit: SurfaceTool, litf: SurfaceTool, mir: SurfaceTool, door_node: Node3D, kind: String, L: float, W: float, wr: float, belt: float, top: Array, wheel_z: Array, zc0: float, zc1: float, d_zf: float, d_zb: float, d_piv: Vector3, police: bool, taxi: bool) -> void:
+	var zf := L * 0.5
+	var yf: float = _top(top, zf - 0.15)
+	var hwf := W * 0.5 * 0.84
+	var head_c := Color(1.0, 0.97, 0.88)
+	var tail_c := Color(0.95, 0.06, 0.05)
+	var chrome := Color(0.78, 0.79, 0.8)
+	var black := Color(0.035, 0.035, 0.04)
+	var tall: bool = top[0][1] > belt + 0.2
+	# faróis na face da frente, acima do para-choque (topo do para-choque ≈ 0,47)
+	var hy := clampf(minf(yf - 0.15, float(top[top.size() - 1][1]) - 0.12), 0.56, 0.9)
+	for s in [-1.0, 1.0]:
+		# farol: carcaça escura, refletor cromado, lente acesa e faixa de luz diurna
+		_ell(det, Vector3(hwf * 0.72 * s, hy, zf - 0.03), Vector3(0.38, 0.13, 0.1), black)
+		_ell(det, Vector3(hwf * 0.72 * s, hy, zf - 0.01), Vector3(0.33, 0.1, 0.07), chrome)
+		_ell(litf, Vector3(hwf * 0.8 * s, hy + 0.005, zf + 0.012), Vector3(0.12, 0.075, 0.04), head_c)
+		_ell(litf, Vector3(hwf * 0.62 * s, hy + 0.005, zf + 0.01), Vector3(0.09, 0.065, 0.04), head_c)
+		_box(litf, Vector3(0.26, 0.016, 0.02), Vector3(hwf * 0.71 * s, hy - 0.055, zf + 0.008), Color(0.85, 0.92, 1.0))
+		# seta lateral âmbar no para-lama
+		_box(lit, Vector3(0.012, 0.035, 0.08), Vector3((W * 0.5 * 0.86) * s, hy - 0.06, zf - 0.45), Color(1.0, 0.55, 0.05))
+		# lanterna: carcaça, luz de freio, seta âmbar e luz de ré
+		var ty := clampf(minf(float(top[0][1]) - 0.14, belt - 0.02), 0.55, 1.2)
+		if tall:
+			var tx: float = W * 0.5 * 0.78 * s
+			_box(det, Vector3(0.15, 0.46, 0.05), Vector3(tx, belt - 0.05, -zf + 0.005), black)
+			_box(lit, Vector3(0.12, 0.22, 0.06), Vector3(tx, belt + 0.05, -zf - 0.01), tail_c)
+			_box(lit, Vector3(0.12, 0.08, 0.06), Vector3(tx, belt - 0.12, -zf - 0.01), Color(1.0, 0.55, 0.05))
+			_box(lit, Vector3(0.12, 0.07, 0.06), Vector3(tx, belt - 0.22, -zf - 0.01), Color(0.95, 0.95, 0.95))
+		else:
+			_ell(det, Vector3(hwf * 0.72 * s, ty, -zf + 0.03), Vector3(0.42, 0.12, 0.08), black)
+			_ell(lit, Vector3(hwf * 0.8 * s, ty, -zf - 0.008), Vector3(0.24, 0.09, 0.04), tail_c)
+			_ell(lit, Vector3(hwf * 0.6 * s, ty + 0.005, -zf - 0.006), Vector3(0.1, 0.07, 0.04), Color(1.0, 0.55, 0.05))
+			_ell(lit, Vector3(hwf * 0.5 * s, ty - 0.005, -zf - 0.004), Vector3(0.07, 0.06, 0.04), Color(0.95, 0.95, 0.95))
+		# retrovisor: haste, carcaça na cor do carro e espelho
+		var za := zc1 - 0.15
+		_box(det, Vector3(0.08, 0.03, 0.05), Vector3((W * 0.5 + 0.02) * s, belt + 0.04, za + 0.03), black)
+		_ell(mir, Vector3((W * 0.5 + 0.08) * s, belt + 0.1, za), Vector3(0.15, 0.1, 0.2), Color.WHITE)
+		_ell(det, Vector3((W * 0.5 + 0.08) * s, belt + 0.1, za - 0.075), Vector3(0.12, 0.075, 0.06), Color(0.55, 0.6, 0.65))
+		# soleira escura entre as rodas
+		var zr: float = wheel_z[1] + wr + 0.12
+		var zfw: float = wheel_z[0] - wr - 0.12
+		if zfw > zr:
+			_box(det, Vector3(0.05, 0.07, zfw - zr), Vector3(s * (W * 0.5 * 0.965), 0.33, (zr + zfw) * 0.5), black)
+		# caixas de roda fechadas (forro escuro no arco de cima)
+		for wz in wheel_z:
+			var ra := wr + 0.065
+			var xin := W * 0.5 - 0.34
+			var xout := W * 0.5 - 0.015
+			_lathe(det, [Vector2(s * xin, ra), Vector2(s * xout, ra)], 10, Color(0.03, 0.03, 0.032), Vector2(0, -1), Vector2.ZERO, -PI * 0.5 + 0.15, PI * 0.5 - 0.15, Transform3D(Basis(), Vector3(0, wr, wz)))
+		# friso preto na base das janelas (do lado da porta do motorista vai dentro da porta)
+		var y_bl := belt + 0.015
+		var x_bl: float = s * (W * 0.5 * 0.94)
+		var z_a := zc0 + 0.05
+		var z_b := zc1 - 0.05
+		if s < 0.0:
+			_box(det, Vector3(0.03, 0.025, z_b - z_a), Vector3(x_bl, y_bl, (z_a + z_b) * 0.5), black)
+		else:
+			if d_zb > z_a:
+				_box(det, Vector3(0.03, 0.025, d_zb - z_a), Vector3(x_bl, y_bl, (z_a + d_zb) * 0.5), black)
+			if z_b > d_zf:
+				_box(det, Vector3(0.03, 0.025, z_b - d_zf), Vector3(x_bl, y_bl, (d_zf + z_b) * 0.5), black)
+		# maçaneta traseira (a da porta do motorista vai na porta)
+		if s < 0.0:
+			_ell(det, Vector3((W * 0.5 - 0.005) * s, belt - 0.08, 0.25), Vector3(0.03, 0.03, 0.15), chrome)
+		if d_zb - 0.75 > zc0 - 0.2:
+			_ell(det, Vector3((W * 0.5 - 0.005) * s, belt - 0.08, -0.75), Vector3(0.03, 0.03, 0.15), chrome)
+	# porta do motorista: friso e maçaneta presos na própria porta (abrem junto)
+	var dd := SurfaceTool.new()
+	dd.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_box(dd, Vector3(0.03, 0.025, d_zf - d_zb), Vector3(W * 0.5 * 0.94, belt + 0.015, (d_zf + d_zb) * 0.5) - d_piv, black)
+	_ell(dd, Vector3(W * 0.5 - 0.005, belt - 0.08, d_zb + 0.25) - d_piv, Vector3(0.03, 0.03, 0.15), chrome)
+	_commit(door_node, dd, vc_mat())
+	# grade: moldura cromada, fundo preto e frisos horizontais
+	# entre os faróis, acima do para-choque
+	var gy := hy - 0.01
+	var gw := hwf * 0.72 * 2.0 - 0.42
+	_box(det, Vector3(gw + 0.04, 0.15, 0.03), Vector3(0, gy, zf - 0.005), chrome if not (kind in ["sport", "super"]) else black)
+	_box(det, Vector3(gw, 0.12, 0.03), Vector3(0, gy, zf + 0.003), black)
+	for gl in 3:
+		_box(det, Vector3(gw - 0.02, 0.012, 0.02), Vector3(0, gy - 0.04 + gl * 0.04, zf + 0.012), Color(0.3, 0.3, 0.32))
+	_ell(det, Vector3(0, gy, zf + 0.02), Vector3(0.09, 0.06, 0.02), chrome)     # emblema
+	# limpadores na base do para-brisa
+	var wy: float = _top(top, zc1 + 0.06) + 0.025
+	for wxs in [-0.35, 0.25]:
+		var wbx := Basis(Vector3.UP, 0.0) * Basis(Vector3.FORWARD, 0.18)
+		_prim(det, _boxm(Vector3(0.62, 0.015, 0.02)), Transform3D(wbx, Vector3(wxs, wy, zc1 + 0.06)), black)
+	# antena (sedã/táxi) e barras de teto (SUV/van)
+	if kind == "sedan" and not police and not taxi:
+		_prim(det, _boxm(Vector3(0.012, 0.35, 0.012)), Transform3D(Basis(Vector3.RIGHT, -0.35), Vector3(-0.4, _top(top, zc0 - 0.2) + 0.15, zc0 - 0.25)), black)
+	if kind in ["suv", "van"]:
+		var ry: float = _top(top, 0.0)
+		for s2 in [-1.0, 1.0]:
+			_box(det, Vector3(0.05, 0.05, 1.8), Vector3(s2 * W * 0.36, ry + 0.06, -0.3), Color(0.15, 0.15, 0.16))
+
+static func _boxm(size: Vector3) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = size
+	return b

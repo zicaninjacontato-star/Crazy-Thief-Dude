@@ -250,11 +250,11 @@ static func _bus(paint: Color) -> Dictionary:
 	for wz in [3.6, -3.0]:
 		for s in [-1.0, 1.0]:
 			var mi := MeshInstance3D.new()
-			mi.mesh = wm
+			mi.mesh = CM.wheel_mesh(wr, s, [0, 0.0, Color(0.72, 0.72, 0.74), true])     # roda de aço torneada (1d)
 			mi.material_override = CM.vc_mat()
 			if wz < 0:
 				var dual := MeshInstance3D.new()
-				dual.mesh = wm
+				dual.mesh = CM.wheel_mesh(wr, s, [0, 0.0, Color(0.72, 0.72, 0.74), true])
 				dual.material_override = CM.vc_mat()
 				dual.position = Vector3(-0.3 * s, 0, 0)
 				mi.add_child(dual)
@@ -374,11 +374,11 @@ static func _truck(paint: Color) -> Dictionary:
 	for wz in [hz - 1.2, -2.6]:
 		for s in [-1.0, 1.0]:
 			var mi := MeshInstance3D.new()
-			mi.mesh = wm
+			mi.mesh = CM.wheel_mesh(wr, s, [0, 0.0, Color(0.72, 0.72, 0.74), true])     # roda de aço torneada (1d)
 			mi.material_override = CM.vc_mat()
 			if wz < 0:
 				var dual := MeshInstance3D.new()
-				dual.mesh = wm
+				dual.mesh = CM.wheel_mesh(wr, s, [0, 0.0, Color(0.72, 0.72, 0.74), true])
 				dual.material_override = CM.vc_mat()
 				dual.position = Vector3(-0.3 * s, 0, 0)
 				mi.add_child(dual)

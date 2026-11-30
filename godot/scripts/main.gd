@@ -3791,6 +3791,22 @@ func _test9(v: String) -> void:
 						if mode == "turn":
 							h.rotation.y += 0.05
 						h.animate(spd, 0.02)
+	if v == "carshow":
+		# vitrine dos carros (etapa 1d): CKINDS=lista, CYAW=ângulo, CDIST=distância da câmera
+		if frames == 4:
+			cam_mode = 0
+			var base: Vector3 = road_snap(player.global_position)
+			var ks: PackedStringArray = (OS.get_environment("CKINDS") if OS.get_environment("CKINDS") != "" else "sedan,hatch,suv,sport").split(",")
+			var cols := [Color(0.7, 0.08, 0.08), Color(0.12, 0.3, 0.7), Color(0.85, 0.85, 0.86), Color(0.1, 0.1, 0.11), Color(0.95, 0.6, 0.1), Color(0.2, 0.5, 0.3)]
+			var yaw := float(OS.get_environment("CYAW")) if OS.get_environment("CYAW") != "" else 0.6
+			for i in ks.size():
+				_spawn_car(base + Vector3(-float(ks.size() - 1) * 2.6 + i * 5.2, 0.6, 0.0), yaw, cols[i % cols.size()], ks[i] == "police", ks[i] if ks[i] != "police" else "")
+			var dd := float(OS.get_environment("CDIST")) if OS.get_environment("CDIST") != "" else 9.0
+			player.global_position = base + Vector3(0, 0.3, dd)
+		if frames > 4:
+			cam_yaw = 0.0
+			cam_pitch = float(OS.get_environment("CPITCH")) if OS.get_environment("CPITCH") != "" else -0.12
+			player.visible = false
 	if v == "walkanim":
 		if frames == 4:
 			cam_yaw = PI * 0.5
