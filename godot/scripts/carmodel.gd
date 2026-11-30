@@ -271,6 +271,9 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	# --- detalhes (fundidos: 1 malha com cor por vértice + 1 malha de luzes) ---
 	var det := SurfaceTool.new()
 	det.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# retrovisores na tinta (material, não cor por vértice): o modelo pode ser reaproveitado com outra cor
+	var mir := SurfaceTool.new()
+	mir.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var lit := SurfaceTool.new()
 	var litf := SurfaceTool.new()
 	litf.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -290,7 +293,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 			_box(lit, Vector3(0.12, 0.42, 0.06), Vector3(W * 0.5 * 0.78 * s, belt - 0.05, -zf - 0.01), tail_c)   # lanterna vertical
 		else:
 			_ell(lit, Vector3(hwf * 0.75 * s, ty, -zf + 0.06), Vector3(0.34, 0.09, 0.1), tail_c)
-		_ell(det, Vector3((W * 0.5 + 0.06) * s, belt + 0.1, za - 0.15), Vector3(0.14, 0.09, 0.2), pc)
+		_ell(mir, Vector3((W * 0.5 + 0.06) * s, belt + 0.1, za - 0.15), Vector3(0.14, 0.09, 0.2), pc)
 		_ell(det, Vector3((W * 0.5 - 0.01) * s, belt - 0.08, 0.25), Vector3(0.03, 0.03, 0.14), chrome)
 		_ell(det, Vector3((W * 0.5 - 0.01) * s, belt - 0.08, -0.75), Vector3(0.03, 0.03, 0.14), chrome)
 	_ell(det, Vector3(0, yf - 0.22, zf - 0.03), Vector3(0.75, 0.13, 0.06), Color(0.05, 0.05, 0.055))
@@ -363,6 +366,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 			_box(det, Vector3(0.02, 0.08, 0.16), Vector3(W * 0.5 - 0.02, 0.62, zz * 0.18), Color(0.05, 0.05, 0.05) if zz % 2 == 0 else Color(0.95, 0.95, 0.95))
 			_box(det, Vector3(0.02, 0.08, 0.16), Vector3(-W * 0.5 + 0.02, 0.62, zz * 0.18), Color(0.05, 0.05, 0.05) if zz % 2 == 0 else Color(0.95, 0.95, 0.95))
 	_commit(root, det, vc_mat())
+	_add(root, mir, paint_m)
 	_commit(root, lit, vc_lit())
 	_commit(root, litf, vc_lit())
 	root.get_child(root.get_child_count() - 1).name = "lights_front"

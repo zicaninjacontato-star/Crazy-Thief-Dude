@@ -25,6 +25,8 @@ var amb_sea: AudioStreamPlayer
 
 ## ambiente: 0..1 de cidade e de mar (o main calcula pela posição)
 func set_ambient(city: float, sea: float) -> void:
+	if amb_city == null:
+		return
 	amb_city.volume_db = linear_to_db(maxf(0.0005, city * 0.8))
 	amb_sea.volume_db = linear_to_db(maxf(0.0005, sea * 0.7))
 
@@ -46,34 +48,36 @@ func _ready() -> void:
 	siren_p = _gen_player()
 	engine_pb = engine_p.get_stream_playback()
 	siren_pb = siren_p.get_stream_playback()
-	sounds["crash"] = _noise_burst(0.45, 0.06, 900.0, 0.9)
-	sounds["hit"] = [_thud(1), _thud(2), _thud(3)]
-	sounds["punch"] = [_punch(1), _punch(2), _punch(3)]
-	sounds["horn"] = _horn()
-	sounds["cash"] = _chime()
-	sounds["door"] = _noise_burst(0.18, 0.003, 260.0, 1.3)
-	sounds["explosion"] = _boom()
-	sounds["splash"] = _noise_burst(0.7, 0.02, 2500.0, 0.8)
-	sounds["bones"] = _bones()
-	sounds["rocket"] = _noise_burst(0.9, 0.05, 1200.0, 0.6)
-	sounds["swoosh"] = _noise_burst(0.15, 0.04, 2200.0, 0.4)
-	sounds["kick"] = [_punch(4), _punch(5)]
-	sounds["reload"] = _clicks([0.0, 0.35, 0.7], 0.95)
-	sounds["click"] = _clicks([0.0], 0.15)
-	sounds["stroke"] = _noise_burst(0.35, 0.05, 1800.0, 0.5)
-	sounds["glass"] = _noise_burst(0.5, 0.001, 6000.0, 0.7)
-	sounds["whoosh"] = _whoosh()
+	# sons básicos: gerados em threads de fundo ENQUANTO a cidade é montada (antes ~1,3 s parado na
+	# tela de carregamento); o main espera `collect()` terminar antes de liberar o jogo
+	_job("crash", _noise_burst.bind(0.45, 0.06, 900.0, 0.9))
+	for k in [1, 2, 3]:
+		_job("hit", _thud.bind(k), true)
+		_job("punch", _punch.bind(k), true)
+	_job("horn", _horn)
+	_job("cash", _chime)
+	_job("door", _noise_burst.bind(0.18, 0.003, 260.0, 1.3))
+	_job("explosion", _boom)
+	_job("splash", _noise_burst.bind(0.7, 0.02, 2500.0, 0.8))
+	_job("bones", _bones)
+	_job("rocket", _noise_burst.bind(0.9, 0.05, 1200.0, 0.6))
+	_job("swoosh", _noise_burst.bind(0.15, 0.04, 2200.0, 0.4))
+	_job("kick", _punch.bind(4), true)
+	_job("kick", _punch.bind(5), true)
+	_job("reload", _clicks.bind([0.0, 0.35, 0.7], 0.95))
+	_job("click", _clicks.bind([0.0], 0.15))
+	_job("stroke", _noise_burst.bind(0.35, 0.05, 1800.0, 0.5))
+	_job("glass", _noise_burst.bind(0.5, 0.001, 6000.0, 0.7))
+	_job("whoosh", _whoosh)
 	for surf in ["road", "grass", "sand", "wood", "water"]:
-		var arr := []
 		for v in 4:
-			arr.append(_step(surf, v))
-		sounds["step_" + surf] = arr
-	sounds["step"] = sounds["step_road"]
-	sounds["shot"] = _gun("pistol", 0)
+			_job("step_" + surf, _step.bind(surf, v), true)
+	_job("shot", _gun.bind("pistol", 0))
 	for w in ["pistol", "smg", "shotgun", "rifle", "sniper"]:
-		sounds["shot_" + w] = [_gun(w, 0), _gun(w, 1)]
-	amb_city = _loop_player(_city_loop())
-	amb_sea = _loop_player(_sea_loop())
+		_job("shot_" + w, _gun.bind(w, 0), true)
+		_job("shot_" + w, _gun.bind(w, 1), true)
+	_job("@city", _city_loop)
+	_job("@sea", _sea_loop)
 	# vozes, baleia, tanque e caça: gerados aos poucos (não atrasam o carregamento)
 	var specs := _voice_specs()
 	sounds["scream"] = []
@@ -89,6 +93,8 @@ func _ready() -> void:
 	sounds["ring"] = _tone([[0.0, 1.0, 440.0, 480.0], [3.0, 4.0, 440.0, 480.0]], 4.2)
 	sounds["busy"] = _tone([[0.0, 0.25, 480.0, 620.0], [0.5, 0.75, 480.0, 620.0], [1.0, 1.25, 480.0, 620.0]], 1.3)
 	sounds["shutter"] = _clicks([0.0, 0.06], 0.18)
+	if not async_gen:
+		collect()
 
 func _gen_player() -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
@@ -118,6 +124,58 @@ func _process(_dt: float) -> void:
 		_job_running = true
 		var job: Array = _pending.pop_front()
 		WorkerThreadPool.add_task(_run_job.bind(job), false, "som")
+
+## jogos de som da abertura: [nome, Callable, lista?] → resultado no índice (mutex: várias threads)
+var _jobs: Array = []
+var _res: Array = []
+var _left := 0
+var _mx := Mutex.new()
+var _collected := false
+var async_gen := true        # false nos testes (--shot): gera tudo na hora, como antes
+func _job(name: String, fn: Callable, list := false) -> void:
+	var i := _jobs.size()
+	_jobs.append([name, fn, list])
+	_res.append(null)
+	if not async_gen:
+		_res[i] = fn.call()
+		return
+	_mx.lock()
+	_left += 1
+	_mx.unlock()
+	WorkerThreadPool.add_task(func():
+		var w = fn.call()
+		_mx.lock()
+		_res[i] = w
+		_left -= 1
+		_mx.unlock(), true, "som")
+
+## true quando todos os sons da abertura ficaram prontos (e já foram guardados em `sounds`)
+func collect() -> bool:
+	if _collected:
+		return true
+	_mx.lock()
+	var left := _left
+	_mx.unlock()
+	if left > 0:
+		return false
+	for i in _jobs.size():
+		var j: Array = _jobs[i]
+		var w = _res[i]
+		if j[0] == "@city":
+			amb_city = _loop_player(w)
+		elif j[0] == "@sea":
+			amb_sea = _loop_player(w)
+		elif j[2]:
+			if not sounds.has(j[0]):
+				sounds[j[0]] = []
+			sounds[j[0]].append(w)
+		else:
+			sounds[j[0]] = w
+	sounds["step"] = sounds["step_road"]
+	_jobs.clear()
+	_res.clear()
+	_collected = true
+	return true
 
 var _job_running := false
 func _run_job(job: Array) -> void:

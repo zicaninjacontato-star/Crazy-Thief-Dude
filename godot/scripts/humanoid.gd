@@ -292,8 +292,9 @@ func _skin_body(c: Dictionary) -> void:
 		[1.25, 0.17, 0.12, 0.012, [["chest", 1.0]], top_c],
 		[1.37, 0.19, 0.13, 0.015, [["chest", 1.0]], top_c],
 		[1.46, 0.2, 0.125, 0.005, [["chest", 1.0]], top_c],
-		[1.52, 0.17, 0.1, -0.005, [["chest", 1.0]], top_c],
-		[1.565, 0.09, 0.075, -0.01, [["chest", 1.0]], top_c],
+		[1.52, 0.19, 0.105, -0.005, [["chest", 1.0]], top_c],
+		[1.565, 0.13, 0.085, -0.01, [["chest", 1.0]], top_c],
+		[1.585, 0.075, 0.065, -0.008, [["chest", 1.0]], top_c],
 		[1.6, 0.058, 0.055, 0.0, [["chest", 0.6], ["head", 0.4]], c.skin],
 		[1.7, 0.052, 0.052, 0.01, [["head", 1.0]], c.skin]]
 	_tube(st, torso, Vector3.ZERO, 16, true, jack.a > 0.5 and int(c.jk) == 0, shirt, true)
@@ -314,6 +315,9 @@ func _skin_body(c: Dictionary) -> void:
 			[1.05, 0.043, 0.04, 0.0, [[fo, 1.0]], c.fore],
 			[0.95, 0.036, 0.032, 0.0, [[fo, 1.0]], c.hand]]
 		_tube(st, arm, Vector3(0.235 * s, 0, 0), 10, false, false, shirt)
+		# ombro (deltoide): fecha o topo do braço — o tubo é aberto em cima e de cima dava para ver
+		# através do ombro (o tronco afina para o pescoço antes de chegar no braço)
+		_blob(st, Vector3(0.222 * s, 1.527, -0.004), Vector3(0.07, 0.048, 0.064), up, c.arm)
 		_blob(st, Vector3(0.235 * s, 0.885, 0.005), Vector3(0.042, 0.07, 0.03), fo, c.hand)        # mão
 		_blob(st, Vector3(0.235 * s - 0.02 * s, 0.9, 0.03), Vector3(0.015, 0.03, 0.015), fo, c.hand)   # polegar
 		# perna: da virilha (dentro do quadril) até o tornozelo, joelho com peso misto
@@ -466,43 +470,65 @@ func _bone(name: String, parent, pos: Vector3) -> void:
 		bones[parent].add_child(b)
 	bones[name] = b
 
-func _cap(r: float, h: float) -> Mesh:
-	var c := CapsuleMesh.new()
-	c.radius = r
-	c.height = maxf(h, r * 2.0)
-	c.radial_segments = 8
-	c.rings = 2
-	return c
+## primitivas e malhas por osso em cache (carregamento: cada pessoa montava ~15 malhas em GDScript;
+## agora quem tem a mesma roupa/cor reaproveita a malha pronta — nada altera essas malhas depois)
+static var _prims := {}
+static var _parts := {}
+static func _prim(key: String, make: Callable) -> Array:
+	if not _prims.has(key):
+		var m: Mesh = make.call()
+		_prims[key] = [key, m.get_mesh_arrays()]
+	return _prims[key]
 
-func _sph(r: float) -> Mesh:
-	var s := SphereMesh.new()
-	s.radius = r
-	s.height = r * 2.0
-	s.radial_segments = 8
-	s.rings = 4
-	return s
+func _cap(r: float, h: float) -> Array:
+	return _prim("c%.4f_%.4f" % [r, h], func() -> Mesh:
+		var c := CapsuleMesh.new()
+		c.radius = r
+		c.height = maxf(h, r * 2.0)
+		c.radial_segments = 8
+		c.rings = 2
+		return c)
 
-func _box(size: Vector3) -> Mesh:
-	var b := BoxMesh.new()
-	b.size = size
-	return b
+func _sph(r: float) -> Array:
+	return _prim("s%.4f" % r, func() -> Mesh:
+		var s := SphereMesh.new()
+		s.radius = r
+		s.height = r * 2.0
+		s.radial_segments = 8
+		s.rings = 4
+		return s)
+
+func _box(size: Vector3) -> Array:
+	return _prim("b%.4f_%.4f_%.4f" % [size.x, size.y, size.z], func() -> Mesh:
+		var b := BoxMesh.new()
+		b.size = size
+		return b)
 
 func _mesh(bone: String, items: Array) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var key := ""
 	for it in items:
-		var arr: Array = (it[0] as Mesh).get_mesh_arrays()
-		var xf: Transform3D = it[1]
-		var col: Color = it[2]
-		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-		var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-		for i in ix:
-			st.set_color(col)
-			st.set_normal((xf.basis * ns[i]).normalized())
-			st.add_vertex(xf * vs[i])
+		key += it[0][0] + str(it[1]) + (it[2] as Color).to_html() + ";"
+	var mesh: Mesh = _parts.get(key)
+	if mesh == null:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for it in items:
+			var arr: Array = it[0][1]
+			var xf: Transform3D = it[1]
+			var col: Color = it[2]
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			for i in ix:
+				st.set_color(col)
+				st.set_normal((xf.basis * ns[i]).normalized())
+				st.add_vertex(xf * vs[i])
+		mesh = st.commit()
+		if _parts.size() > 3000:
+			_parts.clear()
+		_parts[key] = mesh
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
+	mi.mesh = mesh
 	mi.material_override = material()
 	bones[bone].add_child(mi)
 
@@ -519,6 +545,15 @@ func set_far(dist: float) -> void:
 				c.visibility_range_end = _lod_d
 				c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if _proxy == null:
+		var pkey: String = (_pc[0] as Color).to_html() + (_pc[1] as Color).to_html() + (_pc[2] as Color).to_html()
+		if _parts.has(pkey):
+			_proxy = MeshInstance3D.new()
+			_proxy.mesh = _parts[pkey]
+			_proxy.material_override = material()
+			_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(_proxy)
+	if _proxy == null:
+		var pkey: String = (_pc[0] as Color).to_html() + (_pc[1] as Color).to_html() + (_pc[2] as Color).to_html()
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var bm := BoxMesh.new()
@@ -537,6 +572,7 @@ func set_far(dist: float) -> void:
 		add.call(Vector3(0.6, 0.12, 0.14), Vector3(0, 1.5, 0), _pc[0])       # ombros
 		_proxy = MeshInstance3D.new()
 		_proxy.mesh = st.commit()
+		_parts[pkey] = _proxy.mesh
 		_proxy.material_override = material()
 		_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_proxy)

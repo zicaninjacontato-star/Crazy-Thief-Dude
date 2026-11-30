@@ -75,13 +75,75 @@ var draft := 0.0           # vácuo atrás de outro carro (0..1)
 var vmax_mult := 1.0
 var dmg_mult := 1.0
 var variant := ""          # modelo real (bike/sportbike usam o comportamento de "moto")
+## modelos prontos por tipo+cor: o 1º é gerado (caro: malhas montadas em GDScript), os seguintes são
+## cópias do nó com as malhas compartilhadas (o amassado cria malha nova, então não vaza para os outros)
+static var _model_cache := {}
+## carros do carmodel: 1 modelo por tipo (cor de referência) e a tinta é trocada no clone; a cor só vai
+## no material (antes a chave incluía a cor, e como cada carro tem cor sorteada o cache quase nunca acertava)
+const REF_PAINT := Color(0.5, 0.5, 0.5)
+func _built_model(kind: String, paint: Color) -> Dictionary:
+	var vm: bool = variant in ["moto", "bus", "truck", "bike", "sportbike"]
+	var key: String = variant + "|" + (paint.to_html() if vm else "ref")
+	if not _model_cache.has(key):
+		var b0: Dictionary = VehModel.build(variant, paint) if vm else CarModel.build(kind, REF_PAINT)
+		if _model_cache.size() > 80:
+			_model_cache.clear()
+		_model_cache[key] = b0
+	var b: Dictionary = _clone_built(_model_cache[key])
+	if not vm and kind != "police" and kind != "taxi":
+		var old: Material = M.car_paint(REF_PAINT)
+		var nm: Material = M.car_paint(paint)
+		if old != nm:
+			for n in (b.root as Node).find_children("*", "MeshInstance3D", true, false):
+				if n.material_override == old:
+					n.material_override = nm
+		b["paint"] = paint
+	return b
+
+static func _idx_path(root: Node, n: Node) -> Array:
+	var out := []
+	var cur := n
+	while cur != root and cur != null:
+		out.push_front(cur.get_index())
+		cur = cur.get_parent()
+	return out if cur == root else []
+
+static func _follow(root: Node, path: Array) -> Node:
+	var cur := root
+	for i in path:
+		cur = cur.get_child(i)
+	return cur
+
+static func _clone_val(v, root: Node, nroot: Node):
+	if v is Node:
+		if v == root:
+			return nroot
+		var pth := _idx_path(root, v)
+		return _follow(nroot, pth) if not pth.is_empty() else (v as Node).duplicate()
+	if v is Array:
+		var a := []
+		for x in v:
+			a.append(_clone_val(x, root, nroot))
+		return a
+	if v is Dictionary:
+		var d := {}
+		for k in v:
+			d[k] = _clone_val(v[k], root, nroot)
+		return d
+	return v
+
+static func _clone_built(b: Dictionary) -> Dictionary:
+	var root: Node = b.root
+	var nroot: Node = root.duplicate()
+	return _clone_val(b, root, nroot)
+
 func setup(kind: String, paint: Color) -> void:
 	police = kind == "police"
 	variant = kind
 	if kind in ["bike", "sportbike"]:
 		kind = "moto"
 	self.kind = kind
-	var built: Dictionary = VehModel.build(variant, paint) if variant in ["moto", "bus", "truck", "bike", "sportbike"] else CarModel.build(kind, paint)
+	var built: Dictionary = _built_model(kind, paint)
 	var size: Vector3 = built.size
 	mass = 1350.0 if size.z < 4.8 else 1700.0
 	spin = built.get("spin", [])

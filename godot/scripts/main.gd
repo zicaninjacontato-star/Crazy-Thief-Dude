@@ -126,17 +126,22 @@ func _ready() -> void:
 		else:
 			title._begin("start")
 		await _lstep(0.02, "Preparando")
+	_lprof("inicio")
 	audio = Audio.new()
+	audio.async_gen = async_load and OS.get_environment("SYNCAUDIO") == ""
 	add_child(audio)
+	_lprof("audio")
 	city = City.new()
 	city.manual = true
 	add_child(city)
 	await city.build(_lstep if async_load else Callable())
+	_lprof("cidade")
 	if async_load:
 		await _lstep(0.66, "Praia, mar e aeroporto")
 	world2 = World2.new()
 	add_child(world2)
 	world2.build(self)
+	_lprof("mar/praia (world2)")
 	airport = Airport.new()
 	add_child(airport)
 	islets = preload("res://scripts/islets.gd").new()
@@ -178,6 +183,7 @@ func _ready() -> void:
 	gangs = Gangs.new()
 	add_child(gangs)
 	gangs.setup(self)
+	_lprof("jogador/hud/policia/missoes/gangues")
 	# a qualidade define quantos carros/pessoas nascem e o LOD: lê antes de povoar o mapa
 	if FileAccess.file_exists("user://settings.json"):
 		var sd = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
@@ -188,9 +194,11 @@ func _ready() -> void:
 	if async_load:
 		await _lstep(0.76, "Trânsito, barcos e aeronaves")
 	_spawn_extras()
+	_lprof("extras (veiculos especiais, aeroporto, ilhotas, base)")
 	if async_load:
 		await _lstep(0.86, "Pessoas e carros")
 	_spawn_population()
+	_lprof("populacao")
 	if async_load:
 		await _lstep(0.95, "Últimos detalhes")
 	hud.weapon_pressed.connect(func(): ui.show_wheel())
@@ -212,6 +220,9 @@ func _ready() -> void:
 	ui.main = self
 	add_child(ui)
 	ui.apply_now()
+	while not audio.collect():
+		await get_tree().process_frame
+	_lprof("espera dos sons")
 	if async_load:
 		title.done()
 		if shot_view != "title":
@@ -446,6 +457,16 @@ func _horror_tick(dt: float) -> void:
 			tw.tween_callback(d.queue_free)
 		_demon = null
 
+var _lt := 0
+## tempo gasto desde a última marca (só nos testes com LOADPROF=1)
+func _lprof(what: String) -> void:
+	if OS.get_environment("LOADPROF") == "":
+		return
+	var now := Time.get_ticks_msec()
+	if _lt > 0:
+		print("LDP ", what, " ", now - _lt, " ms")
+	_lt = now
+
 ## passo do carregamento: atualiza a barra e deixa a tela desenhar (2 quadros)
 func _lstep(p: float, what: String) -> void:
 	if title:
@@ -617,11 +638,16 @@ func _block_loop(i: int, j: int, k: int) -> Array:
 	return out
 
 const palette_demo := [Color(0.6, 0.04, 0.04), Color(0.06, 0.2, 0.55), Color(0.85, 0.55, 0.05), Color(0.1, 0.35, 0.15), Color(0.92, 0.92, 0.93)]
+var prof_car := [0, 0]
+var prof_arc := [0, 0]
 func _spawn_car(pos: Vector3, yaw: float, paint: Color, police := false, kind := ""):
+	var t0 := Time.get_ticks_usec()
 	var c := Car.new()
 	add_child(c)
 	var kinds := ["sedan", "sedan", "hatch", "suv", "pickup", "sport", "taxi", "van", "offroad", "super", "sportbike", "bike"]
 	c.setup("police" if police else (kind if kind != "" else kinds[rng.randi() % kinds.size()]), paint)
+	prof_car[0] += Time.get_ticks_usec() - t0
+	prof_car[1] += 1
 	c.global_position = pos
 	c.rotation.y = yaw
 	c.crashed.connect(_on_crash)
@@ -638,9 +664,12 @@ func _spawn_car(pos: Vector3, yaw: float, paint: Color, police := false, kind :=
 	return c
 
 func _spawn_arcade(kind: String, pos: Vector3, yaw: float, paint: Color):
+	var t0 := Time.get_ticks_usec()
 	var a := Arcade.new()
 	add_child(a)
 	a.setup(kind, paint)
+	prof_arc[0] += Time.get_ticks_usec() - t0
+	prof_arc[1] += 1
 	a.world2 = world2
 	a.global_position = pos
 	a.rotation.y = yaw
@@ -3652,6 +3681,11 @@ func _test9(v: String) -> void:
 			hud.sprint = true
 		if frames % 4 == 0 and frames < 90:
 			print("PKR ", frames, " kind=", player.pk_kind, " t=", snappedf(player.pk_t, 0.01), " pos=", player.global_position.snapped(Vector3.ONE * 0.1))
+	if v == "loadprof" and frames == 30:
+		var t0 := Time.get_ticks_msec()
+		reset_world()
+		print("LDP reset_world total ", Time.get_ticks_msec() - t0, " ms")
+		print("LDP carros ", prof_car[1], " em ", prof_car[0] / 1000, " ms · aeronaves/barcos ", prof_arc[1], " em ", prof_arc[0] / 1000, " ms")
 	if v == "skin":
 		if frames == 4:
 			cam_mode = 0
@@ -3667,7 +3701,7 @@ func _test9(v: String) -> void:
 		if frames > 4:
 			player.body.rotation.y = float(OS.get_environment("BYAW")) if OS.get_environment("BYAW") != "" else 0.4
 			cam_yaw = 0.0
-			cam_pitch = -0.05
+			cam_pitch = float(OS.get_environment("CPITCH")) if OS.get_environment("CPITCH") != "" else -0.05
 			player.body.arm_pose = OS.get_environment("APOSE")
 	if v == "walkanim":
 		if frames == 4:
@@ -4883,6 +4917,7 @@ func _spawn_population(first := true) -> void:
 		var yaw: float = (0.0 if side > 0 else PI) if k % 2 == 0 else (PI * 0.5 if side > 0 else -PI * 0.5)
 		var pc = _spawn_car(pos, yaw, palette[k % palette.size()])
 		pc.parked = true
+	_lprof("  pop: carros parados")
 	# pedestres
 	for k in _pop_peds + 16:
 		var p := Ped.new()
@@ -4894,8 +4929,11 @@ func _spawn_population(first := true) -> void:
 		peds.append(p)
 	for p in peds:
 		p.died.connect(_on_ped_died)
+	_lprof("  pop: pedestres")
 	_spawn_places()
+	_lprof("  pop: lugares (hospital, festas, racha)")
 	_spawn_vehicles2()
+	_lprof("  pop: veiculos/transito")
 	_spawn_bridge_traffic()
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
@@ -5257,6 +5295,7 @@ func race_reset_world(pos: Vector3) -> void:
 	ui.loading(false)
 
 func reset_world() -> void:
+	_lt = Time.get_ticks_msec()
 	vehanim.cancel()
 	combat.release_hostage()
 	combat._surrender.clear()
@@ -5298,7 +5337,9 @@ func reset_world() -> void:
 	heat = 0.0
 	cop_kills = 0
 	breath = 100.0
+	_lprof("reset: limpeza")
 	_spawn_population(false)
+	_lprof("reset: populacao")
 	if airport and airport.main:
 		airport.reset()          # cerca de pé, portão fechado, seguranças novos
 	if islets and islets.main:
