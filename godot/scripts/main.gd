@@ -3305,15 +3305,15 @@ func _test9(v: String) -> void:
 			set_meta("rq", q)
 			q.damage(20.0, Vector3(1, 0, 0), false, null, "leg")
 			q._rng.seed = 5
-		if frames % 6 == 0 and frames < 40:
+		if frames % 6 == 0 and frames < 40 and is_instance_valid(get_meta("rq")):
 			var q2 = get_meta("rq")
 			print("RAG ", frames, " limp=", snappedf(q2.body.limp, 0.01), " knocked=", snappedf(q2.knocked, 0.1), " hp=", q2.hp)
-		if frames == 40:
+		if frames == 40 and is_instance_valid(get_meta("rq")):
 			var q3 = get_meta("rq")
 			player.global_position = q3.global_position + Vector3(0, 0, -5)
 			q3.knocked = 0.0
 			q3.hit(null, Vector3(4, 1, 0), false)
-		if frames > 40:
+		if frames > 40 and is_instance_valid(get_meta("rq")):
 			var q4 = get_meta("rq")
 			if q4.body.parts.size() > 0 and is_instance_valid(q4.body.parts[0]):
 				var to: Vector3 = q4.body.parts[0].global_position - player.global_position
