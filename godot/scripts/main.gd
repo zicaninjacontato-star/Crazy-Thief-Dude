@@ -3652,6 +3652,23 @@ func _test9(v: String) -> void:
 			hud.sprint = true
 		if frames % 4 == 0 and frames < 90:
 			print("PKR ", frames, " kind=", player.pk_kind, " t=", snappedf(player.pk_t, 0.01), " pos=", player.global_position.snapped(Vector3.ONE * 0.1))
+	if v == "skin":
+		if frames == 4:
+			cam_mode = 0
+			player.global_position = road_snap(player.global_position) + Vector3(0, 0.3, 5.0)
+			if OS.get_environment("JK") != "":
+				player.outfit.jacket = "5a3a22"
+				player.outfit.jk = int(OS.get_environment("JK"))
+				player.outfit.legs = 1
+				player.outfit.shoes = 1
+				player.outfit.top = 2
+				player.rebuild_body()
+				combat._equip()
+		if frames > 4:
+			player.body.rotation.y = float(OS.get_environment("BYAW")) if OS.get_environment("BYAW") != "" else 0.4
+			cam_yaw = 0.0
+			cam_pitch = -0.05
+			player.body.arm_pose = OS.get_environment("APOSE")
 	if v == "walkanim":
 		if frames == 4:
 			cam_yaw = PI * 0.5

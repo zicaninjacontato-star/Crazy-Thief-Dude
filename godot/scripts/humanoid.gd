@@ -10,6 +10,11 @@ static var _mat: StandardMaterial3D
 
 var phase := 0.0
 var sitting := false
+var skinned := false     # corpo com malha contínua + Skeleton3D (item 1 do plano; por enquanto só o jogador)
+var _skel: Skeleton3D
+var _skin_mi: MeshInstance3D
+var _bidx := {}
+var _torn := ""
 var bones := {}          # nome -> Node3D (pivô)
 var spec := {}           # nome -> {len, rad, parent, mass}
 var skin_c := Color.WHITE
@@ -112,15 +117,19 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 	var jacket: Color = ex.get("jacket", Color(0, 0, 0, 0))
 	var has_j: bool = jacket.a > 0.5 and not dive and not ex.get("beach", false)
 	var jk: int = int(ex.get("jk", 0))              # 0 aberta · 1 colete · 2 casaco fechado
-	var chest_items := [[_cap(0.055, 0.14), Transform3D(Basis(), Vector3(0, 0.56, 0)), skin]]
-	if not has_j or jk == 0:
+	# com corpo de pele contínua (skinned) o tronco/pescoço/jaqueta vêm da malha nova; aqui só acessórios
+	var chest_items := [] if skinned else [[_cap(0.055, 0.14), Transform3D(Basis(), Vector3(0, 0.56, 0)), skin]]
+	if (not has_j or jk == 0) and not skinned:
 		chest_items.append([_cap(0.19, 0.58), Transform3D(Basis().scaled(Vector3(1.0, 1, 0.68)), Vector3(0, 0.26, 0)), shirt])
 	if has_j:
 		# a jaqueta é uma casca MAIOR e mais comprida que a camiseta (antes quase do mesmo tamanho:
 		# as duas "brigavam" e a camiseta furava a jaqueta em cima e embaixo)
 		var jr := 0.215 if jk == 2 else 0.205
-		chest_items.append([_cap(jr, 0.64), Transform3D(Basis().scaled(Vector3(1.06, 1, 0.76)), Vector3(0, 0.25, -0.004)), jacket])
-		if jk == 0:
+		if skinned:
+			jr = 0.13
+		else:
+			chest_items.append([_cap(jr, 0.64), Transform3D(Basis().scaled(Vector3(1.06, 1, 0.76)), Vector3(0, 0.25, -0.004)), jacket])
+		if jk == 0 and not skinned:
 			chest_items.append([_box(Vector3(0.11, 0.38, 0.02)), Transform3D(Basis(), Vector3(0, 0.27, jr * 0.76 + 0.004)), shirt])
 		chest_items.append([_box(Vector3(0.32, 0.06, 0.22)), Transform3D(Basis(), Vector3(0, 0.52, -0.01)), jacket.darkened(0.15)])
 		if jk == 2:
@@ -227,6 +236,22 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 		var long_sl: bool = (top == 2 or top == 3) and not ex.get("beach", false)
 		_mesh("fore" + sd, [[_cap(0.049 if long_sl else 0.047, 0.28), Transform3D(Basis(), Vector3(0, -0.13, 0)), shirt if long_sl else skin],
 			[_sph(0.05), Transform3D(Basis().scaled(Vector3(0.8, 1.1, 0.6)), Vector3(0, -0.3, 0)), skin if not dive else Color(0.05, 0.05, 0.06)]])
+	if skinned:
+		# as peças antigas (cápsulas) ficam escondidas: só voltam a aparecer num membro arrancado (gore)
+		for bn in ["hips", "thighL", "thighR", "shinL", "shinR", "upperL", "upperR", "foreL", "foreR"]:
+			for c in bones[bn].get_children():
+				if c is MeshInstance3D:
+					c.set_meta("classic", true)
+					c.visible = false
+		var arm_cc: Color = skin if top == 1 else shirt
+		var fore_cc: Color = shirt if ((top == 2 or top == 3) and not ex.get("beach", false)) else skin
+		if has_j and jk != 1:
+			arm_cc = jacket
+			fore_cc = jacket
+		if dive:
+			fore_cc = shirt
+		_skin_body({"shirt": shirt, "pants": pants, "shin": shin_c, "skin": skin, "shoe": shoe, "shoes": (9 if dive else shoes),
+			"jacket": jacket if has_j else Color(0, 0, 0, 0), "jk": jk, "arm": arm_cc, "fore": fore_cc, "hand": skin if not dive else Color(0.05, 0.05, 0.06), "shorts": shorts})
 	spec = {"hips": {"len": 0.3, "rad": 0.16, "mass": 12.0}, "chest": {"len": 0.55, "rad": 0.17, "mass": 22.0},
 		"head": {"len": 0.24, "rad": 0.12, "mass": 5.0}}
 	for sd in ["L", "R"]:
@@ -234,6 +259,202 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 		spec["shin" + sd] = {"len": 0.5, "rad": 0.065, "mass": 5.0}
 		spec["upper" + sd] = {"len": 0.29, "rad": 0.06, "mass": 3.0}
 		spec["fore" + sd] = {"len": 0.33, "rad": 0.05, "mass": 2.0}
+
+# ---------------------------------------------------------------- corpo de pele contínua (Skeleton3D)
+## Uma malha só (tronco, pescoço, braços, mãos, pernas, pés) com pesos por osso: joelhos, cotovelos,
+## cintura e ombros dobram sem "bolinhas" nem buracos. Os 11 ossos (Node3D) continuam sendo o
+## "motor" de todas as poses/animações; o Skeleton3D só copia as transformações deles.
+const SK_ORDER := ["hips", "chest", "head", "thighL", "shinL", "thighR", "shinR", "upperL", "foreL", "upperR", "foreR"]
+const SK_PARENT := {"chest": "hips", "head": "chest", "thighL": "hips", "shinL": "thighL", "thighR": "hips", "shinR": "thighR", "upperL": "chest", "foreL": "upperL", "upperR": "chest", "foreR": "upperR"}
+func _skin_body(c: Dictionary) -> void:
+	_skel = Skeleton3D.new()
+	add_child(_skel)
+	for i in SK_ORDER.size():
+		var n: String = SK_ORDER[i]
+		_skel.add_bone(n)
+		_bidx[n] = i
+		if SK_PARENT.has(n):
+			_skel.set_bone_parent(i, _bidx[SK_PARENT[n]])
+		_skel.set_bone_rest(i, Transform3D(Basis(), bones[n].position))
+		_skel.set_bone_pose_position(i, bones[n].position)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var shirt: Color = c.shirt
+	var jack: Color = c.jacket
+	var top_c: Color = jack if jack.a > 0.5 else shirt
+	# tronco (anéis de baixo para cima): y, rx, rz, z do centro, pesos
+	var torso := [
+		[0.84, 0.13, 0.10, 0.0, [["hips", 1.0]], c.pants],
+		[0.90, 0.165, 0.115, 0.0, [["hips", 1.0]], c.pants],
+		[0.98, 0.175, 0.12, 0.0, [["hips", 1.0]], c.pants],
+		[1.05, 0.165, 0.112, 0.005, [["hips", 0.6], ["chest", 0.4]], top_c],
+		[1.13, 0.152, 0.105, 0.01, [["chest", 0.8], ["hips", 0.2]], top_c],
+		[1.25, 0.17, 0.12, 0.012, [["chest", 1.0]], top_c],
+		[1.37, 0.19, 0.13, 0.015, [["chest", 1.0]], top_c],
+		[1.46, 0.2, 0.125, 0.005, [["chest", 1.0]], top_c],
+		[1.52, 0.17, 0.1, -0.005, [["chest", 1.0]], top_c],
+		[1.565, 0.09, 0.075, -0.01, [["chest", 1.0]], top_c],
+		[1.6, 0.058, 0.055, 0.0, [["chest", 0.6], ["head", 0.4]], c.skin],
+		[1.7, 0.052, 0.052, 0.01, [["head", 1.0]], c.skin]]
+	_tube(st, torso, Vector3.ZERO, 16, true, jack.a > 0.5 and int(c.jk) == 0, shirt, true)
+	for s in [-1.0, 1.0]:
+		var sd := "L" if s < 0 else "R"
+		var up := "upper" + sd
+		var fo := "fore" + sd
+		var th := "thigh" + sd
+		var sh := "shin" + sd
+		# braço: do ombro (dentro do tronco) até o punho, cotovelo dobra com peso misto
+		var arm := [
+			[1.57, 0.06, 0.06, 0.0, [[up, 0.6], ["chest", 0.4]], c.arm],
+			[1.5, 0.072, 0.07, 0.0, [[up, 1.0]], c.arm],
+			[1.38, 0.064, 0.062, 0.0, [[up, 1.0]], c.arm],
+			[1.29, 0.052, 0.05, 0.0, [[up, 0.75], [fo, 0.25]], c.arm if c.arm == c.fore else c.fore],
+			[1.24, 0.05, 0.048, 0.0, [[up, 0.5], [fo, 0.5]], c.fore],
+			[1.18, 0.052, 0.05, 0.0, [[fo, 1.0]], c.fore],
+			[1.05, 0.043, 0.04, 0.0, [[fo, 1.0]], c.fore],
+			[0.95, 0.036, 0.032, 0.0, [[fo, 1.0]], c.hand]]
+		_tube(st, arm, Vector3(0.235 * s, 0, 0), 10, false, false, shirt)
+		_blob(st, Vector3(0.235 * s, 0.885, 0.005), Vector3(0.042, 0.07, 0.03), fo, c.hand)        # mão
+		_blob(st, Vector3(0.235 * s - 0.02 * s, 0.9, 0.03), Vector3(0.015, 0.03, 0.015), fo, c.hand)   # polegar
+		# perna: da virilha (dentro do quadril) até o tornozelo, joelho com peso misto
+		var low_c: Color = c.shin
+		var boot: bool = int(c.shoes) == 1
+		var leg := [
+			[0.97, 0.095, 0.095, 0.0, [[th, 0.7], ["hips", 0.3]], c.pants],
+			[0.86, 0.098, 0.098, 0.005, [[th, 1.0]], c.pants],
+			[0.72, 0.084, 0.086, 0.01, [[th, 1.0]], c.pants],
+			[0.58, 0.064, 0.066, 0.01, [[th, 0.75], [sh, 0.25]], c.pants if not c.shorts else c.shin],
+			[0.51, 0.06, 0.062, 0.012, [[th, 0.5], [sh, 0.5]], low_c],
+			[0.44, 0.06, 0.064, 0.0, [[sh, 1.0]], low_c],
+			[0.3, 0.056, 0.062, -0.01, [[sh, 1.0]], low_c if not boot else c.shoe],
+			[0.15, 0.044, 0.046, 0.0, [[sh, 1.0]], low_c if not boot else c.shoe],
+			[0.06, 0.04, 0.042, 0.0, [[sh, 1.0]], low_c if not boot else c.shoe]]
+		if c.shorts:
+			leg[3][5] = c.pants
+		_tube(st, leg, Vector3(0.1 * s, 0, 0), 10, false, false, shirt)
+		# pé / calçado
+		match int(c.shoes):
+			2:   # chinelo
+				_blob(st, Vector3(0.1 * s, 0.035, 0.05), Vector3(0.05, 0.035, 0.12), sh, c.skin)
+				_box_sk(st, Vector3(0.11, 0.02, 0.27), Vector3(0.1 * s, 0.01, 0.05), sh, c.shoe)
+			9:   # nadadeira
+				_box_sk(st, Vector3(0.13, 0.05, 0.22), Vector3(0.1 * s, 0.03, 0.04), sh, c.shoe)
+				_box_sk(st, Vector3(0.15, 0.02, 0.3), Vector3(0.1 * s, 0.015, 0.25), sh, c.shoe)
+			3:   # sapato
+				_blob(st, Vector3(0.1 * s, 0.04, 0.05), Vector3(0.055, 0.045, 0.14), sh, c.shoe)
+			_:   # tênis / bota: cabedal + sola clara
+				_blob(st, Vector3(0.1 * s, 0.05, 0.05), Vector3(0.058, 0.055, 0.14), sh, c.shoe)
+				_box_sk(st, Vector3(0.115, 0.03, 0.28), Vector3(0.1 * s, 0.015, 0.05), sh, Color(0.93, 0.93, 0.92) if not boot else c.shoe.darkened(0.3))
+	_skin_mi = MeshInstance3D.new()
+	_skin_mi.mesh = st.commit()
+	_skin_mi.material_override = material()
+	_skel.add_child(_skin_mi)
+	_skin_mi.skeleton = NodePath("..")
+	_skin_mi.skin = _skel.create_skin_from_rest_transforms()
+	process_priority = 100
+	set_process(true)
+
+func _w4(st: SurfaceTool, ws: Array) -> void:
+	var bi := PackedInt32Array([0, 0, 0, 0])
+	var bw := PackedFloat32Array([0, 0, 0, 0])
+	for k in mini(ws.size(), 4):
+		bi[k] = _bidx[ws[k][0]]
+		bw[k] = ws[k][1]
+	st.set_bones(bi)
+	st.set_weights(bw)
+
+## tubo vertical por anéis elípticos (cada anel com cor e pesos próprios)
+func _tube(st: SurfaceTool, rings: Array, off: Vector3, seg: int, cap_bottom: bool, open_front: bool, strip_c: Color, up := false) -> void:
+	for i in rings.size() - 1:
+		var r0: Array = rings[i]
+		var r1: Array = rings[i + 1]
+		for k in seg:
+			var a0 := float(k) / seg * TAU
+			var a1 := float(k + 1) / seg * TAU
+			var quad := [[r0, a0], [r1, a0], [r1, a1], [r0, a1]]
+			var pts := []
+			for q in quad:
+				var rr: Array = q[0]
+				var a: float = q[1]
+				var p := off + Vector3(cos(a) * float(rr[1]), float(rr[0]), float(rr[3]) + sin(a) * float(rr[2]))
+				var n := Vector3(cos(a) / float(rr[1]), 0, sin(a) / float(rr[2])).normalized()
+				# cor do trecho inteiro = a do anel mais perto do tronco (borda nítida, sem degradê)
+				var col: Color = (r1[5] if up else r0[5])
+				# jaqueta aberta: faixa da camiseta na frente do peito
+				if open_front and float(rr[0]) > 1.08 and float(rr[0]) < 1.53 and absf(angle_difference(a, PI * 0.5)) < 0.32:
+					col = strip_c
+				pts.append([p, n, col, rr[4]])
+			# horário visto de fora (Godot: frente = sentido horário); tubo que desce (braço/perna) inverte
+			var order: Array = [0, 2, 1, 0, 3, 2] if float(r1[0]) > float(r0[0]) else [0, 1, 2, 0, 2, 3]
+			for idx in order:
+				var v: Array = pts[idx]
+				st.set_color(v[2])
+				st.set_normal(v[1])
+				_w4(st, v[3])
+				st.add_vertex(v[0])
+	if cap_bottom:
+		var r: Array = rings[0]
+		var cc := off + Vector3(0, float(r[0]) - 0.02, float(r[3]))
+		for k in seg:
+			var a0 := float(k) / seg * TAU
+			var a1 := float(k + 1) / seg * TAU
+			var p0 := off + Vector3(cos(a0) * float(r[1]), float(r[0]), float(r[3]) + sin(a0) * float(r[2]))
+			var p1 := off + Vector3(cos(a1) * float(r[1]), float(r[0]), float(r[3]) + sin(a1) * float(r[2]))
+			for v in [cc, p0, p1]:
+				st.set_color(r[5])
+				st.set_normal(Vector3.DOWN)
+				_w4(st, r[4])
+				st.add_vertex(v)
+
+## elipsoide rígido preso a um osso (mão, pé)
+func _blob(st: SurfaceTool, c: Vector3, r: Vector3, bone: String, col: Color) -> void:
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 8
+	sm.rings = 5
+	_arr_sk(st, sm.get_mesh_arrays(), Transform3D(Basis().scaled(r), c), bone, col)
+
+func _box_sk(st: SurfaceTool, size: Vector3, c: Vector3, bone: String, col: Color) -> void:
+	var bm := BoxMesh.new()
+	bm.size = size
+	_arr_sk(st, bm.get_mesh_arrays(), Transform3D(Basis(), c), bone, col)
+
+func _arr_sk(st: SurfaceTool, arr: Array, xf: Transform3D, bone: String, col: Color) -> void:
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	for i in arr[Mesh.ARRAY_INDEX]:
+		st.set_color(col)
+		st.set_normal((xf.basis.inverse().transposed() * ns[i]).normalized())
+		_w4(st, [[bone, 1.0]])
+		st.add_vertex(xf * vs[i])
+
+## copia a pose dos 11 ossos (Node3D) para o Skeleton3D; no ragdoll, a pose vem dos corpos rígidos
+func _process(_dt: float) -> void:
+	if _skel == null or not is_instance_valid(_skel):
+		set_process(false)
+		return
+	if not ragdolled:
+		for n in SK_ORDER:
+			var b: Node3D = bones[n]
+			var i: int = _bidx[n]
+			_skel.set_bone_pose_position(i, b.position)
+			_skel.set_bone_pose_rotation(i, b.quaternion)
+			_skel.set_bone_pose_scale(i, Vector3.ONE * (0.001 if not b.visible else 1.0) * b.scale)
+		return
+	# ragdoll: osso = corpo rígido (relativo ao corpo do osso pai); membro arrancado some da pele
+	if parts.size() < RAG_ORDER.size():
+		return
+	var rb := {}
+	for k in RAG_ORDER.size():
+		rb[RAG_ORDER[k]] = parts[k]
+	for n in SK_ORDER:
+		if n == "hips" or not is_instance_valid(rb[n]) or not is_instance_valid(rb[SK_PARENT[n]]):
+			continue
+		var lx: Transform3D = (rb[SK_PARENT[n]] as Node3D).global_transform.affine_inverse() * (rb[n] as Node3D).global_transform
+		var i: int = _bidx[n]
+		_skel.set_bone_pose_position(i, lx.origin)
+		_skel.set_bone_pose_rotation(i, lx.basis.get_rotation_quaternion())
 
 func _bone(name: String, parent, pos: Vector3) -> void:
 	var b := Node3D.new()
@@ -958,7 +1179,30 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 		var k := 1.0 if n in ["hips", "chest"] else 0.7
 		rb.linear_velocity = impulse * k + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
 		rb.angular_velocity = Vector3(randf_range(-4, 4), randf_range(-2, 2), randf_range(-4, 4))
-	parts = rbs.values()
+	parts = []
+	for n in RAG_ORDER:
+		parts.append(rbs[n])
+	if skinned and _skel and is_instance_valid(_skel):
+		# a pele vai junto com o quadril (o resto segue os corpos rígidos em _process); membro
+		# arrancado: some da pele e a peça antiga (cápsula) aparece no pedaço solto
+		var gx := _skel.global_transform
+		remove_child(_skel)
+		rbs["hips"].add_child(_skel)
+		_skel.global_transform = gx
+		_skin_mi.visibility_range_end = 0.0
+		if torn != "":
+			var cut := [torn]
+			for n2 in SK_PARENT:
+				if SK_PARENT[n2] == torn:
+					cut.append(n2)
+					for n3 in SK_PARENT:
+						if SK_PARENT[n3] == n2:
+							cut.append(n3)
+			for n2 in cut:
+				_skel.set_bone_pose_scale(_bidx[n2], Vector3.ONE * 0.001)
+				for ch in rbs[n2].get_children():
+					if ch is MeshInstance3D and ch.has_meta("classic"):
+						ch.visible = true
 	visible = false
 	# músculos (ragdoll ativo) + boiar na água
 	var mu = preload("res://scripts/ragmuscle.gd").new()

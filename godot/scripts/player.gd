@@ -56,6 +56,7 @@ func rebuild_body(keep_wounds := true) -> void:
 ## corpo com a roupa atual (também usado para o jogador sentado no veículo)
 func make_body():
 	var h := Humanoid.new()
+	h.skinned = true          # item 1 do plano: corpo de pele contínua com esqueleto (só o jogador por enquanto)
 	var o := outfit
 	var st: String = str(o.get("style", ""))
 	h.build(Color.html(o.shirt), Color.html(o.pants), Color(0.86, 0.66, 0.5), Color.html(o.hair),
