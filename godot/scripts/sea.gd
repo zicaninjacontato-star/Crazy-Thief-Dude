@@ -120,7 +120,7 @@ func _whale_tick(dt: float, pp: Vector3, w2) -> void:
 	to.y = 0
 	var dir := to.normalized() if to.length() > 0.1 else Vector3.FORWARD
 	whale.rotation.y = lerp_angle(whale.rotation.y, atan2(dir.x, dir.z), dt * 0.8)
-	var spd := 9.0 if boat else 4.0
+	var spd := 6.0 if boat else 3.0      # mais lenta (Lote 24)
 	whale.global_position += whale.global_transform.basis.z * spd * dt
 	# sobe para o ataque, depois mergulha
 	var y_goal := -0.8 if to.length() < 25.0 else -4.0
@@ -131,7 +131,7 @@ func _whale_tick(dt: float, pp: Vector3, w2) -> void:
 		_wspl = 0.5
 		FX.splash(main, Vector3(whale.global_position.x, w2.WATER_Y, whale.global_position.z), 1.2)
 	if boat and to.length() < 7.0:
-		boat.take_damage(45.0)
+		boat.take_damage(25.0)
 		boat.model_root.rotation.z += 0.6
 		FX.splash(main, boat.global_position + Vector3(0, 1, 0), 2.5)
 		main.audio.play("crash", boat.global_position, 6.0)
@@ -172,6 +172,7 @@ var _jaw_lo: Node3D
 var _ripples: Array = []
 
 func _squid_tick(dt: float, pp: Vector3, w2) -> void:
+	return      # (Lote 24) sem tubarão gigante com cena: o mar fundo agora é tratado em main._shark_tick
 	var veh = main.player.vehicle
 	if squid_t < 0.0:
 		if veh and not main.combat.dead and w2.sea_dist(pp.x, pp.z) > 900.0 and (veh.kind == "boat" or (veh.kind in ["plane", "heli"] and veh.global_position.y < 25.0)):

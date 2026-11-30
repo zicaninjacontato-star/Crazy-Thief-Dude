@@ -353,7 +353,7 @@ func animate(speed: float, dt: float) -> void:
 	bones.hips.rotation = Vector3.ZERO
 	bones.hips.position.y = 0.98
 	if gun and is_instance_valid(gun):
-		gun.visible = not swimming and not hide_gun
+		gun.visible = (not swimming or gun_kind == "harpoon") and not hide_gun
 		if not aiming or swimming:
 			gun.basis = Basis()
 	if swimming:

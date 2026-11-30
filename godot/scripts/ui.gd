@@ -668,6 +668,15 @@ func show_beach_shop() -> void:
 		main.audio.play("cash")
 		save_game()
 		show_beach_shop(), not has_h)
+	_btn(box, "Paraquedas (abre caindo do alto) · $500" if not main.has_chute else "Paraquedas ✓", func():
+		if main.money < 500:
+			main._msg("Dinheiro insuficiente", true)
+			return
+		main.money -= 500
+		main.has_chute = true
+		main.audio.play("cash")
+		save_game()
+		show_beach_shop(), not main.has_chute)
 	_btn(box, "10 flechas de arpão · $80", func():
 		if main.money < 80:
 			main._msg("Dinheiro insuficiente", true)
@@ -922,7 +931,7 @@ func apply_now() -> void:
 
 func save_game() -> void:
 	var c = main.combat
-	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "outfit": main.player.outfit, "time": main.tod,
+	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
 		"saved_at": Time.get_unix_time_from_system(), "play_s": main.play_s}
 	var f := FileAccess.open(slot_path(slot), FileAccess.WRITE)
 	if f:

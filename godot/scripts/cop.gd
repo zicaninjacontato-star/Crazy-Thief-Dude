@@ -90,6 +90,14 @@ func _rebuild_body(first := false) -> void:
 			if first:
 				hp = 120.0
 				speed = 4.8
+		"soldier":
+			# soldado do exército: farda verde-oliva, colete, capacete, fuzil
+			body.build(Color(0.3, 0.33, 0.2), Color(0.26, 0.28, 0.18), skin, Color(0.05, 0.04, 0.03), {"hat": 2, "hat_c": Color(0.22, 0.25, 0.15), "jacket": Color(0.2, 0.22, 0.14), "jk": 1, "shoes": 1, "shoe_c": Color(0.08, 0.07, 0.06), "glasses": 1 if rng.randf() < 0.3 else 0})
+			if first:
+				hp = 220.0
+				weapon = "rifle"
+				dmg = 10.0
+				rate = 0.5
 		"guard":
 			# segurança do aeroporto: camisa cinza, calça preta, boné preto
 			body.build(Color(0.55, 0.57, 0.6), Color(0.06, 0.06, 0.07), skin, Color(0.05, 0.04, 0.03), {"hat": 1, "hat_c": Color(0.06, 0.06, 0.07), "glasses": rng.randf() < 0.4})

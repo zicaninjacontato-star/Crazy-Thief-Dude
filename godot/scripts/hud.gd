@@ -274,6 +274,8 @@ func _layout() -> void:
 		buttons["sprint"] = Rect2(s.x - b * 1.2 - 24, s.y - b * 2.3 - 50, b * 1.2, b * 0.8)
 		if swim_mode:
 			buttons["rise"] = Rect2(s.x - b * 2.2 - 44, s.y - b * 2.2 - 46, b, b)
+			if weapon_kind == "harpoon":
+				buttons["aim"] = Rect2(s.x - b * 3.3 - 64, s.y - b * 2.2 - 46, b, b)     # mira do arpão debaixo d'água
 		else:
 			buttons["aim"] = Rect2(s.x - b * 2.2 - 44, s.y - b * 2.2 - 46, b, b)
 		if rob_avail or hostage_on:
@@ -548,6 +550,11 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 		"a_enter", "a_exit":
 			root.draw_rect(Rect2(c + Vector2(-0.5, -0.85) * r, Vector2(1.0, 1.7) * r), col, false, w)
 			root.draw_circle(c + Vector2(0.28, 0.05) * r, w, col)
+		"a_chute":
+			root.draw_arc(c + Vector2(0, -0.15) * r, r * 0.75, PI, TAU, 18, Color(0.95, 0.5, 0.15), w * 1.6)
+			for xx in [-0.7, -0.25, 0.25, 0.7]:
+				root.draw_line(c + Vector2(xx, -0.15) * r, c + Vector2(0, 0.6) * r, col, w * 0.5)
+			root.draw_circle(c + Vector2(0, 0.7) * r, r * 0.13, col)
 		"a_chest":
 			root.draw_rect(Rect2(c + Vector2(-0.75, -0.2) * r, Vector2(1.5, 0.9) * r), Color(0.55, 0.33, 0.15))
 			root.draw_rect(Rect2(c + Vector2(-0.75, -0.55) * r, Vector2(1.5, 0.35) * r), Color(0.45, 0.27, 0.12))

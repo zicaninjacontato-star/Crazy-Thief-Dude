@@ -164,9 +164,15 @@ static func icon_tex(kind: String, col: Color) -> Texture2D:
 
 func hostiles() -> Array:
 	thugs = thugs.filter(func(t): return is_instance_valid(t))
+	var out: Array = thugs.duplicate()
 	if main.gangs:
-		return thugs + main.gangs.alive()
-	return thugs
+		out += main.gangs.alive()
+	# soldados da base e seguranças do aeroporto também podem ser atingidos pelo jogador
+	if main.armybase:
+		out += main.armybase.soldiers.filter(func(x): return is_instance_valid(x) and not x.down)
+	if main.airport and main.airport.main:
+		out += main.airport.guards.filter(func(x): return is_instance_valid(x) and not x.down)
+	return out
 
 ## o jogador está fazendo serviço para a gangue (ou está no marcador dela)? Então ela não ataca.
 func near_gang_job(g: String, pp: Vector3) -> bool:

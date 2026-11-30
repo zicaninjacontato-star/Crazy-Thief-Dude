@@ -938,7 +938,14 @@ func _anti_flip(dt: float) -> void:
 	# no ar é livre — antes o torque nivelava o carro e ele "grudava" no chão em vez de voar
 	var roll := asin(clampf(global_transform.basis.x.y, -1.0, 1.0))
 	var pitch := asin(clampf(global_transform.basis.z.y, -1.0, 1.0))
-	if absf(roll) > 0.3 and tilt < 2.0:
+	if kind == "moto":
+		# moto: a inclinação na curva é só visual (lean); o corpo físico fica de pé com mola forte +
+		# amortecimento (antes rolava e tombava a cada curva)
+		var fz: Vector3 = global_transform.basis.z
+		var rv: float = angular_velocity.dot(fz)
+		if tilt < 1.3:
+			apply_torque(fz * (-roll * mass * 60.0 - rv * mass * 9.0))
+	elif absf(roll) > 0.3 and tilt < 2.0:
 		apply_torque(global_transform.basis.z * roll * mass * 9.0)
 	if absf(pitch) > 1.0 and tilt < 2.0:
 		apply_torque(-global_transform.basis.x * pitch * mass * 4.0)

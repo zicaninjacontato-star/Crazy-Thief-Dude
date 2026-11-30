@@ -212,6 +212,7 @@ func tick(dt: float) -> void:
 					var deck: Vector3 = main.boat_deck(car)
 					main.finish_exit(car, deck)
 					main.player.start_ride(car, deck)
+					if main.shot_view != "": print("DECK ", deck, " boat=", car.global_position, " ride=", main.player.ride != null)
 				else:
 					main.finish_exit(car, car.door_world())
 				_go("x_close", 0.3 if _has_door(car) else 0.01)

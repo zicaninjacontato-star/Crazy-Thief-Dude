@@ -25,6 +25,8 @@ var tank_spots: Array = []    # base do exército: [pos, yaw]
 var jet_spots: Array = []
 var base_gate := Vector3.ZERO
 var base_heli := Vector3.ZERO
+var base_hq := Vector3.ZERO
+var mil_vehicles: Array = []   # [pos, yaw, tipo] veículos militares estacionados
 var _wt := 0.0
 
 func build(m: Node3D) -> void:
@@ -543,44 +545,113 @@ func _army_base() -> void:
 	var sand_c := M.concrete(Color(0.58, 0.54, 0.44))
 	var dark := M.plain(Color(0.16, 0.17, 0.14), 0.6)
 	var asph := M.asphalt()
+	var canvas := M.plain(Color(0.33, 0.36, 0.22), 0.9)
+	var wood := M.wood()
+	var metal := M.plain(Color(0.5, 0.52, 0.5), 0.4, 0.7)
+	var screen := M.emissive(Color(0.2, 0.9, 0.4), 1.2)
 	# pátio de asfalto
 	_box("base", Vector3(x1 - x0, 0.06, z1 - z0), Vector3(cx, 0.03, (z0 + z1) * 0.5), asph, false)
-	# muro (portão ao sul, voltado para a pista do aeroporto)
+	# muro ALTO (3,6 m: o parkour não sobe) com arame no topo; portão ao sul com cancela e guarita
+	var WH := 3.6
 	var gate_x := x1 - 18.0
-	_box("base", Vector3(x1 - x0, 2.8, 0.5), Vector3(cx, 1.4, z1), sand_c, true)
-	_box("base", Vector3(0.5, 2.8, z1 - z0), Vector3(x0, 1.4, (z0 + z1) * 0.5), sand_c, true)
-	_box("base", Vector3(0.5, 2.8, z1 - z0), Vector3(x1, 1.4, (z0 + z1) * 0.5), sand_c, true)
-	_box("base", Vector3(gate_x - 6.0 - x0, 2.8, 0.5), Vector3((x0 + gate_x - 6.0) * 0.5, 1.4, z0), sand_c, true)
-	_box("base", Vector3(x1 - gate_x - 6.0, 2.8, 0.5), Vector3((gate_x + 6.0 + x1) * 0.5, 1.4, z0), sand_c, true)
+	_box("base", Vector3(x1 - x0, WH, 0.5), Vector3(cx, WH * 0.5, z1), sand_c, true)
+	_box("base", Vector3(0.5, WH, z1 - z0), Vector3(x0, WH * 0.5, (z0 + z1) * 0.5), sand_c, true)
+	_box("base", Vector3(0.5, WH, z1 - z0), Vector3(x1, WH * 0.5, (z0 + z1) * 0.5), sand_c, true)
+	_box("base", Vector3(gate_x - 6.0 - x0, WH, 0.5), Vector3((x0 + gate_x - 6.0) * 0.5, WH * 0.5, z0), sand_c, true)
+	_box("base", Vector3(x1 - gate_x - 6.0, WH, 0.5), Vector3((gate_x + 6.0 + x1) * 0.5, WH * 0.5, z0), sand_c, true)
+	for wseg in [[Vector3(cx, WH + 0.25, z1), Vector3(x1 - x0, 0.3, 0.1)], [Vector3(x0, WH + 0.25, (z0 + z1) * 0.5), Vector3(0.1, 0.3, z1 - z0)], [Vector3(x1, WH + 0.25, (z0 + z1) * 0.5), Vector3(0.1, 0.3, z1 - z0)]]:
+		_box("base", wseg[1], wseg[0], metal, false)        # arame farpado (visual)
 	for sx in [-6.0, 6.0]:
-		_box("base", Vector3(0.8, 3.6, 0.8), Vector3(gate_x + sx, 1.8, z0), dark, true)
-	_box("base", Vector3(12.0, 0.25, 0.25), Vector3(gate_x, 1.1, z0 - 0.6), M.plain(Color(0.9, 0.15, 0.1), 0.6), false)
+		_box("base", Vector3(0.8, 4.4, 0.8), Vector3(gate_x + sx, 2.2, z0), dark, true)
+	_box("base", Vector3(11.0, 0.2, 0.2), Vector3(gate_x, 1.1, z0 - 0.6), M.plain(Color(0.9, 0.15, 0.1), 0.6), false)    # cancela
+	_box("base", Vector3(3.0, 2.8, 3.0), Vector3(gate_x + 9.0, 1.4, z0 + 3.0), olive, true)      # guarita
+	_box("base", Vector3(3.4, 0.3, 3.4), Vector3(gate_x + 9.0, 2.95, z0 + 3.0), dark, false)
+	_box("base", Vector3(2.0, 0.9, 0.06), Vector3(gate_x + 9.0, 1.9, z0 + 1.47), M.plain(Color(0.15, 0.22, 0.28), 0.1, 0.6), false)
 	base_gate = Vector3(gate_x, 0.3, z0 - 3.0)
-	# quartéis (2 prédios baixos com janelas)
-	for k in 2:
-		var bz := z1 - 12.0 - k * 22.0
-		_box("base", Vector3(30.0, 5.0, 12.0), Vector3(x0 + 20.0, 2.5, bz), olive, true)
-		_box("base", Vector3(31.0, 0.4, 13.0), Vector3(x0 + 20.0, 5.2, bz), dark, false)
-		for w in 6:
-			_box("base", Vector3(2.0, 1.2, 0.1), Vector3(x0 + 8.0 + w * 4.8, 3.0, bz - 6.05), M.plain(Color(0.15, 0.22, 0.28), 0.1, 0.6), false)
-		_label("QUARTEL %d" % (k + 1), Vector3(x0 + 20.0, 4.3, bz - 6.2), 120, Color(0.95, 0.9, 0.7), PI, 0.01)
-	# hangar dos caças (aberto para o leste) + pista curta
-	var hx := x1 - 26.0
-	var hz := z1 - 16.0
-	_box("base", Vector3(36.0, 11.0, 0.6), Vector3(hx, 5.5, hz + 12.0), olive, true)
-	_box("base", Vector3(0.6, 11.0, 24.0), Vector3(hx - 18.0, 5.5, hz), olive, true)
-	_box("base", Vector3(37.0, 0.8, 25.0), Vector3(hx, 11.4, hz), dark, true)
-	_label("HANGAR MILITAR", Vector3(hx, 9.5, hz - 12.2), 140, Color(1, 0.85, 0.3), PI, 0.012)
-	jet_spots = [[Vector3(hx - 6.0, 2.0, hz), PI * 0.5], [Vector3(hx + 8.0, 2.0, hz), PI * 0.5]]
-	# garagem dos tanques (aberta para o sul)
-	var gx := cx + 10.0
+	# ---- CENTRO DE COMANDO (pequeno e detalhado): recepção, sala de operações e sala do comandante
+	var cc := Vector3(x0 + 16.0, 0.0, z1 - 12.0)
+	var cw := 22.0
+	var cd := 14.0
+	var ch := 4.0
+	var bx0 := cc.x - cw * 0.5
+	var bx1 := cc.x + cw * 0.5
+	var bz0 := cc.z - cd * 0.5
+	var bz1 := cc.z + cd * 0.5
+	_box("base", Vector3(cw, 0.12, cd), Vector3(cc.x, 0.06, cc.z), M.concrete(Color(0.5, 0.5, 0.48)), true)     # piso
+	_box("base", Vector3(cw, ch, 0.35), Vector3(cc.x, ch * 0.5, bz1), olive, true)                                     # fundo
+	_box("base", Vector3(0.35, ch, cd), Vector3(bx0, ch * 0.5, cc.z), olive, true)
+	_box("base", Vector3(0.35, ch, cd), Vector3(bx1, ch * 0.5, cc.z), olive, true)
+	# frente com porta de 2,4 m no meio e janelas
+	_box("base", Vector3(cw * 0.5 - 1.2, ch, 0.35), Vector3(bx0 + (cw * 0.5 - 1.2) * 0.5, ch * 0.5, bz0), olive, true)
+	_box("base", Vector3(cw * 0.5 - 1.2, ch, 0.35), Vector3(bx1 - (cw * 0.5 - 1.2) * 0.5, ch * 0.5, bz0), olive, true)
+	_box("base", Vector3(2.4, ch - 2.5, 0.35), Vector3(cc.x, 2.5 + (ch - 2.5) * 0.5, bz0), olive, true)
+	for wx in [bx0 + 3.0, bx0 + 7.0, bx1 - 3.0, bx1 - 7.0]:
+		_box("base", Vector3(2.0, 1.0, 0.05), Vector3(wx, 2.2, bz0 - 0.2), M.plain(Color(0.15, 0.22, 0.28), 0.1, 0.6), false)
+	_box("base", Vector3(cw + 0.8, 0.4, cd + 0.8), Vector3(cc.x, ch + 0.2, cc.z), dark, true)      # laje
+	_box("base", Vector3(0.12, 6.0, 0.12), Vector3(bx1 - 2.0, ch + 3.2, bz1 - 2.0), metal, false)  # antena
+	_box("base", Vector3(1.6, 0.1, 1.6), Vector3(bx1 - 2.0, ch + 1.0, bz1 - 2.0), metal, false)
+	_label("CENTRO DE COMANDO", Vector3(cc.x, ch - 0.6, bz0 - 0.25), 120, Color(1, 0.85, 0.3), PI, 0.01)
+	# paredes internas: recepção na frente; ao fundo operações (esquerda) e comandante (direita)
+	var mz := cc.z + 0.5
+	_box("base", Vector3(cw * 0.5 - 1.0, ch, 0.2), Vector3(bx0 + (cw * 0.5 - 1.0) * 0.5, ch * 0.5, mz), olive, true)
+	_box("base", Vector3(cw * 0.5 - 1.0, ch, 0.2), Vector3(bx1 - (cw * 0.5 - 1.0) * 0.5, ch * 0.5, mz), olive, true)
+	_box("base", Vector3(0.2, ch, bz1 - mz), Vector3(cc.x + 1.5, ch * 0.5, (mz + bz1) * 0.5), olive, true)
+	# recepção: balcão, cadeiras, quadro de avisos, bandeira
+	_box("base", Vector3(4.0, 1.1, 0.8), Vector3(cc.x - 4.0, 0.55, bz0 + 3.0), wood, true)
+	_box("base", Vector3(0.6, 0.9, 0.6), Vector3(cc.x - 4.0, 0.45, bz0 + 4.2), dark, true)
+	for k in 3:
+		_box("base", Vector3(0.6, 0.5, 0.6), Vector3(cc.x + 3.0 + k * 1.2, 0.25, bz0 + 1.6), dark, true)
+	_box("base", Vector3(2.4, 1.4, 0.06), Vector3(bx1 - 2.5, 2.0, mz - 0.15), M.plain(Color(0.6, 0.45, 0.3), 0.9), false)
+	_box("base", Vector3(0.06, 2.6, 0.06), Vector3(bx0 + 1.0, 1.3, mz - 0.8), metal, false)
+	_box("base", Vector3(0.04, 0.9, 1.4), Vector3(bx0 + 1.0, 2.2, mz - 1.5), M.plain(Color(0.1, 0.45, 0.2), 0.8), false)
+	# operações: mesa com mapa, rádios e telas, armário de armas
+	_box("base", Vector3(3.6, 0.9, 2.2), Vector3(cc.x - 5.0, 0.45, (mz + bz1) * 0.5), wood, true)
+	_box("base", Vector3(3.2, 0.03, 1.8), Vector3(cc.x - 5.0, 0.92, (mz + bz1) * 0.5), M.plain(Color(0.75, 0.72, 0.55), 0.9), false)
+	_box("base", Vector3(5.0, 0.9, 0.7), Vector3(bx0 + 3.0, 0.45, bz1 - 0.7), dark, true)
+	for k in 3:
+		_box("base", Vector3(1.1, 0.7, 0.08), Vector3(bx0 + 1.4 + k * 1.4, 1.45, bz1 - 0.6), screen, false)
+	_box("base", Vector3(0.8, 2.0, 2.4), Vector3(cc.x + 1.0, 1.0, (mz + bz1) * 0.5), metal, true)          # armário de armas
+	# comandante: mesa, cadeira, arquivo, bandeira e mapa na parede
+	_box("base", Vector3(2.2, 0.8, 1.0), Vector3(bx1 - 4.0, 0.4, (mz + bz1) * 0.5 - 0.5), wood, true)
+	_box("base", Vector3(0.6, 1.1, 0.6), Vector3(bx1 - 4.0, 0.55, (mz + bz1) * 0.5 + 0.7), dark, true)
+	_box("base", Vector3(0.8, 1.4, 0.6), Vector3(bx1 - 1.0, 0.7, bz1 - 0.6), metal, true)
+	_box("base", Vector3(2.2, 1.3, 0.05), Vector3(bx1 - 4.0, 2.2, bz1 - 0.25), M.plain(Color(0.45, 0.55, 0.4), 0.9), false)
+	base_hq = cc
+	# ---- BARRACAS (cabanas de lona) com camas de campanha
+	for k in 4:
+		var tp := Vector3(x0 + 40.0 + k * 11.0, 0.0, z1 - 10.0)
+		_box("base", Vector3(4.0, 0.1, 6.0), tp + Vector3(1.25, 1.3, 0), canvas, true, 0.0, Vector3(0, 0, -0.85))
+		_box("base", Vector3(4.0, 0.1, 6.0), tp + Vector3(-1.25, 1.3, 0), canvas, true, 0.0, Vector3(0, 0, 0.85))
+		_box("base", Vector3(0.12, 2.5, 0.12), tp + Vector3(0, 1.25, -3.0), wood, false)
+		_box("base", Vector3(0.12, 2.5, 0.12), tp + Vector3(0, 1.25, 3.0), wood, false)
+		_box("base", Vector3(0.8, 0.4, 2.0), tp + Vector3(-0.8, 0.2, 0.8), M.plain(Color(0.3, 0.32, 0.22), 0.9), false)
+		_box("base", Vector3(0.8, 0.4, 2.0), tp + Vector3(0.8, 0.2, 0.8), M.plain(Color(0.3, 0.32, 0.22), 0.9), false)
+	# ---- HANGAR menor (aberto para o sul) com o caça
+	var hx := x1 - 16.0
+	var hz := z1 - 11.0
+	_box("base", Vector3(24.0, 7.5, 0.5), Vector3(hx, 3.75, hz + 8.0), olive, true)
+	_box("base", Vector3(0.5, 7.5, 16.0), Vector3(hx - 12.0, 3.75, hz), olive, true)
+	_box("base", Vector3(0.5, 7.5, 16.0), Vector3(hx + 12.0, 3.75, hz), olive, true)
+	_box("base", Vector3(25.0, 0.7, 17.0), Vector3(hx, 7.8, hz), dark, true)
+	_label("HANGAR", Vector3(hx, 6.6, hz - 8.2), 140, Color(1, 0.85, 0.3), PI, 0.012)
+	jet_spots = [[Vector3(hx, 2.0, hz), PI]]
+	# ---- garagem dos tanques (aberta para o sul) e pátio de veículos
+	var gx := cx + 4.0
 	var gz := z0 + 22.0
-	_box("base", Vector3(26.0, 6.0, 0.5), Vector3(gx, 3.0, gz + 7.0), olive, true)
-	for sx in [-13.0, 13.0]:
-		_box("base", Vector3(0.5, 6.0, 14.0), Vector3(gx + sx, 3.0, gz), olive, true)
-	_box("base", Vector3(27.0, 0.6, 15.0), Vector3(gx, 6.2, gz), dark, true)
-	tank_spots = [[Vector3(gx - 6.0, 0.6, gz), PI], [Vector3(gx + 6.0, 0.6, gz), PI]]
-	# torres de vigia nos cantos
+	_box("base", Vector3(20.0, 5.0, 0.5), Vector3(gx, 2.5, gz + 6.0), olive, true)
+	for sx in [-10.0, 10.0]:
+		_box("base", Vector3(0.5, 5.0, 12.0), Vector3(gx + sx, 2.5, gz), olive, true)
+	_box("base", Vector3(21.0, 0.5, 13.0), Vector3(gx, 5.2, gz), dark, true)
+	tank_spots = [[Vector3(gx - 5.0, 0.6, gz), PI], [Vector3(gx + 5.0, 0.6, gz), PI]]
+	# tanque estacionado (decoração com colisão) ao lado da garagem
+	var tk := Vector3(gx + 18.0, 0.0, gz + 2.0)
+	_box("base", Vector3(3.4, 1.2, 6.4), tk + Vector3(0, 0.9, 0), olive, true)
+	_box("base", Vector3(0.9, 0.9, 6.6), tk + Vector3(-1.75, 0.45, 0), dark, true)
+	_box("base", Vector3(0.9, 0.9, 6.6), tk + Vector3(1.75, 0.45, 0), dark, true)
+	_box("base", Vector3(2.4, 0.9, 2.6), tk + Vector3(0, 1.95, -0.3), olive, true)
+	_box("base", Vector3(0.22, 0.22, 3.6), tk + Vector3(0, 2.0, 2.6), dark, false)
+	mil_vehicles = [[Vector3(x1 - 6.0, 0.8, z0 + 14.0), PI, "offroad"], [Vector3(x1 - 6.0, 0.8, z0 + 22.0), PI, "offroad"], [Vector3(x1 - 8.0, 0.9, z0 + 34.0), PI, "truck"], [Vector3(cx - 22.0, 0.8, z0 + 12.0), PI * 0.5, "offroad"]]
+	# torres de vigia nos cantos (com plataforma em que soldados ficam)
 	for c in [Vector3(x0 + 2.0, 0, z0 + 2.0), Vector3(x1 - 2.0, 0, z0 + 2.0), Vector3(x0 + 2.0, 0, z1 - 2.0), Vector3(x1 - 2.0, 0, z1 - 2.0)]:
 		for sx in [-1.0, 1.0]:
 			for sz in [-1.0, 1.0]:
@@ -595,14 +666,16 @@ func _army_base() -> void:
 	_box("base", Vector3(1.2, 0.03, 7.0), hp + Vector3(-2.3, 0.06, 0), M.plain(Color(0.95, 0.95, 0.9), 0.6), false)
 	_box("base", Vector3(1.2, 0.03, 7.0), hp + Vector3(2.3, 0.06, 0), M.plain(Color(0.95, 0.95, 0.9), 0.6), false)
 	_box("base", Vector3(3.4, 0.03, 1.2), hp + Vector3(0, 0.06, 0), M.plain(Color(0.95, 0.95, 0.9), 0.6), false)
-	_box("base", Vector3(0.15, 12.0, 0.15), Vector3(cx - 10.0, 6.0, z0 + 6.0), M.plain(Color(0.8, 0.8, 0.82), 0.3, 0.8), true)
-	_box("base", Vector3(0.05, 1.6, 2.6), Vector3(cx - 10.0, 11.0, z0 + 7.4), M.plain(Color(0.1, 0.45, 0.2), 0.8), false)
-	# caixas de munição e sacos de areia
+	_box("base", Vector3(0.15, 12.0, 0.15), Vector3(cx - 4.0, 6.0, z0 + 6.0), M.plain(Color(0.8, 0.8, 0.82), 0.3, 0.8), true)
+	_box("base", Vector3(0.05, 1.6, 2.6), Vector3(cx - 4.0, 11.0, z0 + 7.4), M.plain(Color(0.1, 0.45, 0.2), 0.8), false)
+	# caixas de munição, sacos de areia e barris
 	for k in 8:
-		_box("base", Vector3(1.4, 1.0, 1.0), Vector3(cx - 30.0 + (k % 4) * 1.6, 0.5 + float(k / 4) * 1.0, z0 + 30.0), M.plain(Color(0.3, 0.33, 0.2), 0.8), true)
+		_box("base", Vector3(1.4, 1.0, 1.0), Vector3(cx - 24.0 + (k % 4) * 1.6, 0.5 + float(k / 4) * 1.0, z0 + 32.0), M.plain(Color(0.3, 0.33, 0.2), 0.8), true)
 	for k in 6:
-		_box("base", Vector3(2.0, 0.9, 1.0), Vector3(x0 + 6.0 + k * 2.2, 0.45, z0 + 4.0), M.plain(Color(0.6, 0.55, 0.4), 0.9), true)
-	_label("BASE MILITAR · ACESSO RESTRITO", Vector3(gate_x, 4.4, z0 - 0.4), 140, Color(1.0, 0.3, 0.2), PI, 0.012)
+		_box("base", Vector3(2.0, 0.9, 1.0), Vector3(gate_x - 4.0 - k * 2.2, 0.45, z0 + 4.0), M.plain(Color(0.6, 0.55, 0.4), 0.9), true)
+	for k in 5:
+		_box("base", Vector3(0.7, 1.0, 0.7), Vector3(x1 - 3.0, 0.5, z0 + 44.0 + k * 0.9), M.plain(Color(0.2, 0.3, 0.18), 0.6), true)
+	_label("BASE MILITAR · ACESSO RESTRITO", Vector3(gate_x, 4.9, z0 - 0.4), 140, Color(1.0, 0.3, 0.2), PI, 0.012)
 
 static func fish_defs() -> Array:
 	return [[Vector3(-30.0, 0, ISL_Z1), Vector3(0, 0, 1)], [Vector3(120.0, 0, ISL_Z1), Vector3(0, 0, 1)],

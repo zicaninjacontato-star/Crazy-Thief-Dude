@@ -2025,11 +2025,7 @@ func _districts() -> void:
 					_box(Vector3(22.0, 0.05, 22.0), lc + Vector3(0, 0.07, 0), M.grass(), false)
 					_house(Transform3D(Basis(Vector3.UP, PI if sg > 0.0 else 0.0), lc), 22.0, rng.randf() < 0.25)
 			xx += 24.0
-	# ---- PONTE NORTE: rua x=200 sai da rua das casas (z 378) e atravessa o mar até a ilhota norte
-	_road(Vector3(200, 0, 378), Vector3(200, 0, 414), 10.0)
-	_bridge(Vector3(200, 0, 414), Vector3(200, 0, 534), 3.2)
-	_road(Vector3(200, 0, 534), Vector3(200, 0, 590), 7.0, true)
-	_road(Vector3(150, 0, 560), Vector3(222, 0, 560), 6.0, true)
+	# (ilhotas só pelo mar: sem ponte norte — pedido do usuário no Lote 24)
 	# pedestres nas ruas de casas (norte e sul): percursos pela beira da rua, em trechos de ~70 m
 	for st in [[300.0, -30.0, 285.0], [378.0, -20.0, 285.0], [-400.0, -190.0, 160.0]]:
 		var x0: float = st[1]
@@ -2079,10 +2075,8 @@ func _districts() -> void:
 	_road(Vector3(210, 0, -516), Vector3(210, 0, -560), 7.0, true)
 	_road(Vector3(210, 0, -560), Vector3(isl.end.x - 14.0, 0, isl.position.y + 24.0), 6.0, true)
 	_road(Vector3(210, 0, -560), Vector3(isl.position.x + 20.0, 0, -540.0), 6.0, true)
-	# ---- PONTE LESTE: da ilha do sul até a ilhota leste (e estrada de terra lá)
-	_road(Vector3(210, 0, -530), Vector3(isl.end.x - 2.0, 0, -530), 8.0)
-	_bridge(Vector3(isl.end.x - 22.0, 0, -530), Vector3(W2.ISLETS[0].position.x + 22.0, 0, -530), 3.2)
-	_road(Vector3(W2.ISLETS[0].position.x + 22.0, 0, -530), Vector3(W2.ISLETS[0].end.x - 6.0, 0, -530), 6.0, true)
+	# estrada da ilha do sul até a praia leste dela (as ilhotas ficam só pelo mar)
+	_road(Vector3(210, 0, -530), Vector3(isl.end.x - 8.0, 0, -530), 8.0)
 	for k in 3:
 		var hc := Vector3(isl.position.x + 30.0 + k * 22.0, 0.0, -512.0)
 		_house(Transform3D(Basis(Vector3.UP, PI), hc), 18.0, k == 1)

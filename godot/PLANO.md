@@ -9,7 +9,7 @@ Responder sempre em português. Os detalhes técnicos do que já existe estão n
 - Seguir também as observações do Claude: cada item em **etapas pequenas**, testando no celular entre elas (ex.: no item 1, primeiro só o personagem do jogador, depois pedestres/polícia, depois carros).
 - Se aparecerem erros em lugares sem relação com a mudança, **antecipar a parte técnica (item 5)** — separar o `main.gd` em módulos.
 
-## Passo 0 — Lote 24 (fazer ANTES do item 1)
+## Passo 0 — Lote 24 (FEITO no build seguinte ao 63; ver CLAUDE.md "Lote 24")
 
 Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coisas novas** (se ficar grande, dividir em 24a/24b para testar no meio).
 

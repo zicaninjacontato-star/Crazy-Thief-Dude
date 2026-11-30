@@ -222,6 +222,44 @@ func hit_at(pos: Vector3, dmg: float) -> String:
 		return "pilot"
 	return ""
 
+## peça atingida numa batida: avião — asa (rola para o lado e perde sustentação), cauda (sem leme:
+## gira e embica), hélice/nariz (perde força); helicóptero — rotor de cauda (gira sem parar), rotor
+## principal (cai)
+var wing_broken := 0.0        # -1 esquerda / +1 direita
+var tail_broken := false
+var prop_broken := false
+func _part_hit(wp: Vector3) -> void:
+	var lp: Vector3 = global_transform.affine_inverse() * wp
+	var hs: Vector3 = body_size * 0.5
+	var sc := get_tree().current_scene
+	var what := ""
+	if kind == "plane":
+		if absf(lp.x) > hs.x * 0.45 and wing_broken == 0.0:
+			wing_broken = signf(lp.x)
+			what = "ASA"
+		elif lp.z < -hs.z * 0.45 and not tail_broken:
+			tail_broken = true
+			what = "CAUDA"
+		elif lp.z > hs.z * 0.55 and not prop_broken:
+			prop_broken = true
+			what = "HÉLICE"
+	else:
+		if lp.z < -hs.z * 0.4 and not tail_broken:
+			tail_broken = true
+			what = "ROTOR DE CAUDA"
+		elif lp.y > hs.y * 1.3 and not _fall:
+			_fall = true
+			rotor_hp = 0.0
+			what = "HÉLICE"
+	if what == "":
+		return
+	FX.sparks(sc, wp)
+	sc.audio.play("crash", wp, 2.0)
+	if _smoke == null:
+		_smoke = FX.smoke_emitter(model_root, Vector3(lp.x * 0.6, 1.0, lp.z * 0.6))
+	if driver != null and sc.has_method("_msg"):
+		sc._msg(what + " DANIFICADA!", true)
+
 func _gunner_down(g: Dictionary) -> void:
 	var h = g.h
 	var gp: Vector3 = h.global_position
@@ -321,6 +359,12 @@ func _physics_process(dt: float) -> void:
 			if sc.cam.global_position.distance_to(global_position) < 70.0:
 				var back := -global_transform.basis.z * body_size.z * 0.45
 				FX.splash(sc, Vector3(global_position.x, WATER_Y, global_position.z) + back, 0.2 + absf(v) / 70.0)
+	# avião/helicóptero raspando a ponta: quebra a peça que bateu (asa, cauda, hélice, rotor)
+	if kind in ["plane", "heli"] and get_slide_collision_count() > 0 and (before - velocity).length() > 2.5:
+		for ci in get_slide_collision_count():
+			var kc := get_slide_collision(ci)
+			if kc.get_normal().y < 0.7:          # chão/pouso não conta, só parede/prédio/muro
+				_part_hit(kc.get_position())
 	# batida em parede/prédio
 	if get_slide_collision_count() > 0:
 		var dv := (before - velocity).length()
@@ -423,10 +467,20 @@ func _plane_phys(dt: float) -> void:
 	if _fall:
 		roll += dt * 2.5
 		pitch = lerpf(pitch, -0.7, dt)
+	# peças quebradas
+	if not on_ground:
+		if wing_broken != 0.0:
+			roll += wing_broken * dt * 1.4          # rola para o lado sem asa
+			pitch -= dt * 0.12
+		if tail_broken:
+			yaw += sin(_t * 1.7) * dt * 0.9         # sem leme: guinada descontrolada
+			pitch = lerpf(pitch, -0.45, dt * 0.35)  # embica
+	if prop_broken:
+		v = move_toward(v, 0.0, dt * 6.0)          # sem hélice: perde força e plana até cair
 	var fwd := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
 	var vel := fwd * v
 	# sustentação: abaixo de 20 m/s o avião afunda (estol)
-	var lift := clampf((v - 14.0) / 10.0, 0.0, 1.0)
+	var lift := clampf((v - 14.0) / 10.0, 0.0, 1.0) * (0.55 if wing_broken != 0.0 else 1.0)
 	if not on_ground or pitch > 0.05:
 		vy = lerpf(vy, -9.0 * (1.0 - lift), dt * 1.5)
 		vel.y += vy
@@ -471,6 +525,9 @@ func _heli_phys(dt: float) -> void:
 	if not engine_on:
 		vyy = velocity.y - 14.0 * dt
 		hv = hv.lerp(Vector3.ZERO, dt * 0.5)
+	if tail_broken and not _fall:
+		yaw += dt * 3.2                             # sem rotor de cauda: gira sem parar
+		vyy -= dt * 1.5
 	if _fall:
 		yaw += dt * 4.0
 		vyy = velocity.y - 10.0 * dt

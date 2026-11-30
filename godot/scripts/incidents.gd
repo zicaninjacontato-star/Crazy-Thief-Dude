@@ -163,6 +163,7 @@ func tick(dt: float) -> void:
 ## guincho para qualquer carro (capotado, quebrado): vem pela rua, engata e leva para o pátio
 var tows: Array = []
 func call_tow(c) -> void:
+	return      # guincho removido a pedido do usuário (Lote 24)
 	if not is_instance_valid(c) or c.has_meta("tow_called"):
 		return
 	c.set_meta("tow_called", true)
@@ -323,8 +324,7 @@ func _case_tick(cs: Dictionary, dt: float) -> void:
 	var unit = cs.unit
 	var car_ok: bool = is_instance_valid(car) and not car.dead
 	# carro destruído: chama o guincho (uma vez) e o caso segue sem carro
-	if is_instance_valid(car) and car.dead and cs.tow == null and car != main.player.vehicle:
-		cs.tow = _spawn_unit(car.global_position, true)
+	# (Lote 24: sem guincho — a carcaça some sozinha pela manutenção do main)
 	if cs.tow != null and is_instance_valid(cs.tow):
 		_tow_tick(cs, dt)
 	match cs.state:

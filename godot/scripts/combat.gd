@@ -170,7 +170,9 @@ func _process(dt: float) -> void:
 		_vehicle_weapons(dt)
 		return
 	# queda livre de um lugar alto: vira ragdoll ainda no ar (antes caía duro e só amolecia no chão)
-	if not p.is_on_floor() and not p.swimming and p.pk_t < 0.0 and p.velocity.y < -13.0 and not main.vehanim.busy():
+	# com paraquedas e ainda alto: não vira ragdoll (dá tempo de abrir); sem abrir, a ~7 m vira
+	var chute_ok: bool = p.chute or (main.has_chute and p.velocity.y > -40.0 and main.height_above_ground() > 7.0)
+	if not p.is_on_floor() and not p.swimming and p.pk_t < 0.0 and p.velocity.y < -13.0 and not main.vehanim.busy() and not chute_ok:
 		knockdown(p.velocity, 3.2)
 		return
 	# queda: dano ao bater no chão rápido demais
@@ -333,8 +335,8 @@ func _harpoon() -> void:
 	var cands: Array = []
 	if main.islets:
 		cands += main.islets.alive_animals()
-	if main.shark and is_instance_valid(main.shark):
-		cands.append(main.shark)
+	var shark_nodes: Array = main.sharks.map(func(x): return x.n).filter(func(n): return is_instance_valid(n))
+	cands += shark_nodes
 	if main.sea and main.sea.whale and is_instance_valid(main.sea.whale):
 		cands.append(main.sea.whale)
 	for c in cands:
@@ -342,7 +344,7 @@ func _harpoon() -> void:
 		var t := rel.dot(dir)
 		if t < 0.5 or t > bt:
 			continue
-		var rad := 1.3 if c == main.shark else (4.5 if main.sea and c == main.sea.whale else 0.9)
+		var rad := 1.3 if c in shark_nodes else (4.5 if main.sea and c == main.sea.whale else 0.9)
 		if (from + dir * t).distance_to(c.global_position) < rad + t * 0.05:
 			bt = t
 			best = c
@@ -352,11 +354,8 @@ func _harpoon() -> void:
 	if best == null:
 		return
 	FX.blood_burst(main, end, -dir, 18)
-	if best == main.shark:
-		main.shark_hp -= 140.0
-		main.shark_cd = maxf(main.shark_cd, 1.5)
-		if main.shark_hp <= 0.0:
-			main.kill_shark()
+	if best in shark_nodes:
+		main.harpoon_shark(best, 140.0)
 	elif main.sea and best == main.sea.whale:
 		main.sea.whale_cd = 60.0
 		main.sea.whale.queue_free()
@@ -814,7 +813,14 @@ func _get_up() -> void:
 	p.rebuild_body()
 	_equip()
 	p.body.rotation.y = yaw
-	p.body.start_getup(fd)
+	var in_water: bool = main.world2.is_water(hips.x, hips.z) and hips.y < main.world2.WATER_Y + 0.6
+	if in_water:
+		# na água: não "levanta do chão" — fica imerso e volta a nadar (a animação própria de se
+		# recompor na água vem com o personagem novo, item 1 do plano)
+		p.swimming = true
+		p.body.swimming = true
+	else:
+		p.body.start_getup(fd)
 	# chão logo abaixo do quadril (antes usava a altura antiga do jogador: quem pulava do prédio era
 	# levado de volta lá para cima, caía de novo e repetia)
 	var gy: float
@@ -994,6 +1000,8 @@ func trunk_action(car) -> void:
 func reset_player_state(pos: Vector3) -> void:
 	var p = main.player
 	Engine.time_scale = 1.0
+	if p.chute:
+		p.close_chute()
 	main.ui.hide_respawn()
 	dead = false
 	force_dead = false

@@ -82,7 +82,13 @@ func _physics_process(dt: float) -> void:
 	if pk_t >= 0.0:
 		_parkour_tick(dt)
 		return
+	if chute:
+		_chute_tick(dt)
+		return
 	if ride != null:
+		if swimming:
+			swimming = false      # em pé no convés do barco/teto do carro: nunca "nadando"
+		body.swimming = false
 		_ride_tick(dt)
 		return
 	if body.pose == "getup":
@@ -99,6 +105,8 @@ func _physics_process(dt: float) -> void:
 	# nado: no mar, na altura da água (no píer, a 1,6 m, anda normal)
 	var wy: float = world2.WATER_Y if world2 else 0.9
 	var swim_now: bool = world2 != null and world2.is_swim(global_position.x, global_position.z) and global_position.y < wy - 0.15 + (0.6 if swimming else 0.0)
+	if swim_now and is_on_floor() and global_position.y > wy - 0.3:
+		swim_now = false      # pisando em algo acima da água (convés, píer, rampa)
 	if swim_now != swimming:
 		swimming = swim_now
 		body.swimming = swimming
@@ -208,6 +216,73 @@ func _ride_tick(dt: float) -> void:
 		ride = null
 		velocity = c.linear_velocity
 		return
+
+## paraquedas: cai devagar, guia com o analógico (para onde a câmera olha), fecha ao tocar o chão/água
+var chute := false
+var _chute_n: Node3D
+func open_chute() -> void:
+	if chute:
+		return
+	chute = true
+	velocity.y = maxf(velocity.y, -8.0)
+	_chute_n = Node3D.new()
+	add_child(_chute_n)
+	_chute_n.position = Vector3(0, 4.6, 0)
+	var dome := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 3.0
+	sm.height = 2.2
+	sm.is_hemisphere = true
+	sm.radial_segments = 16
+	sm.rings = 4
+	dome.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.95, 0.45, 0.1)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dome.material_override = mat
+	_chute_n.add_child(dome)
+	var lm := StandardMaterial3D.new()
+	lm.albedo_color = Color(0.9, 0.9, 0.9)
+	for k in 6:
+		var a := k * TAU / 6.0
+		var top := Vector3(cos(a) * 2.7, 0.0, sin(a) * 2.7)
+		var bot := Vector3(0, -3.2, 0)
+		var ln := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.02, 0.02, top.distance_to(bot))
+		ln.mesh = bm
+		ln.material_override = lm
+		_chute_n.add_child(ln)
+		ln.position = (top + bot) * 0.5
+		ln.look_at_from_position(ln.position, top, Vector3.UP)
+	body.arm_pose = "handsup"
+	var mn = get_tree().current_scene
+	if mn.get("audio"):
+		mn.audio.play("whoosh", global_position, 2.0)
+
+func close_chute() -> void:
+	chute = false
+	if _chute_n and is_instance_valid(_chute_n):
+		_chute_n.queue_free()
+	_chute_n = null
+	if body:
+		body.arm_pose = ""
+
+func _chute_tick(dt: float) -> void:
+	var f := Vector3(sin(cam_yaw), 0, cos(cam_yaw))
+	var r := Vector3(-f.z, 0, f.x)
+	var want := (f * move_input.y + r * move_input.x)
+	var hv := Vector3(velocity.x, 0, velocity.z).move_toward(want.limit_length(1.0) * 7.0, dt * 4.0)
+	velocity = Vector3(hv.x, move_toward(velocity.y, -4.2, dt * 9.0), hv.z)
+	move_and_slide()
+	if hv.length() > 0.3:
+		body.rotation.y = lerp_angle(body.rotation.y, atan2(hv.x, hv.z), minf(1.0, dt * 3.0))
+	if _chute_n:
+		_chute_n.rotation.z = lerpf(_chute_n.rotation.z, -move_input.x * 0.25, minf(1.0, dt * 3.0))
+	body.animate(0.0, dt)
+	var wy: float = world2.WATER_Y if world2 else 0.9
+	if is_on_floor() or (world2 and world2.is_water(global_position.x, global_position.z) and global_position.y < wy + 0.2):
+		close_chute()
 
 func start_ride(c, pos: Vector3) -> void:
 	global_position = pos
