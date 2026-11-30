@@ -819,6 +819,7 @@ func _get_up() -> void:
 		# recompor na água vem com o personagem novo, item 1 do plano)
 		p.swimming = true
 		p.body.swimming = true
+		p.body.start_water_recover(fd)
 	else:
 		p.body.start_getup(fd)
 	# chão logo abaixo do quadril (antes usava a altura antiga do jogador: quem pulava do prédio era

@@ -3742,6 +3742,55 @@ func _test9(v: String) -> void:
 			cam_yaw = 0.0
 			cam_pitch = -0.08
 			player.visible = false
+	if v == "anim1c":
+		# 5 bonecos lado a lado no mesmo movimento, cada um num instante diferente (ANIM=walk|run|
+		# idle|fall|land|crawl|tread|wrec|turn)
+		var mode := OS.get_environment("ANIM")
+		if frames == 4:
+			cam_mode = 0
+			var base: Vector3 = road_snap(player.global_position) + Vector3(0, 0.05, 0)
+			player.global_position = base + Vector3(0, 0, 7.5)
+			var hs := []
+			for i in 5:
+				var h := Humanoid.new()
+				h.build(Color(0.2, 0.35, 0.65), Color(0.15, 0.16, 0.2), Color(0.78, 0.56, 0.38), Color(0.1, 0.07, 0.05))
+				add_child(h)
+				h.global_position = base + Vector3(-4.4 + i * 2.2, 0, 3.0) + (Vector3(0, 0.9, 0) if mode in ["crawl", "tread", "wrec"] else Vector3.ZERO)
+				h.rotation.y = PI * 0.5 if mode in ["walk", "run", "crawl"] else 0.0
+				h.set_meta("t", i * (0.13 if mode in ["walk", "run", "crawl"] else (0.07 if mode == "land" else 0.28)))
+				hs.append(h)
+			set_meta("a1c", hs)
+		if frames > 4 and has_meta("a1c"):
+			cam_yaw = 0.0
+			cam_pitch = -0.1
+			player.visible = false
+			for h in get_meta("a1c"):
+				var tt: float = h.get_meta("t")
+				var steps := 0
+				# avança o tempo de cada um até o seu instante (só no 1º quadro), depois fica parado
+				if not h.has_meta("done"):
+					h.set_meta("done", true)
+					match mode:
+						"fall":
+							h.airborne = true
+							h.air_vy = -14.0
+						"land":
+							h.airborne = true
+							h.air_vy = -9.0
+							for q in 20:
+								h.animate(0.0, 0.03)
+							h.airborne = false
+						"crawl", "tread":
+							h.swimming = true
+						"wrec":
+							h.swimming = true
+							h.start_water_recover(false)
+					steps = int(tt / 0.02) + (3 if mode in ["walk", "run", "crawl"] else 0) * 25 + (20 if mode in ["fall", "idle", "turn"] else 1)
+					var spd: float = {"walk": 1.4, "run": 6.0, "crawl": 3.0, "turn": 5.0}.get(mode, 0.0)
+					for q in steps:
+						if mode == "turn":
+							h.rotation.y += 0.05
+						h.animate(spd, 0.02)
 	if v == "walkanim":
 		if frames == 4:
 			cam_yaw = PI * 0.5

@@ -658,6 +658,25 @@ func set_far(dist: float) -> void:
 var _w := 0.0
 var _run := 0.0
 var _t := 0.0
+# etapa 1c: curva (inclinação), aterrissagem, parado "vivo", recuperação na água
+var _yaw_prev := 0.0
+var _turn := 0.0
+var _was_air := false
+var _last_vy := 0.0
+var _land_t := 0.0
+var _land_k := 0.0
+var _land_t0 := 0.3
+var _wr := 9.0            # recuperação na água (tempo desde o fim do ragdoll)
+var _wr_down := false
+const WR_T := 1.4
+func start_water_recover(face_down: bool) -> void:
+	_wr = 0.0
+	_wr_down = face_down
+
+## fase própria de cada pessoa (NPCs parados não respiram/olham em sincronia)
+func _io() -> float:
+	return float(get_instance_id() % 997) * 0.731
+
 func animate(speed: float, dt: float) -> void:
 	if ragdolled:
 		return
@@ -682,13 +701,21 @@ func animate(speed: float, dt: float) -> void:
 	bones.head.rotation = Vector3.ZERO
 	bones.hips.rotation = Vector3.ZERO
 	bones.hips.position.y = 0.98
+	bones.hips.position.x = 0.0
 	if gun and is_instance_valid(gun):
 		gun.visible = (not swimming or gun_kind == "harpoon") and not hide_gun
 		if not aiming or swimming:
 			gun.basis = Basis()
+	# guinada por segundo (para inclinar o corpo na curva)
+	var yaw_now: float = global_transform.basis.get_euler().y
+	var dy := wrapf(yaw_now - _yaw_prev, -PI, PI)
+	_yaw_prev = yaw_now
+	if dt > 0.0001:
+		_turn = lerpf(_turn, clampf(dy / dt, -6.0, 6.0), minf(1.0, dt * 6.0))
 	if swimming:
 		_swim(speed, dt, th, sh, up, fo)
 		return
+	_wr = 9.0
 	var wt := clampf(speed / 1.4, 0.0, 1.0)
 	_w = lerpf(_w, wt, minf(1.0, dt * 7.0))
 	_run = lerpf(_run, clampf((speed - 2.6) / 3.0, 0.0, 1.0), minf(1.0, dt * 5.0))
@@ -705,6 +732,23 @@ func animate(speed: float, dt: float) -> void:
 	# no ar (pulo/queda curta): joelhos dobrados subindo, pernas abrindo e braços equilibrando caindo
 	if airborne and not sitting:
 		_air_t += dt
+		_was_air = true
+		_last_vy = air_vy
+		if air_vy < -8.0 and _air_t > 0.35:
+			# queda longa: braços girando e pernas "pedalando" no ar, tronco jogado para trás
+			var fk := clampf((-air_vy - 8.0) / 4.0, 0.0, 1.0)
+			var ft := _air_t * 9.0
+			bones.chest.rotation.x = -0.25 * fk
+			bones.head.rotation.x = -0.35 * fk
+			for k4 in 2:
+				var sg4 := 1.0 if k4 == 0 else -1.0
+				var ph4 := ft + k4 * PI
+				th[k4].rotation = Vector3(-0.6 + sin(ph4) * 0.7, 0, sg4 * 0.15)
+				sh[k4].rotation.x = 0.7 + maxf(0.0, cos(ph4)) * 0.9
+				if not aiming and arm_pose == "":
+					up[k4].rotation = Vector3(-1.6 + sin(ft * 1.3 + k4 * 2.1) * 1.4, 0, sg4 * (1.1 + cos(ft + k4) * 0.4))
+					fo[k4].rotation.x = -0.4 - maxf(0.0, sin(ft + k4)) * 0.6
+			return
 		var rise := clampf(air_vy / 6.0, -1.0, 1.0)
 		var tuck := clampf(0.5 + rise * 0.5, 0.0, 1.0)
 		th[0].rotation.x = lerpf(-0.25, -1.05, tuck)
@@ -718,6 +762,12 @@ func animate(speed: float, dt: float) -> void:
 				up[k3].rotation = Vector3(lerpf(-0.4, -1.9, tuck), 0, sg * lerpf(0.9, 0.35, tuck))
 				fo[k3].rotation.x = lerpf(-0.3, -0.6, tuck)
 		return
+	if _was_air:
+		_was_air = false
+		if _air_t > 0.18 and _last_vy < -2.0:
+			_land_k = clampf(-_last_vy / 10.0, 0.3, 1.0)
+			_land_t = lerpf(0.22, 0.4, _land_k)
+			_land_t0 = _land_t
 	_air_t = 0.0
 	if sitting and moto_pose:
 		for k in 2:
@@ -758,10 +808,15 @@ func animate(speed: float, dt: float) -> void:
 		th[k].rotation.x = -sin(p) * lerpf(0.42, 0.95, run) * w - crouch * 1.25
 		sh[k].rotation.x = (0.08 + maxf(0.0, sin(p + 1.1)) * lerpf(0.65, 1.95, run) + run * 0.2) * w + crouch * 1.9
 		th[k].rotation.z = sg * 0.03
-		# braço oposto à perna, cotovelo dobra mais correndo
-		up[k].rotation.x = sin(p) * lerpf(0.35, 0.85, run) * w
-		up[k].rotation.z = sg * (0.07 + 0.06 * run)
-		fo[k].rotation.x = -(0.12 + run * 1.25 + maxf(0.0, -sin(p)) * 0.25 * w)
+		# braço oposto à perna; correndo o cotovelo fica dobrado (~85°) e o braço "bombeia",
+		# cruzando um pouco na frente do corpo
+		up[k].rotation.x = sin(p) * lerpf(0.35, 0.75, run) * w + run * 0.12
+		up[k].rotation.z = sg * (0.07 + 0.04 * run)
+		up[k].rotation.y = -sg * run * 0.2 * maxf(0.0, -sin(p))
+		fo[k].rotation.x = -(0.15 + run * 1.05 + maxf(0.0, -sin(p)) * lerpf(0.3, 0.12, run) * w)
+		# apoio: joelho cede um pouco no contato do calcanhar (amortece o passo)
+		var contact := maxf(0.0, cos(p)) * maxf(0.0, -sin(p + 0.4))
+		sh[k].rotation.x += contact * lerpf(0.18, 0.35, run) * w
 	var s := sin(phase)
 	var c := cos(phase)
 	bones.chest.rotation.x = 0.03 * w + run * 0.2 + crouch * 0.3
@@ -771,6 +826,24 @@ func animate(speed: float, dt: float) -> void:
 	bones.hips.position.y = 0.98 - run * 0.05 - crouch * 0.42 + absf(c) * lerpf(0.025, 0.075, run) * w + sin(_t * 1.7) * 0.005 * (1.0 - w)
 	bones.head.rotation.x = -bones.chest.rotation.x * 0.6
 	bones.head.rotation.y = -bones.chest.rotation.y * 0.6
+	# curva: o corpo inclina para dentro (mais correndo) e a cabeça olha para onde vai
+	var lean := clampf(-_turn * 0.06, -0.3, 0.3) * w * lerpf(0.4, 1.0, run)
+	bones.hips.rotation.z += lean
+	bones.chest.rotation.z = lean * 0.4
+	bones.head.rotation.y += clampf(_turn * 0.08, -0.35, 0.35) * w
+	# aterrissagem: joelhos dobram e o quadril desce por um instante
+	if _land_t > 0.0:
+		_land_t -= dt
+		# máximo logo depois do impacto e volta suave
+		var fr := clampf(_land_t / _land_t0, 0.0, 1.0)
+		var lk := smoothstep(0.0, 0.75, fr) * _land_k
+		bones.hips.position.y -= 0.3 * lk
+		bones.chest.rotation.x += 0.3 * lk
+		for k5 in 2:
+			th[k5].rotation.x -= 0.85 * lk
+			sh[k5].rotation.x += 1.45 * lk
+			if not aiming and arm_pose == "":
+				up[k5].rotation.z += (0.35 if k5 == 0 else -0.35) * lk
 	if limp > 0.01 and w > 0.1:
 		# mancando: a perna direita (ferida) quase não dobra e o quadril cai para ela; passo curto
 		th[1].rotation.x *= 1.0 - 0.55 * limp
@@ -779,10 +852,28 @@ func animate(speed: float, dt: float) -> void:
 		bones.chest.rotation.z = -sin(phase) * 0.1 * limp
 		bones.hips.position.y -= maxf(0.0, sin(phase)) * 0.06 * limp
 	if w < 0.2:
-		# parado: peso apoiado, braços relaxados
-		bones.hips.rotation.z = sin(_t * 0.5) * 0.02
+		# parado "vivo": respiração, troca de peso de uma perna para a outra (joelho solto) e,
+		# de vez em quando, uma olhada para o lado — cada pessoa no seu ritmo (_io)
+		var io := _io()
+		var still := 1.0 - w / 0.2
+		var shift := sin(_t * 0.42 + io)
+		var shk := smoothstep(0.35, 0.95, absf(shift)) * signf(shift)
+		bones.hips.rotation.z = shk * 0.045 * still
+		bones.hips.position.x = shk * 0.025 * still
+		var relax := 1 if shk > 0.0 else 0
+		th[relax].rotation.x -= 0.08 * absf(shk) * still
+		sh[relax].rotation.x += 0.16 * absf(shk) * still
+		bones.chest.rotation.z = -shk * 0.025 * still
+		bones.chest.rotation.x += sin(_t * 1.6 + io) * 0.018 * still
+		var look := sin(_t * 0.23 + io * 1.7)
+		if not aiming and arm_pose == "" and pose == "":
+			bones.head.rotation.y += smoothstep(0.6, 0.95, absf(look)) * signf(look) * 0.55 * still
+		bones.head.rotation.x += sin(_t * 0.31 + io) * 0.05 * still
 		for k in 2:
-			up[k].rotation.z = (0.08 if k == 0 else -0.08)
+			up[k].rotation.z = (0.08 if k == 0 else -0.08) + sin(_t * 1.6 + io + k) * 0.012
+			fo[k].rotation.x = -0.12
+	else:
+		bones.hips.position.x = 0.0
 	_upper(dt, up, fo)
 
 ## braços: soco/chute, arremesso, guarda, mira (pistola com duas mãos, fuzil no ombro)
@@ -1015,12 +1106,22 @@ func _swim(speed: float, dt: float, th: Array, sh: Array, up: Array, fo: Array) 
 	var mv := clampf(speed / 2.0, 0.0, 1.0)
 	_w = lerpf(_w, mv, minf(1.0, dt * 4.0))
 	phase += dt * lerpf(2.2, 6.0, _w)
+	if _wr < WR_T:
+		_water_recover(dt, th, sh, up, fo)
+		return
 	if _w > 0.25 or dive:
 		# crawl: corpo deitado, braços girando em círculo alternados, pernada curta e rápida
 		bones.hips.rotation.x = 1.3 + (0.6 if dive else 0.0)
 		bones.hips.position.y = 0.6
 		bones.head.rotation.x = -1.0 + (0.6 if dive else 0.0)
 		bones.chest.rotation.y = sin(phase) * 0.25
+		# rolagem do corpo acompanhando a braçada e respiração de lado a cada duas braçadas
+		bones.hips.rotation.z = sin(phase) * 0.22
+		bones.chest.rotation.z = sin(phase) * 0.18
+		if not dive:
+			var br := smoothstep(0.55, 0.95, sin(phase * 0.5))
+			bones.head.rotation.y = br * 0.9
+			bones.head.rotation.x += br * 0.3
 		for k in 2:
 			var sg := 1.0 if k == 0 else -1.0
 			var a := fmod(phase + k * PI, TAU)
@@ -1036,12 +1137,40 @@ func _swim(speed: float, dt: float, th: Array, sh: Array, up: Array, fo: Array) 
 		bones.hips.rotation.x = 0.35
 		bones.hips.position.y = 0.5
 		bones.head.rotation.x = -0.3
+		var io := _io()
+		bones.head.rotation.y = sin(_t * 0.3 + io) * 0.4
+		bones.hips.position.y = 0.5 + sin(phase * 1.2) * 0.03
 		for k in 2:
 			var sg := 1.0 if k == 0 else -1.0
-			th[k].rotation = Vector3(-0.25 + sin(phase * 2.4 + k * 0.6) * 0.12, 0, sg * 0.08)
-			sh[k].rotation.x = 0.35 + sin(phase * 2.4 + k * 0.6 + 1.0) * 0.12
-			up[k].rotation = Vector3(-0.35, sg * sin(phase * 1.6) * 0.45, sg * 1.25)
-			fo[k].rotation.x = -0.35
+			# pernada "batedeira": cada perna desenha um círculo, defasadas (como quem pedala na água)
+			var lp := phase * 2.0 + k * PI
+			th[k].rotation = Vector3(-0.5 + sin(lp) * 0.2, 0, sg * (0.22 + cos(lp) * 0.1))
+			sh[k].rotation.x = 0.9 + cos(lp) * 0.35
+			# mãos "remando" em 8 na superfície
+			up[k].rotation = Vector3(-0.3 + sin(phase * 1.6) * 0.1, sg * sin(phase * 1.6) * 0.45, sg * 1.25)
+			fo[k].rotation.x = -0.35 - sin(phase * 3.2 + k) * 0.15
+
+## caiu na água (ragdoll) e se recompõe: o corpo gira de deitado para em pé, a cabeça sai da água
+## puxando ar e os braços varrem para baixo (como quem se empurra para cima), depois volta a boiar
+func _water_recover(dt: float, th: Array, sh: Array, up: Array, fo: Array) -> void:
+	_wr += dt
+	var k := clampf(_wr / WR_T, 0.0, 1.0)
+	var a := smoothstep(0.0, 0.55, k)
+	var b := smoothstep(0.35, 1.0, k)
+	bones.hips.rotation.x = lerpf(1.45 if _wr_down else -1.3, 0.35, a)
+	bones.hips.position.y = lerpf(0.25, 0.5, a)
+	bones.chest.rotation.x = lerpf(0.4 if _wr_down else -0.3, -0.15, a) + sin(k * PI) * 0.25
+	# cabeça: primeiro dentro, depois para cima (respira) e volta ao normal
+	bones.head.rotation.x = lerpf(0.4, -0.75, a) + 0.45 * b
+	for i in 2:
+		var sg := 1.0 if i == 0 else -1.0
+		# braços: estendidos acima → varrem para os lados e para baixo → remando
+		up[i].rotation = Vector3(lerpf(-2.6, -0.3, a), 0, sg * lerpf(0.5, 1.25, b))
+		fo[i].rotation.x = lerpf(-0.2, -0.35, a) - sin(k * PI * 2.0) * 0.4
+		# pernas: encolhem e chutam com força
+		var kick := sin(k * PI * 3.0 + i * PI)
+		th[i].rotation = Vector3(lerpf(-0.9, -0.4, b) + kick * 0.35, 0, sg * 0.15)
+		sh[i].rotation.x = lerpf(1.4, 0.8, b) + maxf(0.0, kick) * 0.4
 
 ## levantar do chão depois do ragdoll (de costas: senta → ajoelha → em pé; de bruços: empurra → ajoelha → em pé)
 const GETUP_T := 1.35
