@@ -10,7 +10,9 @@ static var _mat: StandardMaterial3D
 
 var phase := 0.0
 var sitting := false
-var skinned := false     # corpo com malha contínua + Skeleton3D (item 1 do plano; por enquanto só o jogador)
+var skinned := false     # corpo com malha contínua + Skeleton3D (item 1 do plano)
+## etapa 1b: todos (pedestres, polícia, gangues, motoristas) usam o corpo novo; false = cápsulas antigas (comparar FPS)
+static var SKIN_ALL: bool = OS.get_environment("NOSKIN") == ""
 var _skel: Skeleton3D
 var _skin_mi: MeshInstance3D
 var _bidx := {}
@@ -77,6 +79,8 @@ static func material() -> StandardMaterial3D:
 ## ex (opcional): jacket (Color, alfa 0 = sem), hat (0 nenhum, 1 boné, 2 touca), hat_c (Color), glasses (bool)
 var _pc := [Color.WHITE, Color.GRAY, Color.WHITE]
 func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> void:
+	if SKIN_ALL:
+		skinned = true
 	skin_c = skin
 	_pc = [shirt if not ex.get("beach", false) else skin, pants, skin]
 	var shoe: Color = ex.get("shoe_c", Color(0.07, 0.07, 0.08))
@@ -266,6 +270,9 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 ## "motor" de todas as poses/animações; o Skeleton3D só copia as transformações deles.
 const SK_ORDER := ["hips", "chest", "head", "thighL", "shinL", "thighR", "shinR", "upperL", "foreL", "upperR", "foreR"]
 const SK_PARENT := {"chest": "hips", "head": "chest", "thighL": "hips", "shinL": "thighL", "thighR": "hips", "shinR": "thighR", "upperL": "chest", "foreL": "upperL", "upperR": "chest", "foreR": "upperR"}
+static var _skin_cache := {}
+static var _skin_res: Skin
+static var SKMISS := 0
 func _skin_body(c: Dictionary) -> void:
 	_skel = Skeleton3D.new()
 	add_child(_skel)
@@ -277,6 +284,23 @@ func _skin_body(c: Dictionary) -> void:
 			_skel.set_bone_parent(i, _bidx[SK_PARENT[n]])
 		_skel.set_bone_rest(i, Transform3D(Basis(), bones[n].position))
 		_skel.set_bone_pose_position(i, bones[n].position)
+	# a malha guarda só o NÚMERO da peça em cada vértice (cor = slot/16); as cores de verdade vão por
+	# parâmetro de instância no shader (`_skin_shader`). Assim a mesma malha serve para todas as roupas
+	# com o mesmo formato (cada NPC montava ~3 mil vértices em GDScript = carregamento lento)
+	var pal := {}
+	c = c.duplicate()
+	c["shoe_d"] = (c.shoe as Color).darkened(0.3)
+	c["sole"] = Color(0.93, 0.93, 0.92)
+	for i in SLOTS.size():
+		var k: String = SLOTS[i]
+		var real: Color = c[k]
+		pal[k] = real
+		c[k] = Color((float(i) + 0.5) / 16.0, 0.0, 0.0, 1.0 if real.a > 0.5 else 0.0)
+	_skin_pal = pal
+	var skey := str(c)
+	if _skin_cache.has(skey):
+		_skin_finish(_skin_cache[skey])
+		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var shirt: Color = c.shirt
@@ -348,13 +372,53 @@ func _skin_body(c: Dictionary) -> void:
 				_blob(st, Vector3(0.1 * s, 0.04, 0.05), Vector3(0.055, 0.045, 0.14), sh, c.shoe)
 			_:   # tênis / bota: cabedal + sola clara
 				_blob(st, Vector3(0.1 * s, 0.05, 0.05), Vector3(0.058, 0.055, 0.14), sh, c.shoe)
-				_box_sk(st, Vector3(0.115, 0.03, 0.28), Vector3(0.1 * s, 0.015, 0.05), sh, Color(0.93, 0.93, 0.92) if not boot else c.shoe.darkened(0.3))
+				_box_sk(st, Vector3(0.115, 0.03, 0.28), Vector3(0.1 * s, 0.015, 0.05), sh, c.sole if not boot else c.shoe_d)
+	var mesh := st.commit()
+	SKMISS += 1
+	if _skin_cache.size() > 400:
+		_skin_cache.clear()
+	_skin_cache[skey] = mesh
+	_skin_finish(mesh)
+
+const SLOTS := ["pants", "shirt", "jacket", "skin", "arm", "fore", "hand", "shin", "shoe", "shoe_d", "sole"]
+var _skin_pal := {}
+static var _skin_mat: ShaderMaterial
+static var _pal_mats := {}
+static func _skin_shader() -> ShaderMaterial:
+	if _skin_mat == null:
+		var code := "shader_type spatial;\nrender_mode cull_back;\n"
+		for i in SLOTS.size():
+			code += "uniform vec4 p%d : source_color = vec4(1.0);\n" % i
+		code += "varying vec3 col;\nvoid vertex() {\n\tint i = int(COLOR.r * 16.0);\n\tvec4 c = p0;\n"
+		for i in range(1, SLOTS.size()):
+			code += "\tif (i == %d) c = p%d;\n" % [i, i]
+		code += "\tcol = c.rgb;\n}\nvoid fragment() {\n\tALBEDO = col;\n\tROUGHNESS = 0.78;\n}\n"
+		var sh := Shader.new()
+		sh.code = code
+		_skin_mat = ShaderMaterial.new()
+		_skin_mat.shader = sh
+	return _skin_mat
+
+func _skin_finish(mesh: Mesh) -> void:
 	_skin_mi = MeshInstance3D.new()
-	_skin_mi.mesh = st.commit()
-	_skin_mi.material_override = material()
+	_skin_mi.mesh = mesh
+	# 1 material por paleta (mesmo shader: não compila de novo); instance uniform não existe no modo
+	# de compatibilidade (OpenGL), que o celular usa se não tiver Vulkan
+	var mkey := str(_skin_pal)
+	var mat: ShaderMaterial = _pal_mats.get(mkey)
+	if mat == null:
+		mat = _skin_shader().duplicate()
+		for i in SLOTS.size():
+			mat.set_shader_parameter("p%d" % i, _skin_pal[SLOTS[i]])
+		if _pal_mats.size() > 600:
+			_pal_mats.clear()
+		_pal_mats[mkey] = mat
+	_skin_mi.material_override = mat
 	_skel.add_child(_skin_mi)
 	_skin_mi.skeleton = NodePath("..")
-	_skin_mi.skin = _skel.create_skin_from_rest_transforms()
+	if _skin_res == null:
+		_skin_res = _skel.create_skin_from_rest_transforms()     # descanso igual para todos: 1 Skin só
+	_skin_mi.skin = _skin_res
 	process_priority = 100
 	set_process(true)
 
@@ -439,6 +503,12 @@ func _process(_dt: float) -> void:
 		set_process(false)
 		return
 	if not ragdolled:
+		if _lod_d > 0.0:
+			var cam := get_viewport().get_camera_3d()
+			if cam:
+				_far_now = global_position.distance_squared_to(cam.global_position) > (_lod_d + 2.0) * (_lod_d + 2.0)
+		if _far_now:
+			return          # longe: só o boneco simples aparece (o esqueleto não precisa ser atualizado)
 		for n in SK_ORDER:
 			var b: Node3D = bones[n]
 			var i: int = _bidx[n]
@@ -539,6 +609,9 @@ var _lod_d := 0.0
 var _far_now := false
 func set_far(dist: float) -> void:
 	_lod_d = minf(M.lod_person(), dist)
+	if _skin_mi:
+		_skin_mi.visibility_range_end = _lod_d
+		_skin_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for b in bones.values():
 		for c in b.get_children():
 			if c is MeshInstance3D:

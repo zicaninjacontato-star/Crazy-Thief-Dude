@@ -47,7 +47,8 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 ## 1. Visual e animação
 
 - **Carregamento** (abertura/morte/fim de missão) acelerado e ombro do corpo novo fechado (build seguinte ao 75).
-- **Etapa 1a FEITA**: corpo de pele contínua com `Skeleton3D` só no jogador (ver CLAUDE.md). Próximas: 1b = pedestres/polícia/gangues com o mesmo corpo (medir FPS), 1c = animações melhores (andar/correr/pular/cair/levantar/nadar), 1d = carros, 1e = clima.
+- **Etapa 1a FEITA**: corpo de pele contínua com `Skeleton3D` só no jogador (ver CLAUDE.md).
+- **Etapa 1b FEITA**: o mesmo corpo em pedestres/polícia/gangues/soldados/motoristas (cores por shader, malhas compartilhadas). Próximas: 1c = animações melhores (andar/correr/pular/cair/levantar/nadar), 1d = carros, 1e = clima.
 
 - Personagem com **esqueleto e animações de verdade** (andar, correr, pular, entrar/sair do carro, atirar, nadar, cair, levantar), no lugar do corpo de cápsulas.
   - Risco alto: mexe em ragdoll (`humanoid.ragdoll`, `ragmuscle.gd`), roupas (`humanoid.build` ex), ferimentos/gore, sentar em veículo (`seat_pos`, `seat_npc`), natação, poses do celular (`arm_pose`) e LOD (`set_far`).

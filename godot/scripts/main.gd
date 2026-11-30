@@ -3685,7 +3685,7 @@ func _test9(v: String) -> void:
 		var t0 := Time.get_ticks_msec()
 		reset_world()
 		print("LDP reset_world total ", Time.get_ticks_msec() - t0, " ms")
-		print("LDP carros ", prof_car[1], " em ", prof_car[0] / 1000, " ms · aeronaves/barcos ", prof_arc[1], " em ", prof_arc[0] / 1000, " ms")
+		print("LDP carros ", prof_car[1], " em ", prof_car[0] / 1000, " ms · aeronaves/barcos ", prof_arc[1], " em ", prof_arc[0] / 1000, " ms · malhas de corpo geradas ", Humanoid.SKMISS)
 	if v == "skin":
 		if frames == 4:
 			cam_mode = 0
@@ -3703,6 +3703,45 @@ func _test9(v: String) -> void:
 			cam_yaw = 0.0
 			cam_pitch = float(OS.get_environment("CPITCH")) if OS.get_environment("CPITCH") != "" else -0.05
 			player.body.arm_pose = OS.get_environment("APOSE")
+	if v == "npcskin":
+		# fila com todos os tipos de NPC (etapa 1b: corpo novo em todos)
+		if frames == 4:
+			cam_mode = 0
+			var base: Vector3 = road_snap(player.global_position) + Vector3(0, 0.25, 0)
+			player.global_position = base + Vector3(0, 0, 9.0)
+			var kinds := ["cop", "swat", "heavy", "gang_g", "gang_p", "soldier", "guard", "thug"]
+			for i in kinds.size():
+				var cp := Cop.new()
+				add_child(cp)
+				cp.setup(i * 7 + 3, kinds[i])
+				cp.global_position = base + Vector3(-7.0 + i * 1.3, 0, 4.0)
+				cp.rotation.y = 0.0
+				cp.set_physics_process(false)
+				cp.set_process(false)
+			for i in 6:
+				var pd := Ped.new()
+				var pth := [base + Vector3(-4.0 + i * 1.3, 0, 1.5), base + Vector3(-4.0 + i * 1.3, 0, 1.6)]
+				if i >= 4:
+					pth = [Vector3(200, 0, 0), Vector3(201, 0, 0)]
+				var r := RandomNumberGenerator.new()
+				r.seed = 40 + i
+				pd.setup(pth, 0, r)
+				add_child(pd)
+				pd.global_position = base + Vector3(-4.0 + i * 1.3, 0, 1.5)
+				pd.set_physics_process(false)
+				pd.set_process(false)
+				if i < 2:
+					set_meta("rag%d" % i, pd)
+		if frames == 14 and OS.get_environment("RAGT") != "":
+			for i in 2:
+				var pd = get_meta("rag%d" % i)
+				pd.set_process(true)
+				pd.set_physics_process(true)
+				pd.hit(null, Vector3(0, 0, 4.0), i == 1)
+		if frames > 4:
+			cam_yaw = 0.0
+			cam_pitch = -0.08
+			player.visible = false
 	if v == "walkanim":
 		if frames == 4:
 			cam_yaw = PI * 0.5
