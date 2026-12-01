@@ -617,7 +617,7 @@ func _ped_tick(dt: float) -> void:
 	if cross_to != Vector3.INF:
 		# esperando o sinal na beira da calçada / atravessando
 		var moving := Vector2(position.x - cross_to.x, position.z - cross_to.z).length() < _cross_len - 0.3
-		if not moving and Traffic.green(cross_axis) or not moving and Traffic.yellow(cross_axis):
+		if not moving and Traffic.green_at(cross_axis, cross_to) or not moving and Traffic.yellow_at(cross_axis, cross_to):
 			body.animate(0.0, dt)
 			if flee <= 0.0:
 				return

@@ -1562,17 +1562,20 @@ func _lb(base: Transform3D, size: Vector3, lp: Vector3, mat: Material, collide :
 	_boxr(size, base * Transform3D(Basis(), lp), mat, collide)
 
 ## telhado de duas águas (duas placas inclinadas) em coordenadas locais
-func _roof(base: Transform3D, w: float, d: float, y: float, mat: Material, pitch := 0.5) -> void:
+func _roof(base: Transform3D, w: float, d: float, y: float, mat: Material, pitch := 0.5, gable_mat: Material = null) -> void:
 	var half := d * 0.5 / cos(pitch) + 0.4
 	for sg in [-1.0, 1.0]:
 		var b := Basis(Vector3.RIGHT, sg * pitch)
 		var lp := Vector3(0, y + sin(pitch) * d * 0.25, sg * d * 0.25)
 		_boxr(Vector3(w + 0.8, 0.18, half), base * Transform3D(b, lp), mat, true)
-	# oitões (triângulos aproximados por 3 degraus)
-	for sx in [-1.0, 1.0]:
-		for k in 3:
-			var hh := sin(pitch) * d * 0.5 * (1.0 - k / 3.0)
-			_lb(base, Vector3(0.2, hh / 3.0 + 0.05, d * (1.0 - k / 3.0)), Vector3(sx * w * 0.5, y + hh / 3.0 * (k + 0.5) - 0.02, 0), mat, false)
+	# oitões: um prisma triangular de verdade embaixo das águas (antes eram 3 degraus que
+	# saíam para fora do telhado)
+	var gh := tan(pitch) * d * 0.5
+	var pm := PrismMesh.new()
+	pm.size = Vector3(d, gh, w)
+	# mesma inclinação das águas, logo abaixo delas (a placa do telhado tem 0,18 de espessura)
+	var yb := y + (sin(pitch) - tan(pitch)) * d * 0.25 - 0.12
+	_batch_add(pm, base * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(0, yb + gh * 0.5, 0)), gable_mat if gable_mat else mat)
 
 # ---------------------------------------------------------------- casas (rua só de casas)
 const HOUSE_COLS := [Color(0.92, 0.86, 0.72), Color(0.75, 0.82, 0.88), Color(0.9, 0.75, 0.7), Color(0.8, 0.88, 0.75), Color(0.95, 0.93, 0.88), Color(0.85, 0.7, 0.5)]
@@ -1594,7 +1597,7 @@ func _house(base: Transform3D, L: float, pool: bool) -> void:
 	var H := 3.0
 	var hz := -1.5
 	_lb(base, Vector3(w, H, d), Vector3(0, H * 0.5 + 0.02, hz), wallm, true)
-	_roof(base, w, d, H + 0.05, roofm)
+	_roof(base, w, d, H + 0.05, roofm, 0.5, wallm)
 	# planta da casa para o minimapa/mapa (4 cantos no mundo)
 	var corners := PackedVector2Array()
 	for cc in [Vector3(-w * 0.5, 0, hz - d * 0.5), Vector3(w * 0.5, 0, hz - d * 0.5), Vector3(w * 0.5, 0, hz + d * 0.5), Vector3(-w * 0.5, 0, hz + d * 0.5)]:
@@ -1609,7 +1612,7 @@ func _house(base: Transform3D, L: float, pool: bool) -> void:
 	_lb(base, Vector3(1.6, 0.18, 1.0), Vector3(-w * 0.2, 0.09, hz + d * 0.5 + 0.5), M.concrete(Color(0.7, 0.7, 0.7)), false)
 	_lb(base, Vector3(0.7, 1.6, 0.7), Vector3(w * 0.3, H + 1.9, hz - d * 0.15), M.plain(Color(0.45, 0.25, 0.18), 0.8), false)
 	# cerca baixa com portão na frente
-	var half := L * 0.5 - 0.6
+	var half := L * 0.5 - (1.8 if L > 20.0 else 0.6)     # ruas de casas: cerca recuada (calçada na frente)
 	var fence := M.plain(Color(0.95, 0.95, 0.95), 0.6)
 	_lb(base, Vector3(0.12, 0.9, 2.0 * half), Vector3(-half, 0.45, 0), fence, true)
 	_lb(base, Vector3(0.12, 0.9, 2.0 * half), Vector3(half, 0.45, 0), fence, true)
@@ -2033,7 +2036,8 @@ func _districts() -> void:
 			var x1: float = minf(x0 + 70.0, st[2])
 			var zz2: float = st[0]
 			house_loops.append(walk_loops.size())
-			walk_loops.append([Vector3(x0, 0.1, zz2 - 7.6), Vector3(x1, 0.1, zz2 - 7.6), Vector3(x1, 0.1, zz2 + 7.6), Vector3(x0, 0.1, zz2 + 7.6)])
+			# na beira da rua, por fora das cercas (antes o percurso passava 1 m dentro dos quintais)
+			walk_loops.append([Vector3(x0, 0.1, zz2 - 6.7), Vector3(x1, 0.1, zz2 - 6.7), Vector3(x1, 0.1, zz2 + 6.7), Vector3(x0, 0.1, zz2 + 6.7)])
 			x0 = x1
 	# morros com estrada de terra até o mirante (noroeste)
 	hills = [[Vector2(-165, 385), 62.0, 24.0], [Vector2(-80, 418), 34.0, 11.0], [Vector2(-215, 330), 26.0, 8.0]]

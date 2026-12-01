@@ -226,6 +226,67 @@ func hit_at(pos: Vector3, dmg: float) -> String:
 ## gira e embica), hélice/nariz (perde força); helicóptero — rotor de cauda (gira sem parar), rotor
 ## principal (cai)
 var wing_broken := 0.0        # -1 esquerda / +1 direita
+var _wings := {}               # lado → malha da meia-asa
+var _wing_box := {}            # lado → [centro local, tamanho] (sonda de colisão com prédios)
+var _wing_probe_t := 0.0
+
+## a asa entrou num prédio/poste: quebra, vira destroço com física e cai; o avião perde sustentação
+## e rola para o lado sem asa (antes a asa atravessava as paredes: a colisão era só da fuselagem)
+func _wing_probe(dt: float) -> void:
+	_wing_probe_t -= dt
+	if _wing_probe_t > 0.0 or _wings.is_empty():
+		return
+	_wing_probe_t = 0.03
+	var space := get_world_3d().direct_space_state
+	for sd in _wings.keys():
+		var wb: Array = _wing_box[sd]
+		var q := PhysicsShapeQueryParameters3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = wb[1]
+		q.shape = bs
+		q.transform = global_transform * Transform3D(Basis(), wb[0])
+		q.collision_mask = 1
+		q.exclude = [get_rid()]
+		for r in space.intersect_shape(q, 4):
+			var col = r.collider
+			if col is StaticBody3D or (col is PhysicsBody3D and col.get("kind") == null and not (col is CharacterBody3D)):
+				_break_wing(sd, global_transform * wb[0])
+				break
+
+func _break_wing(sd: float, wp: Vector3) -> void:
+	if not _wings.has(sd):
+		return
+	var w: MeshInstance3D = _wings[sd]
+	_wings.erase(sd)
+	wing_broken = sd
+	var sc := get_tree().current_scene
+	var xf: Transform3D = w.global_transform
+	var rb := RigidBody3D.new()
+	rb.mass = 120.0
+	rb.collision_layer = 0
+	rb.collision_mask = 1
+	sc.add_child(rb)
+	rb.add_to_group("tmp")
+	rb.global_transform = Transform3D(xf.basis, global_transform * (_wing_box[sd][0] as Vector3))
+	w.get_parent().remove_child(w)
+	rb.add_child(w)
+	w.transform = Transform3D(Basis(), -(_wing_box[sd][0] as Vector3))
+	var cs := CollisionShape3D.new()
+	var bx := BoxShape3D.new()
+	bx.size = Vector3((_wing_box[sd][1] as Vector3).x, 0.2, (_wing_box[sd][1] as Vector3).z)
+	cs.shape = bx
+	rb.add_child(cs)
+	rb.linear_velocity = velocity * 0.5 + Vector3(0, 2.0, 0)
+	rb.angular_velocity = Vector3(randf_range(-3, 3), randf_range(-2, 2), randf_range(-3, 3))
+	sc.get_tree().create_timer(30.0).timeout.connect(func(): if is_instance_valid(rb): rb.queue_free())
+	FX.sparks(sc, wp)
+	sc.audio.play("crash", wp, 3.0)
+	if _smoke == null:
+		_smoke = FX.smoke_emitter(model_root, Vector3(sd * 1.2, 1.6, 0.4))
+	v *= 0.85
+	take_damage(35.0)
+	if driver != null and sc.has_method("_msg"):
+		sc._msg("ASA ARRANCADA!", true)
 var tail_broken := false
 var prop_broken := false
 func _part_hit(wp: Vector3) -> void:
@@ -235,8 +296,8 @@ func _part_hit(wp: Vector3) -> void:
 	var what := ""
 	if kind == "plane":
 		if absf(lp.x) > hs.x * 0.45 and wing_broken == 0.0:
-			wing_broken = signf(lp.x)
-			what = "ASA"
+			_break_wing(signf(lp.x), wp)
+			return
 		elif lp.z < -hs.z * 0.45 and not tail_broken:
 			tail_broken = true
 			what = "CAUDA"
@@ -302,7 +363,7 @@ func _physics_process(dt: float) -> void:
 	if _prop:
 		_prop.rotate_z(dt * (30.0 * clampf(v / 10.0 + (0.4 if engine_on else 0.0), 0.0, 1.5)))
 	# otimização: veículo parado, sem piloto e longe do jogador não roda física
-	if driver == null and ai_mode == "" and (npc_drv == null or ai_path.is_empty()) and not sinking and not _fall and absf(v) < 0.05 and velocity.length_squared() < 0.01 and absf(throttle) < 0.01:
+	if not dead and driver == null and ai_mode == "" and (npc_drv == null or ai_path.is_empty()) and not sinking and not _fall and absf(v) < 0.05 and velocity.length_squared() < 0.01 and absf(throttle) < 0.01:
 		_far_chk -= dt
 		if _far_chk <= 0.0:
 			_far_chk = 0.5
@@ -400,7 +461,12 @@ func _wreck_phys(dt: float) -> void:
 	if grounded:
 		pitch = lerpf(pitch, 0.0, dt * 2.0)
 		roll = lerpf(roll, 0.0, dt * 2.0)
-		basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch) * Basis(Vector3.FORWARD, roll)
+	else:
+		# caindo: gira e embica (a carcaça não plana nem fica parada no ar)
+		roll += dt * (1.4 if kind == "plane" else 2.2)
+		pitch = lerpf(pitch, -0.6, dt * 0.8)
+		yaw += dt * (0.4 if kind == "plane" else 1.6)
+	basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch) * Basis(Vector3.FORWARD, roll)
 	linear_velocity = velocity
 
 # ---------------------------------------------------------------- barco
@@ -481,10 +547,12 @@ func _plane_phys(dt: float) -> void:
 			pitch = lerpf(pitch, -0.45, dt * 0.35)  # embica
 	if prop_broken:
 		v = move_toward(v, 0.0, dt * 6.0)          # sem hélice: perde força e plana até cair
+	if not on_ground and v > 6.0:
+		_wing_probe(dt)
 	var fwd := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
 	var vel := fwd * v
 	# sustentação: abaixo de 20 m/s o avião afunda (estol)
-	var lift := clampf((v - 14.0) / 10.0, 0.0, 1.0) * (0.55 if wing_broken != 0.0 else 1.0)
+	var lift := clampf((v - 14.0) / 10.0, 0.0, 1.0) * (0.3 if wing_broken != 0.0 else 1.0)
 	if not on_ground or pitch > 0.05:
 		vy = lerpf(vy, -9.0 * (1.0 - lift), dt * 1.5)
 		vel.y += vy
@@ -492,6 +560,10 @@ func _plane_phys(dt: float) -> void:
 		vel.y -= 12.0
 	velocity = vel
 	move_and_slide()
+	# sem asa (ou caindo) e tocou em qualquer coisa: explode (antes "pousava" na calçada sem asas)
+	if (wing_broken != 0.0 or _fall) and get_slide_collision_count() > 0 and global_position.y < 40.0:
+		explode()
+		return
 	if global_position.y < 0.0:
 		var impact := -vel.y
 		global_position.y = 0.0
@@ -607,10 +679,15 @@ func _plane(paint: Color) -> void:
 	var white := Color(0.93, 0.93, 0.92)
 	CM._ell(st, Vector3(0, 1.3, 0.2), Vector3(1.3, 1.35, 7.6), white)                   # fuselagem
 	CM._ell(st, Vector3(0, 1.32, 0.0), Vector3(1.32, 0.3, 7.4), paint)                  # faixa
-	CM._box(st, Vector3(10.5, 0.14, 1.6), Vector3(0, 1.85, 0.6), white)                 # asa
+	CM._box(st, Vector3(1.3, 0.14, 1.6), Vector3(0, 1.85, 0.6), white)                  # raiz da asa (sobre a fuselagem)
 	for s in [-1.0, 1.0]:
-		CM._box(st, Vector3(0.6, 0.16, 1.62), Vector3(4.9 * s, 1.85, 0.6), paint)       # pontas
-		CM._prim(st, _cyl(0.04, 1.3, 6), Transform3D(Basis(Vector3.FORWARD, 0.5 * s), Vector3(1.2 * s, 1.25, 0.6)), Color(0.3, 0.3, 0.32))
+		# cada meia-asa é uma malha própria: bateu num prédio, quebra e cai
+		var ws := _st()
+		CM._box(ws, Vector3(4.6, 0.14, 1.6), Vector3(2.95 * s, 1.85, 0.6), white)
+		CM._box(ws, Vector3(0.6, 0.16, 1.62), Vector3(4.9 * s, 1.85, 0.6), paint)       # pontas
+		CM._prim(ws, _cyl(0.04, 1.3, 6), Transform3D(Basis(Vector3.FORWARD, 0.5 * s), Vector3(1.2 * s, 1.25, 0.6)), Color(0.3, 0.3, 0.32))
+		_wings[s] = _commit(ws, model_root)
+		_wing_box[s] = [Vector3(2.95 * s, 1.85, 0.6), Vector3(4.6, 0.5, 1.6)]
 	CM._box(st, Vector3(3.6, 0.1, 0.9), Vector3(0, 1.5, -3.4), white)                  # estabilizador
 	CM._box(st, Vector3(0.1, 1.4, 1.1), Vector3(0, 2.1, -3.45), paint)                 # leme
 	# trem de pouso
@@ -707,6 +784,8 @@ func _fighter(paint: Color) -> void:
 	CM._ell(st, Vector3(0, 1.5, 0), Vector3(1.5, 1.35, 13.0), paint)                  # fuselagem
 	CM._ell(st, Vector3(0, 1.5, 6.1), Vector3(0.5, 0.5, 1.6), Color(0.2, 0.2, 0.22))    # cone do nariz
 	for s in [-1.0, 1.0]:
+		var main_st := st
+		st = _st()
 		# asa delta: triângulo grosso (quadriláteros em cima e embaixo)
 		var a := Vector3(0.6 * s, 1.35, 2.0)
 		var bb := Vector3(4.8 * s, 1.3, -3.2)
@@ -723,6 +802,9 @@ func _fighter(paint: Color) -> void:
 		CM._box(st, Vector3(0.12, 0.2, 1.4), bb + Vector3(0, -0.05, 0.4), dark)
 		CM._prim(st, _cyl(0.13, 2.0, 8), Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(2.6 * s, 1.08, -1.0)), Color(0.85, 0.85, 0.82))
 		CM._ell(st, Vector3(2.6 * s, 1.08, 0.05), Vector3(0.26, 0.26, 0.4), Color(0.75, 0.1, 0.1))
+		_wings[s] = _commit(st, model_root)
+		_wing_box[s] = [Vector3(2.7 * s, 1.35, -1.4), Vector3(3.8, 0.6, 4.4)]
+		st = main_st
 		CM._box(st, Vector3(1.8, 0.1, 1.2), Vector3(1.3 * s, 1.5, -5.6), paint)             # profundor
 		CM._box(st, Vector3(0.12, 2.2, 1.7), Vector3(0.75 * s, 2.7, -5.2), dark)           # deriva dupla
 		CM._ell(st, Vector3(0.95 * s, 1.15, 1.6), Vector3(0.55, 0.7, 2.4), dark)           # entradas de ar

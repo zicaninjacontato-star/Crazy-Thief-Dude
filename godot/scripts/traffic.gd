@@ -6,8 +6,10 @@ extends Node
 
 const Humanoid := preload("res://scripts/humanoid.gd")
 
-const CYCLE := 24.0          # 0-10 N-S verde, 10-12 amarelo, 12-22 L-O verde, 22-24 amarelo
+const CYCLE := 26.0          # 0-10 N-S verde, 10-12,5 amarelo, 0,5 s todos vermelhos, 13-23 L-O verde, 23-25,5 amarelo, 0,5 s vermelho
 static var clock := 0.0
+static var S_N := 7
+static var S_CELL := 64.0
 
 var main: Node3D
 var city: Node3D
@@ -17,14 +19,28 @@ var lights_mm := {}          # "ns_r" ... -> MultiMeshInstance3D (materiais troc
 var _lmat := {}
 var rng := RandomNumberGenerator.new()
 
-## true se o eixo ("ns" = carros andando em z, "ew" = andando em x) está liberado
-static func green(axis: String) -> bool:
-	var t := fmod(clock, CYCLE)
-	return t < 10.0 if axis == "ns" else (t >= 12.0 and t < 22.0)
+## cada cruzamento tem a sua defasagem (onda verde: seguindo pela avenida, o próximo abre alguns
+## segundos depois) — antes todos os semáforos da cidade trocavam juntos
+static func offset(n: Vector2i) -> float:
+	return fmod(float(n.x) * 4.5 + float(n.y) * 6.5, CYCLE)
 
-static func yellow(axis: String) -> bool:
-	var t := fmod(clock, CYCLE)
-	return (t >= 10.0 and t < 12.0) if axis == "ns" else t >= 22.0
+static func node_at(p: Vector3) -> Vector2i:
+	return Vector2i(roundi(p.x / S_CELL + S_N * 0.5), roundi(p.z / S_CELL + S_N * 0.5))
+
+## true se o eixo ("ns" = carros andando em z, "ew" = andando em x) está liberado no cruzamento n
+static func green(axis: String, n := Vector2i.ZERO) -> bool:
+	var t := fmod(clock + offset(n), CYCLE)
+	return t < 10.0 if axis == "ns" else (t >= 13.0 and t < 23.0)
+
+static func yellow(axis: String, n := Vector2i.ZERO) -> bool:
+	var t := fmod(clock + offset(n), CYCLE)
+	return (t >= 10.0 and t < 12.5) if axis == "ns" else (t >= 23.0 and t < 25.5)
+
+static func green_at(axis: String, p: Vector3) -> bool:
+	return green(axis, node_at(p))
+
+static func yellow_at(axis: String, p: Vector3) -> bool:
+	return yellow(axis, node_at(p))
 
 func R(k: int) -> float:
 	return (k - N * 0.5) * city.CELL
@@ -45,15 +61,32 @@ func setup(m: Node3D) -> void:
 	main = m
 	city = m.city
 	N = city.N
+	S_N = city.N
+	S_CELL = city.CELL
 	rng.seed = 555
 	_build_lights()
 
 # ---------------------------------------------------------------- semáforos (visual)
+var _lamp_mm: MultiMesh
+## cruzamento ainda tem algum poste de semáforo de pé (sem nenhum, os carros passam direto devagar)
+var _dead_n := {}
+func _signal_ok(n: Vector2i) -> bool:
+	if not _dead_n.has(n):
+		return true
+	for pl in _poles:
+		if pl.n == n and pl.alive:
+			return true
+	return false
+var _lamp_inst: Array = []     # [nó, eixo, 0 vermelho/1 amarelo/2 verde, poste]
+var _poles: Array = []         # {n, p, xf, alive, idx} — poste do semáforo (quebra com batida)
+var _pole_mm: MultiMesh
+var _box_mm: MultiMesh
+var _node_key := {}            # estado atual de cada cruzamento (só atualiza quando muda)
 func _build_lights() -> void:
 	var M := preload("res://scripts/mats.gd")
 	var poles := []
 	var boxes := []
-	var lamp := {"ns_r": [], "ns_y": [], "ns_g": [], "ew_r": [], "ew_y": [], "ew_g": []}
+	var lamps := []
 	for i in N + 1:
 		for j in N + 1:
 			var c := node_pos(Vector2i(i, j))
@@ -64,38 +97,50 @@ func _build_lights() -> void:
 				# poste na esquina à direita de quem chega, lâmpadas viradas para o carro
 				var p: Vector3 = c - _d3(d) * 8.4 + _off(d) * (8.0 / 2.6)
 				var yaw: float = atan2(-d.x, -d.y)
+				var pi := poles.size()
 				poles.append(Transform3D(Basis(), p + Vector3(0, 2.0, 0)))
 				var bx := Basis(Vector3.UP, yaw)
 				boxes.append(Transform3D(bx, p + Vector3(0, 4.3, 0)))
+				_poles.append({"n": Vector2i(i, j), "p": p, "yaw": yaw, "alive": true, "idx": pi})
 				var ax: String = "ns" if d.x == 0 else "ew"
 				for k in 3:
-					var key: String = ax + ["_r", "_y", "_g"][k]
-					lamp[key].append(Transform3D(bx, p + Vector3(0, 4.68 - k * 0.38, 0) + bx * Vector3(0, 0, 0.16)))
+					lamps.append(Transform3D(bx, p + Vector3(0, 4.68 - k * 0.38, 0) + bx * Vector3(0, 0, 0.16)))
+					_lamp_inst.append([Vector2i(i, j), ax, k, pi])
 	var pole := CylinderMesh.new()
 	pole.top_radius = 0.07
 	pole.bottom_radius = 0.09
 	pole.height = 4.0
 	pole.radial_segments = 6
-	_mm(pole, M.plain(Color(0.2, 0.21, 0.22), 0.5, 0.6), poles)
+	_pole_mm = _mm(pole, M.plain(Color(0.2, 0.21, 0.22), 0.5, 0.6), poles)
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.36, 1.2, 0.26)
-	_mm(bm, M.plain(Color(0.08, 0.08, 0.08), 0.6), boxes)
+	_box_mm = _mm(bm, M.plain(Color(0.08, 0.08, 0.08), 0.6), boxes)
 	var lm := BoxMesh.new()          # lâmpada do semáforo: caixa (12 triângulos) em vez de esfera
 	lm.size = Vector3(0.22, 0.22, 0.06)
-	var cols := {"_r": Color(1, 0.08, 0.05), "_y": Color(1, 0.7, 0.05), "_g": Color(0.1, 1, 0.3)}
-	for key in lamp:
-		var mat := StandardMaterial3D.new()
-		var c: Color = cols[key.substr(2)]
-		mat.albedo_color = c * 0.3
-		mat.emission_enabled = true
-		mat.emission = c
-		mat.emission_energy_multiplier = 0.0
-		_lmat[key] = mat
-		_mm(lm, mat, lamp[key])
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	_lamp_mm = _mm(lm, mat, lamps, true)
+	# colisão dos postes (carro bate, poste entorta e cai)
+	_pole_body = StaticBody3D.new()
+	add_child(_pole_body)
+	for pl in _poles:
+		var cs := CollisionShape3D.new()
+		var cy := CylinderShape3D.new()
+		cy.radius = 0.12
+		cy.height = 4.0
+		cs.shape = cy
+		cs.position = pl.p + Vector3(0, 2.0, 0)
+		_pole_body.add_child(cs)
+		pl.shape = cs
+var _pole_body: StaticBody3D
 
-func _mm(mesh: Mesh, mat: Material, xf: Array) -> void:
+const LAMP_ON := [Color(1.0, 0.12, 0.08), Color(1.0, 0.72, 0.1), Color(0.15, 1.0, 0.35)]
+const LAMP_OFF := [Color(0.22, 0.03, 0.02), Color(0.22, 0.15, 0.02), Color(0.03, 0.2, 0.07)]
+func _mm(mesh: Mesh, mat: Material, xf: Array, colors := false) -> MultiMesh:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = colors
 	mm.mesh = mesh
 	mm.instance_count = xf.size()
 	for k in xf.size():
@@ -105,19 +150,132 @@ func _mm(mesh: Mesh, mat: Material, xf: Array) -> void:
 	mmi.material_override = mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
+	return mm
 
-var _lamp_key := -1
+var _lamp_t := 0.0
 func _update_lamps() -> void:
-	var key := (1 if green("ns") else 0) + (2 if yellow("ns") else 0) + (4 if green("ew") else 0) + (8 if yellow("ew") else 0)
-	if key == _lamp_key:
-		return            # só muda o material quando o semáforo troca
-	_lamp_key = key
-	for ax in ["ns", "ew"]:
-		var g := green(ax)
-		var y := yellow(ax)
-		_lmat[ax + "_g"].emission_energy_multiplier = 3.0 if g else 0.0
-		_lmat[ax + "_y"].emission_energy_multiplier = 3.0 if y else 0.0
-		_lmat[ax + "_r"].emission_energy_multiplier = 3.0 if not g and not y else 0.0
+	_lamp_t -= get_physics_process_delta_time()
+	if _lamp_t > 0.0:
+		return
+	_lamp_t = 0.1
+	var changed := {}
+	for i in N + 1:
+		for j in N + 1:
+			var n := Vector2i(i, j)
+			var key := (1 if green("ns", n) else 0) + (2 if yellow("ns", n) else 0) + (4 if green("ew", n) else 0) + (8 if yellow("ew", n) else 0)
+			if _node_key.get(n, -1) != key:
+				_node_key[n] = key
+				changed[n] = true
+	if changed.is_empty():
+		return
+	for li in _lamp_inst.size():
+		var L: Array = _lamp_inst[li]
+		if not changed.has(L[0]):
+			continue
+		var n2: Vector2i = L[0]
+		var g := green(L[1], n2)
+		var y := yellow(L[1], n2)
+		var on: bool = (L[2] == 2 and g) or (L[2] == 1 and y) or (L[2] == 0 and not g and not y)
+		if not _poles[L[3]].alive:
+			on = false
+		_lamp_mm.set_instance_color(li, LAMP_ON[L[2]] if on else LAMP_OFF[L[2]])
+
+## carro bateu no poste do semáforo: o poste (com a caixa) vira um destroço com física e cai
+func break_pole(pl: Dictionary, push: Vector3) -> void:
+	if not pl.alive:
+		return
+	pl.alive = false
+	pl.shape.disabled = true
+	var zero := Transform3D(Basis().scaled(Vector3.ONE * 0.001), pl.p)
+	_pole_mm.set_instance_transform(pl.idx, zero)
+	_box_mm.set_instance_transform(pl.idx, zero)
+	for li in _lamp_inst.size():
+		if _lamp_inst[li][3] == pl.idx:
+			_lamp_mm.set_instance_transform(li, zero)
+	var M := preload("res://scripts/mats.gd")
+	var rb := RigidBody3D.new()
+	rb.mass = 90.0
+	rb.collision_layer = 0
+	rb.collision_mask = 1
+	rb.add_to_group("tmp")
+	main.add_child(rb)
+	rb.global_position = pl.p + Vector3(0, 2.2, 0)
+	var pm := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.07
+	cyl.bottom_radius = 0.09
+	cyl.height = 4.0
+	cyl.radial_segments = 6
+	pm.mesh = cyl
+	pm.material_override = M.plain(Color(0.2, 0.21, 0.22), 0.5, 0.6)
+	pm.position = Vector3(0, -0.2, 0)
+	rb.add_child(pm)
+	var bxm := MeshInstance3D.new()
+	var bb := BoxMesh.new()
+	bb.size = Vector3(0.36, 1.2, 0.26)
+	bxm.mesh = bb
+	bxm.material_override = M.plain(Color(0.08, 0.08, 0.08), 0.6)
+	bxm.position = Vector3(0, 2.1, 0)
+	bxm.rotation.y = pl.yaw
+	rb.add_child(bxm)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(0.3, 4.6, 0.3)
+	cs.shape = bs
+	cs.position = Vector3(0, 0.1, 0)
+	rb.add_child(cs)
+	var hv := Vector3(push.x, 0, push.z).limit_length(14.0)
+	rb.linear_velocity = hv * 0.5 + Vector3(0, 1.0, 0)
+	# tomba para a frente do carro (gira em volta do eixo perpendicular ao empurrão)
+	rb.angular_velocity = Vector3(hv.z, 0, -hv.x).normalized() * randf_range(1.5, 3.0) if hv.length() > 0.1 else Vector3(2, 0, 0)
+	main.audio.play("crash", pl.p + Vector3(0, 1, 0), 2.0)
+	preload("res://scripts/fx.gd").sparks(main, pl.p + Vector3(0, 1.0, 0))
+	_dead_n[pl.n] = true
+	_node_key.erase(pl.n)       # cruzamento sem semáforo: as luzes desse poste apagam
+	main.get_tree().create_timer(12.0).timeout.connect(func(): if is_instance_valid(rb): rb.freeze = true)
+
+## carros rápidos que encostam num poste de semáforo derrubam o poste
+var _pole_chk := 0.0
+func _poles_tick(dt: float) -> void:
+	_pole_chk -= dt
+	if _pole_chk > 0.0:
+		return
+	_pole_chk = 0.05
+	var vs: Array = []
+	for c in main.cars:
+		if is_instance_valid(c) and c is VehicleBody3D and c.linear_velocity.length() > 5.5:
+			vs.append(c)
+	if vs.is_empty():
+		return
+	for pl in _poles:
+		if not pl.alive:
+			continue
+		for c in vs:
+			var lp: Vector3 = c.global_transform.affine_inverse() * pl.p
+			var hs: Vector3 = c.body_size * 0.5
+			if absf(lp.x) < hs.x + 0.35 and absf(lp.z) < hs.z + 0.35 + c.linear_velocity.length() * 0.06:
+				break_pole(pl, c.linear_velocity)
+				c.linear_velocity *= 0.8
+				if c.has_method("take_damage"):
+					c.take_damage(4.0)
+				break
+
+## mundo refeito: semáforos de pé de novo
+func restore_poles() -> void:
+	for pl in _poles:
+		if pl.alive:
+			continue
+		pl.alive = true
+		pl.shape.disabled = false
+		_pole_mm.set_instance_transform(pl.idx, Transform3D(Basis(), pl.p + Vector3(0, 2.0, 0)))
+		_box_mm.set_instance_transform(pl.idx, Transform3D(Basis(Vector3.UP, pl.yaw), pl.p + Vector3(0, 4.3, 0)))
+	for li in _lamp_inst.size():
+		var L: Array = _lamp_inst[li]
+		var pl2: Dictionary = _poles[L[3]]
+		var bx := Basis(Vector3.UP, pl2.yaw)
+		_lamp_mm.set_instance_transform(li, Transform3D(bx, pl2.p + Vector3(0, 4.68 - L[2] * 0.38, 0) + bx * Vector3(0, 0, 0.16)))
+	_node_key.clear()
+	_dead_n.clear()
 
 # ---------------------------------------------------------------- criação dos agentes
 ## coloca o carro no meio de um trecho de rua, na faixa certa
@@ -279,6 +437,7 @@ func _physics_process(dt: float) -> void:
 	clock += dt
 	_grid_build()
 	_update_lamps()
+	_poles_tick(dt)
 	for d in drifting.duplicate():
 		var dc = d.car
 		if not is_instance_valid(dc) or dc == main.player.vehicle:
@@ -382,7 +541,7 @@ func _drive(a: Dictionary, dt: float) -> void:
 		var big: bool = c.body_size.z > 6.0
 		# semáforo: começa a frear com antecedência (distância de frenagem ~3,5 m/s²) e para na linha
 		var stop_d := along - 11.0
-		var red: bool = not green(axis) and stop_d > -0.5 and not (yellow(axis) and stop_d < 6.0)
+		var red: bool = not green(axis, a.n) and stop_d > -0.5 and not (yellow(axis, a.n) and stop_d < 6.0) and _signal_ok(a.n)
 		if red and along < 40.0:
 			vt = minf(vt, sqrt(2.0 * 3.5 * maxf(0.0, stop_d - 0.5)))
 			if stop_d < 1.0:

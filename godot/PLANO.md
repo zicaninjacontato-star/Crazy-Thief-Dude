@@ -70,7 +70,7 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 
 ## Lote 25 (correções e pedidos do teste do Build 91)
 - **25a FEITO**: natação submersa, chuva vista de dentro, festa some na chuva, guarda-chuva, vozes faladas (TTS), praia sem buraco, táxi sem listra, pés no assoalho, GPS pelas ruas, minimapa limpo, sirene ao descer, ragdoll de policial, atropelamento (caixa, amassado, sangue no carro), sangue realista, moto explodida, falta de ar, 190/192, carona em cima.
-- 25b: aeronaves (asa quebra em prédio, destroço com física), cerca do aeroporto cai, semáforos realistas/quebráveis, casas/cercas.
+- **25b FEITO**: asa quebra em prédio/poste e cai, destroço explodido cai girando, cerca do aeroporto tomba com física, semáforos com onda verde e postes quebráveis, telhados das casas e pedestres fora dos quintais. (Pedido do usuário: **não adicionar crianças**.)
 - 25c: polícia vem da delegacia/unidades reais, emboscadas e cercos, caça destrutível que volta, tanques e carros-fortes; soco com mira/esquiva/nocaute.
 - 25d: AMMU★NATION personalizar armas.
 - 25e: mapa maior com ponte-avenida, túneis, montanhas com rios/trilhas, ilhotas refeitas.

@@ -412,14 +412,46 @@ func explosion(pos: Vector3, r: float) -> void:
 func _break(sg: Dictionary, push: Vector3) -> void:
 	sg.alive = false
 	sg.shape.disabled = true
-	# painel caído no chão, virado para onde foi empurrado
-	var nrm := Vector3(-sg.dir.z, 0, sg.dir.x)
-	var side := signf(push.dot(nrm))
-	if side == 0.0:
-		side = 1.0
-	var fallen: Transform3D = sg.xf
-	fallen = Transform3D(fallen.basis * Basis(Vector3.RIGHT, PI * 0.5 * side), sg.c + nrm * side * (H * 0.5) + Vector3(0, 0.08, 0))
-	mm.set_instance_transform(sg.idx, fallen)
+	# o painel vira uma peça com física: é arrancado, tomba e cai (batida forte parte em dois pedaços)
+	mm.set_instance_transform(sg.idx, Transform3D(Basis().scaled(Vector3(0.001, 0.001, 0.001)), sg.c))
+	var hard: bool = push.length() > 12.0
+	var parts := 2 if hard else 1
+	for pi in parts:
+		var w: float = SEG / parts
+		var rb := RigidBody3D.new()
+		rb.mass = 35.0
+		rb.collision_layer = 0
+		rb.collision_mask = 1
+		rb.add_to_group("tmp")
+		main.add_child(rb)
+		var off := (pi - (parts - 1) * 0.5) * w
+		var xf: Transform3D = sg.xf
+		rb.global_transform = Transform3D(xf.basis, xf.origin + (sg.dir as Vector3) * off)
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(w - 0.05, H, 0.08)
+		bm.material = mm.mesh.material
+		mi.mesh = bm
+		rb.add_child(mi)
+		# arame farpado preso em cima do painel
+		var wm := MeshInstance3D.new()
+		var wb := BoxMesh.new()
+		wb.size = Vector3(w, 0.06, 0.06)
+		wb.material = _wire_mm.mesh.material
+		wm.mesh = wb
+		wm.position = Vector3(0, H * 0.5 + 0.12, 0)
+		rb.add_child(wm)
+		var cs := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = Vector3(w - 0.05, H, 0.12)
+		cs.shape = bx
+		rb.add_child(cs)
+		var pv := push.limit_length(16.0)
+		rb.linear_velocity = pv * randf_range(0.45, 0.7) + Vector3(0, randf_range(0.5, 2.0) if hard else 0.3, 0)
+		# tomba para o lado empurrado (gira em volta do eixo da cerca)
+		var tilt := (sg.dir as Vector3) * signf(pv.dot(Vector3(-sg.dir.z, 0, sg.dir.x))) * -randf_range(1.5, 3.5)
+		rb.angular_velocity = tilt + Vector3(0, randf_range(-1, 1) if hard else 0.0, 0)
+		main.get_tree().create_timer(10.0).timeout.connect(func(): if is_instance_valid(rb): rb.freeze = true)
 	var i: int = segs.find(sg)
 	for k in 2:
 		_wire_mm.set_instance_transform(i * 2 + k, Transform3D(Basis().scaled(Vector3(0.001, 0.001, 0.001)), sg.c))

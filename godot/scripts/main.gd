@@ -4176,6 +4176,29 @@ func _test_views() -> void:
 				c.stick = Vector2(0.0, 0.6 if frames > 120 else 0.0)
 		if frames % 30 == 0:
 			print("FLY ", frames, " veh=", player.vehicle.kind if player.vehicle else "-", " anim=", vehanim.state, " pos=", (player.vehicle.global_position if player.vehicle else player.global_position).snapped(Vector3.ONE), " v=", snappedf(player.vehicle.v, 0.1) if player.vehicle else 0.0, " dead=", player.vehicle.dead if player.vehicle else false)
+	if v == "wingbreak":
+		# avião voando baixo de lado contra um prédio: a asa bate, quebra e cai; depois explode e a carcaça cai
+		if frames == 4:
+			var pz: float = city._center(3)
+			var px: float = city._center(3) - city.CELL * 0.5 - 60.0
+			var pl = _spawn_arcade(OS.get_environment("PK") if OS.get_environment("PK") != "" else "plane", Vector3(px, 9.0, pz + city.BLOCK * 0.5 + float(OS.get_environment("WZ") if OS.get_environment("WZ") != "" else "-2")), PI * 0.5, Color.RED)
+			pl.v = 35.0
+			pl.engine_on = true
+			pl._had_driver = false
+			set_meta("wb", pl)
+			player.global_position = Vector3(px + 40.0, 0.3, pz + city.BLOCK * 0.5 + 25.0)
+		var wbp = get_meta("wb", null)
+		if wbp and is_instance_valid(wbp):
+			if not wbp.dead:
+				wbp.v = maxf(wbp.v, 30.0) if wbp.wing_broken == 0.0 else wbp.v
+				wbp.driver = player if frames < 200 else null
+			var to3: Vector3 = wbp.global_position - player.global_position
+			cam_yaw = atan2(to3.x, to3.z) + PI
+			cam_pitch = 0.2
+			if frames == 160 and not wbp.dead:
+				wbp.explode()
+			if frames % 10 == 0:
+				print("WNG ", frames, " pos=", wbp.global_position.snapped(Vector3.ONE * 0.1), " v=", snappedf(wbp.v, 0.1), " broken=", wbp.wing_broken, " wings=", wbp._wings.size(), " dead=", wbp.dead, " vel=", wbp.velocity.snapped(Vector3.ONE * 0.1))
 	if v in ["jetfly", "attackheli"]:
 		var sk := "jet" if v == "jetfly" else "attack"
 		if frames == 4:
@@ -4946,7 +4969,7 @@ func _test_views() -> void:
 						var lim2: float = traffic_sys._ahead_limit(a.car, a.car.global_position)
 						var bl = traffic_sys.last_block
 						print("  STOP ", a.car.kind, " pos=", a.car.global_position.snapped(Vector3.ONE), " n=", a.n, " d=", a.d, " st=", a.st, " wps=", a.wps.size(), " lim=", snappedf(lim2, 0.1), " blk=", (bl.kind + str(bl.global_position.snapped(Vector3.ONE))) if bl and lim2 < 50 else "-", " thr=", snappedf(a.car.throttle, 0.01), " brk=", snappedf(a.car.brake_in, 0.01), " up=", snappedf(a.car.global_transform.basis.y.y, 0.01))
-			print("TRF ", frames, " agents=", traffic_sys.agents.size(), " moving=", mv, " stuck=", st, " clock=", snappedf(Traffic.clock, 0.1), " ns_green=", Traffic.green("ns"))
+			print("TRF ", frames, " agents=", traffic_sys.agents.size(), " moving=", mv, " stuck=", st, " clock=", snappedf(Traffic.clock, 0.1), " ns_green=", Traffic.green("ns", Vector2i(3, 3)))
 	if v == "motoseat":
 		if frames == 4:
 			var mo = null
@@ -5913,6 +5936,7 @@ func reset_world() -> void:
 	combat.grenades.clear()
 	combat.carrying = null
 	city.restore_props()
+	traffic_sys.restore_poles()
 	sea.reset()
 	for sh in sharks:
 		if is_instance_valid(sh.n):
