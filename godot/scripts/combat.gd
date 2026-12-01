@@ -60,13 +60,23 @@ func select(w: String) -> void:
 func _equip() -> void:
 	var p = main.player
 	if p.body and not p.body.ragdolled:
-		p.body.give_gun(W.gun_mesh(weapon))
+		p.body.give_gun(W.gun_mesh(weapon, wm(weapon)))
 		p.body.gun_kind = weapon
 
 ## pente: balas carregadas na arma (o total fica em 'ammo'); acabou o pente = recarrega
 const MAG := {"pistol": 12, "smg": 30, "shotgun": 6, "rifle": 30, "sniper": 5, "rpg": 1, "harpoon": 1}
 const RELOAD := {"pistol": 1.2, "smg": 1.6, "shotgun": 2.2, "rifle": 1.8, "sniper": 2.4, "rpg": 2.6, "harpoon": 1.3}
 var clip := {}
+var wmods := {}          # peças compradas por arma: {cor, pintura, mira, silenciador, pente}
+func wm(w: String) -> Dictionary:
+	return wmods.get(w, {})
+## tamanho do pente (o pente estendido leva ~70% a mais)
+func mag_of(w: String) -> int:
+	return int(ceil(MAG[w] * (1.7 if wm(w).get("mag", false) else 1.0)))
+func silenced() -> bool:
+	return wm(weapon).get("sil", false) and W.mod_ok(weapon, "sil")
+func scoped() -> bool:
+	return wm(weapon).get("scope", false) and W.mod_ok(weapon, "scope")
 ## munição máxima que dá para carregar (nada de munição infinita) e recuo de cada arma
 const MAX_AMMO := {"pistol": 120, "smg": 300, "shotgun": 48, "rifle": 270, "sniper": 30, "rpg": 8, "grenade": 10, "harpoon": 30}
 const RECOIL := {"pistol": 0.3, "smg": 0.38, "shotgun": 0.85, "rifle": 0.45, "sniper": 0.95, "rpg": 1.0, "grenade": 0.0, "harpoon": 0.2}
@@ -81,11 +91,11 @@ func _clip(w: String) -> int:
 	if not MAG.has(w):
 		return ammo.get(w, 0)
 	if not clip.has(w):
-		clip[w] = mini(MAG[w], ammo.get(w, 0))
+		clip[w] = mini(mag_of(w), ammo.get(w, 0))
 	return mini(clip[w], ammo.get(w, 0))
 
 func reload() -> void:
-	if not MAG.has(weapon) or reload_t > 0.0 or ammo.get(weapon, 0) <= _clip(weapon) or _clip(weapon) >= MAG[weapon]:
+	if not MAG.has(weapon) or reload_t > 0.0 or ammo.get(weapon, 0) <= _clip(weapon) or _clip(weapon) >= mag_of(weapon):
 		return
 	reload_t = RELOAD[weapon]
 	var p = main.player
@@ -109,7 +119,7 @@ func _process(dt: float) -> void:
 	if reload_t > 0.0:
 		reload_t -= dt
 		if reload_t <= 0.0 and MAG.has(weapon):
-			clip[weapon] = mini(MAG[weapon], ammo.get(weapon, 0))
+			clip[weapon] = mini(mag_of(weapon), ammo.get(weapon, 0))
 			main.audio.play("click", main.player.global_position, -4.0)
 	elif MAG.has(weapon) and _clip(weapon) <= 0 and ammo.get(weapon, 0) > 0 and main.player.vehicle == null:
 		reload()
@@ -236,7 +246,9 @@ func shoot() -> void:
 	if aim:
 		main.cam_pitch = minf(main.cam_pitch + RECOIL.get(weapon, 0.3) * 0.035, 1.0)
 	aim_t = 1.6
-	main.police.armed_t = 5.0
+	# silenciador: a polícia só percebe se um policial estiver bem perto
+	if not silenced() or main.police.cop_near(p.global_position, 22.0):
+		main.police.armed_t = 5.0
 	if d.get("throw", false):
 		_throw_grenade(fwd)
 		return
@@ -268,7 +280,10 @@ func shoot() -> void:
 	if d.get("rocket", false):
 		_fire_rocket(muzzle, dir)
 		return
-	main.audio.play("shot_" + weapon if main.audio.sounds.has("shot_" + weapon) else "shot", muzzle, 2.0 if weapon in ["shotgun", "sniper"] else 0.0)
+	if silenced():
+		main.audio.play("shot_" + weapon if main.audio.sounds.has("shot_" + weapon) else "shot", muzzle, -18.0)    # "tuf" abafado
+	else:
+		main.audio.play("shot_" + weapon if main.audio.sounds.has("shot_" + weapon) else "shot", muzzle, 2.0 if weapon in ["shotgun", "sniper"] else 0.0)
 	var pellets: int = d.get("pellets", 1)
 	for k in pellets:
 		var sd: Vector3 = (dir + Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 0.5), rng.randf_range(-1, 1)) * d.spread).normalized()
@@ -316,11 +331,12 @@ func shoot() -> void:
 		elif h.hit:
 			main.bullet_mark(end, h.get("normal", -sd), h.get("col"))
 		W.tracer(main, tip, end)
-	# tiros assustam quem está perto
+	# tiros assustam quem está perto (com silenciador quase ninguém ouve: só quem está do lado)
+	var hear: float = 6.0 if silenced() else 28.0
 	for q in main.peds:
-		if is_instance_valid(q) and q.global_position.distance_to(p.global_position) < 28.0:
+		if is_instance_valid(q) and q.global_position.distance_to(p.global_position) < hear:
 			q.scare()
-	if main.wanted == 0 and _peds_near(p.global_position, 22.0):
+	if main.wanted == 0 and _peds_near(p.global_position, 5.0 if silenced() else 22.0):
 		main._add_wanted(1)
 	if ammo[weapon] <= 0:
 		cycle()

@@ -610,6 +610,7 @@ func new_game() -> void:
 	armor = 0.0
 	combat.owned = {"fist": true}
 	combat.ammo = {}
+	combat.wmods = {}
 	combat.weapon = "fist"
 	tod = 10.0
 	play_s = 0.0
@@ -646,6 +647,7 @@ func load_game() -> void:
 	for k in ad:
 		am[k] = int(ad[k])
 	combat.ammo = am
+	combat.wmods = d.get("wmods", {}).duplicate(true)
 	var w: String = d.get("weapon", "fist")
 	combat.weapon = w if ow.has(w) else "fist"
 	tod = float(d.get("time", 10.0))
@@ -2492,7 +2494,9 @@ func _process(dt: float) -> void:
 		player.aim_yaw = cam_yaw + PI
 	var want_fov := 62.0
 	if aiming:
-		want_fov = 22.0 if combat.weapon == "sniper" else 48.0
+		want_fov = 22.0 if combat.weapon == "sniper" else (30.0 if combat.scoped() else 48.0)
+		if combat.weapon == "sniper" and combat.scoped():
+			want_fov = 14.0          # luneta melhor: mais zoom
 	cam.fov = lerpf(cam.fov, want_fov, minf(1.0, dt * 10.0))
 	if player.vehicle and cam_idle <= 0:
 		var fwd: Vector3 = player.vehicle.global_transform.basis.z
@@ -5153,6 +5157,14 @@ func _shot_tick() -> void:
 	if frames == 30 and shot_view in ["shop", "cars_shop"]:
 		money = 2500
 		ui.show_shop("guns" if shot_view == "shop" else "cars")
+		if OS.get_environment("GCUST") != "" and shot_view == "shop":
+			# personalização: fuzil com pintura tigre, mira, silenciador e pente estendido
+			combat.owned["rifle"] = true
+			combat.ammo["rifle"] = 90
+			combat.wmods["rifle"] = {"skin": int(OS.get_environment("GCUST")), "scope": true, "sil": true, "mag": true}
+			ui._gun_custom = true
+			ui.show_guns("rifle")
+			print("GCU mag=", combat.mag_of("rifle"), " sil=", combat.wm("rifle"))
 	if shot_view == "buy":
 		if frames == 10:
 			new_game()

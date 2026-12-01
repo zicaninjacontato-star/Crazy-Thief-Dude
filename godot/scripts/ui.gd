@@ -935,7 +935,7 @@ func apply_now() -> void:
 
 func save_game() -> void:
 	var c = main.combat
-	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
+	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
 		"saved_at": Time.get_unix_time_from_system(), "play_s": main.play_s}
 	var f := FileAccess.open(slot_path(slot), FileAccess.WRITE)
 	if f:
@@ -1095,6 +1095,8 @@ func _tune_set(cat: String, v) -> void:
 const W := preload("res://scripts/weapons.gd")
 const GUN_LIST := ["pistol", "smg", "shotgun", "rifle", "sniper", "rpg", "grenade"]
 var _gun_sel := "pistol"
+var _gun_custom := false
+var _wm_preview := {}
 
 func _gun_item(id: String) -> Dictionary:
 	for it in GUNS:
@@ -1157,7 +1159,7 @@ func show_guns(sel: String) -> void:
 		b.add_theme_stylebox_override("normal", sb)
 		b.add_theme_stylebox_override("hover", sb)
 		b.add_theme_stylebox_override("pressed", sb)
-		b.pressed.connect(func(): show_guns(id))
+		b.pressed.connect(func(): _gun_custom = false; show_guns(id))
 		left.add_child(b)
 	var arm: Dictionary = _gun_item("armor")
 	_btn(left, "Colete à prova de balas — $%d" % arm.price, func(): _buy_gun(arm); show_guns(_gun_sel), main.money >= arm.price and main.armor < 99.0).custom_minimum_size = Vector2(380, 54)
@@ -1199,7 +1201,7 @@ func show_guns(sel: String) -> void:
 	sv.add_child(we)
 	var pivot := Node3D.new()
 	sv.add_child(pivot)
-	var gun: Node3D = W.gun_mesh(sel)
+	var gun: Node3D = W.gun_mesh(sel, _wm_preview if not _wm_preview.is_empty() else c.wm(sel))
 	var length: float = {"pistol": 0.3, "smg": 0.5, "shotgun": 0.95, "rifle": 1.05, "sniper": 1.15, "rpg": 1.15, "grenade": 0.15}[sel]
 	gun.scale = Vector3.ONE * (1.25 / length if sel != "grenade" else 4.0)
 	# no modelo o cano é −Y e o cabo é −Z: cano para +X e cabo para baixo, centralizado
@@ -1219,13 +1221,16 @@ func show_guns(sel: String) -> void:
 	nm.add_theme_font_size_override("font_size", 34)
 	nm.add_theme_color_override("font_color", Color(1, 0.85, 0.3))
 	right.add_child(nm)
+	if _gun_custom and c.owned.get(sel, false):
+		_gun_custom_panel(right, sel)
+		return
 	var pel: int = d.get("pellets", 1)
 	var stats := [["Dano", minf(1.0, d.dmg * pel / 200.0), "%d" % int(d.dmg * pel)],
 		["Cadência", minf(1.0, (1.0 / d.rate) / 12.0), "%.1f tiros/s" % (1.0 / d.rate)],
 		["Recuo", c.RECOIL.get(sel, 0.0), "%d%%" % int(c.RECOIL.get(sel, 0.0) * 100.0)],
 		["Recarga", minf(1.0, c.RELOAD.get(sel, 0.0) / 3.0), "%.1f s" % c.RELOAD.get(sel, 0.0)],
 		["Alcance", minf(1.0, d.range / 140.0), "%d m" % int(d.range)],
-		["Pente", minf(1.0, c.MAG.get(sel, 1) / 30.0), "%d" % c.MAG.get(sel, 1)]]
+		["Pente", minf(1.0, (c.mag_of(sel) if c.MAG.has(sel) else 1) / 30.0), "%d" % (c.mag_of(sel) if c.MAG.has(sel) else 1)]]
 	for st in stats:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
@@ -1268,3 +1273,103 @@ func show_guns(sel: String) -> void:
 				c.add_ammo("grenade", 5)
 				main.audio.play("cash")
 			show_guns(sel), main.money >= it2.price and have < mx)
+	var can_mod := false
+	for mk in W.MOD_OK:
+		if W.mod_ok(sel, mk):
+			can_mod = true
+	if owned2 and can_mod:
+		_btn(right, "PERSONALIZAR ARMA", func(): _gun_custom = true; show_guns(sel))
+
+## personalização: cor, pintura especial, mira, silenciador e pente estendido (compra na hora,
+## a prévia gira com a peça nova)
+func _gun_custom_panel(right: VBoxContainer, sel: String) -> void:
+	var c = main.combat
+	var m: Dictionary = c.wm(sel).duplicate()
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(0, 330)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	right.add_child(sc)
+	_scrolls.append(sc)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 6)
+	sc.add_child(box)
+	_info(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4))
+	var apply := func(nm: Dictionary, price: int) -> void:
+		if main.money < price:
+			return
+		main.money -= price
+		c.wmods[sel] = nm
+		main.audio.play("cash")
+		if c.weapon == sel:
+			c._equip()
+		if c.MAG.has(sel):
+			c.clip[sel] = mini(c._clip(sel), c.mag_of(sel))
+		save_game()
+		show_guns(sel)
+	if W.mod_ok(sel, "color"):
+		_info(box, "%s — $%d" % [W.MOD_NAME.color, W.MOD_PRICE.color], Color(1, 0.85, 0.4))
+		var grid := GridContainer.new()
+		grid.columns = 4
+		box.add_child(grid)
+		for cc in W.COLORS:
+			var hx: String = (cc[1] as Color).to_html(false)
+			var cur: bool = str(m.get("color", "")) == hx and int(m.get("skin", 0)) == 0
+			var b := Button.new()
+			b.text = ("✓ " if cur else "") + cc[0]
+			b.custom_minimum_size = Vector2(128, 46)
+			b.add_theme_font_size_override("font_size", 17)
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = (cc[1] as Color).darkened(0.1)
+			sb.set_corner_radius_all(6)
+			b.add_theme_stylebox_override("normal", sb)
+			b.add_theme_color_override("font_color", Color.WHITE if (cc[1] as Color).get_luminance() < 0.55 else Color.BLACK)
+			b.disabled = cur or main.money < W.MOD_PRICE.color
+			b.pressed.connect(func():
+				var nm2: Dictionary = m.duplicate()
+				nm2["color"] = hx
+				nm2["skin"] = 0
+				apply.call(nm2, W.MOD_PRICE.color))
+			grid.add_child(b)
+	if W.mod_ok(sel, "skin"):
+		_info(box, "%s — $%d" % [W.MOD_NAME.skin, W.MOD_PRICE.skin], Color(1, 0.85, 0.4))
+		var grid2 := GridContainer.new()
+		grid2.columns = 3
+		box.add_child(grid2)
+		for si in range(1, W.SKINS.size()):
+			var cur2: bool = int(m.get("skin", 0)) == si
+			var b2 := Button.new()
+			b2.text = ("✓ " if cur2 else "") + W.SKINS[si]
+			b2.custom_minimum_size = Vector2(170, 46)
+			b2.add_theme_font_size_override("font_size", 18)
+			b2.disabled = cur2 or main.money < W.MOD_PRICE.skin
+			var sk: int = si
+			b2.pressed.connect(func():
+				var nm3: Dictionary = m.duplicate()
+				nm3["skin"] = sk
+				apply.call(nm3, W.MOD_PRICE.skin))
+			grid2.add_child(b2)
+	for part in ["scope", "sil", "mag"]:
+		if not W.mod_ok(sel, part):
+			continue
+		var have_p: bool = m.get(part, false)
+		var bought: bool = m.get(part + "_b", false)
+		var desc: String = {"scope": "mais zoom na mira", "sil": "tiro abafado: a polícia e as pessoas quase não percebem", "mag": "pente com ~70% mais balas"}[part]
+		var label: String
+		var price: int = 0 if bought else W.MOD_PRICE[part]
+		if have_p:
+			label = "✓ %s instalado(a) — remover" % W.MOD_NAME[part]
+		elif bought:
+			label = "%s — instalar (já comprado)" % W.MOD_NAME[part]
+		else:
+			label = "%s — $%d" % [W.MOD_NAME[part], price]
+		var pt: String = part
+		var bb := _btn(box, label, func():
+			var nm4: Dictionary = m.duplicate()
+			nm4[pt] = not have_p
+			nm4[pt + "_b"] = true
+			apply.call(nm4, 0 if (have_p or bought) else W.MOD_PRICE[pt]), have_p or bought or main.money >= price)
+		bb.custom_minimum_size = Vector2(520, 50)
+		_info(box, desc, Color(0.7, 0.75, 0.8))
+	_btn(right, "VOLTAR", func(): _gun_custom = false; show_guns(sel)).custom_minimum_size = Vector2(520, 50)
