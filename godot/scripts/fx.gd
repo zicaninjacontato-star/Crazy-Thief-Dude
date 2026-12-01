@@ -222,14 +222,14 @@ static func car_blood(car: Node3D, pos: Vector3, spd: float) -> void:
 	if hit == null:
 		return
 	var sz := clampf(0.45 + spd * 0.035, 0.45, 1.3)
-	_conform(meshes, hit[0], hit[1], sz, _clamp_mats[randi() % _clamp_mats.size()], randf() * TAU)
+	_conform(meshes, hit[0], hit[1], sz, _clamp_mats[randi() % _clamp_mats.size()], randf() * TAU, car)
 	# batida forte de frente: respinga também no capô / para-brisa (raio de cima)
 	if spd > 12.0:
 		var hs: Vector3 = car.body_size * 0.5
 		var top := Vector3(clampf(lp.x, -hs.x * 0.5, hs.x * 0.5), hs.y * 3.0, signf(lp.z) * hs.z * 0.55)
 		var h2 = _ray_meshes(meshes, top, Vector3.DOWN)
 		if h2 != null:
-			_conform(meshes, h2[0], h2[1], sz * 0.8, _clamp_mats[randi() % _clamp_mats.size()], randf() * TAU)
+			_conform(meshes, h2[0], h2[1], sz * 0.8, _clamp_mats[randi() % _clamp_mats.size()], randf() * TAU, car)
 
 ## malhas visíveis da lataria (sem rodas/LOD/vidro de farol), com triângulos no espaço do carro
 static func _body_meshes(n: Node, inv: Transform3D, car: Node3D, out: Array) -> void:
@@ -272,19 +272,37 @@ static func _ray_meshes(meshes: Array, ro: Vector3, rd: Vector3):
 	return res
 
 ## monta a mancha sobre os triângulos perto do ponto (UV pela projeção no plano da mancha)
-static func _conform(meshes: Array, c: Vector3, n: Vector3, sz: float, mat: Material, ang: float) -> void:
+## peças que se mexem sozinhas (a mancha precisa ir junto); o resto da lataria é uma peça só
+const _MOVING := ["porta", "portamalas", "capo", "pc_d", "pc_t"]
+static func _anchor(n: Node, car: Node3D) -> Node3D:
+	var a: Node = n
+	while a != null and a != car:
+		if String(a.name) in _MOVING:
+			return a
+		a = a.get_parent()
+	return car.get("model_root") if car.get("model_root") != null else car
+
+## monta a mancha sobre os triângulos perto do ponto (UV pela projeção no plano da mancha).
+## Otimização: 1 malha por peça móvel + 1 para o resto (antes 1 por malha tocada = até ~14 draw calls)
+static func _conform(meshes: Array, c: Vector3, n: Vector3, sz: float, mat: Material, ang: float, car: Node3D) -> void:
 	var u := n.cross(Vector3.UP)
 	if u.length() < 0.2:
 		u = n.cross(Vector3.RIGHT)
 	u = u.normalized().rotated(n, ang)
 	var v := n.cross(u).normalized()
 	var r := sz * 0.75
+	var groups := {}       # âncora → [SurfaceTool, carro→âncora, contagem]
 	for m in meshes:
 		var fc: PackedVector3Array = m[2]
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var cnt := 0
-		var xi: Transform3D = (m[1] as Transform3D).affine_inverse()
+		var anc: Node3D = _anchor(m[0], car)
+		var g: Array = groups.get(anc, [])
+		if g.is_empty():
+			var st0 := SurfaceTool.new()
+			st0.begin(Mesh.PRIMITIVE_TRIANGLES)
+			g = [st0, anc.global_transform.affine_inverse() * car.global_transform, 0]
+			groups[anc] = g
+		var st: SurfaceTool = g[0]
+		var xa: Transform3D = g[1]
 		for i in range(0, fc.size(), 3):
 			var a: Vector3 = fc[i]
 			var b: Vector3 = fc[i + 1]
@@ -308,16 +326,18 @@ static func _conform(meshes: Array, c: Vector3, n: Vector3, sz: float, mat: Mate
 			for vtx in [a, b, d]:
 				var q: Vector3 = vtx - c
 				st.set_uv(Vector2(q.dot(u) / sz + 0.5, q.dot(v) / sz + 0.5))
-				st.set_normal(tn * signf(facing))
-				st.add_vertex(xi * (vtx + off))
-			cnt += 1
-		if cnt == 0:
+				st.set_normal(xa.basis * (tn * signf(facing)))
+				st.add_vertex(xa * (vtx + off))
+			g[2] = int(g[2]) + 1
+	for anc in groups:
+		var g2: Array = groups[anc]
+		if int(g2[2]) == 0:
 			continue
 		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
+		mi.mesh = (g2[0] as SurfaceTool).commit()
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		(m[0] as Node3D).add_child(mi)
+		(anc as Node3D).add_child(mi)
 		_capped("carblood", mi, 30)
 
 ## respingo de sangue numa parede/chão atrás de quem foi atingido (tiro que atravessa, corpo que bate)
