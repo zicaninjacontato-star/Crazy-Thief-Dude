@@ -1542,7 +1542,7 @@ func _hospital(cx: float, cz: float) -> void:
 var race_lot := {}
 var bridges: Array = []       # [início, fim, altura] (rotas de carros que atravessam)
 func _race_lot() -> void:
-	var c := Vector3(-160.0, 0.0, 262.0)
+	var c := Vector3(-180.0, 0.0, 262.0)      # a oeste da boca norte do túnel (antes cobria parte dela)
 	_box(Vector3(60.0, 0.08, 40.0), c + Vector3(0, 0.04, 0), M.asphalt(), true)
 	for k in 9:
 		_box(Vector3(0.15, 0.02, 5.0), c + Vector3(-24.0 + k * 6.0, 0.1, -14.0), M.plain(Color(0.95, 0.95, 0.9), 0.6), false)
@@ -2053,8 +2053,10 @@ func _districts() -> void:
 	# ---- NORTE: ruas só de casas
 	_road(Vector3(-236, 0, 300), Vector3(290, 0, 300), 12.0)
 	_road(Vector3(-40, 0, 378), Vector3(290, 0, 378), 12.0)
-	for x in [-96.0, 96.0, 224.0]:
+	for x in [-96.0, 224.0]:
 		_road(Vector3(x, 0, e + 7.0), Vector3(x, 0, 378.0 if x > 0.0 else 300.0), 12.0)
+	# x = 96: a rampa da via expressa ocupa o trecho até z = 284; a rua continua depois da rua de casas
+	_road(Vector3(96.0, 0, 300.0), Vector3(96.0, 0, 378.0), 12.0)
 	for street in [[300.0, -30.0, 285.0, true, true], [378.0, -20.0, 285.0, true, true]]:
 		var zz: float = street[0]
 		var xx: float = street[1]
@@ -2123,62 +2125,22 @@ func _districts() -> void:
 		var hc := Vector3(isl.position.x + 30.0 + k * 22.0, 0.0, -512.0)
 		_house(Transform3D(Basis(Vector3.UP, PI), hc), 18.0, k == 1)
 
-## SERRA (noroeste): trilhas de terra, um riacho que nasce entre os morros e desce até o mar,
-## pontezinhas de madeira onde as trilhas cruzam o riacho, pinheiros e pedras nas encostas e um
-## mirante de verdade no alto (deque com guarda-corpo, quiosque coberto, bancos e luneta)
+## SERRA (noroeste): trilhas (faixa de terra pintada sobre o relevo, sem caixas), um riacho que nasce
+## num laguinho e desce até o mar ao norte (a leste da base do exército), com margens de terra e água
+## na altura do joelho (correnteza empurra), pontes de madeira retas e elevadas onde as trilhas cruzam
+## (a trilha termina nas cabeceiras), pinheiros e pedras nas encostas e o mirante no alto
 var stream_pts: Array = []
+var _stream_s: Array = []        # amostras do riacho: [ponto, direção, meia-largura]
+const STREAM_WATER := 0.62       # altura da água acima do leito
 func _serra() -> void:
 	var paths := [[Vector3(-140, 0, 306), Vector3(-120, 0, 345), Vector3(-150, 0, 372), Vector3(-165, 0, 385)],
 		[Vector3(-60, 0, 306), Vector3(-75, 0, 395), Vector3(-80, 0, 418)],
-		[Vector3(-72, 0, 362), Vector3(-104, 0, 360), Vector3(-128, 0, 352)],          # trilha que liga as duas (cruza o riacho)
-		[Vector3(-150, 0, 372), Vector3(-130, 0, 405), Vector3(-96, 0, 428)]]          # trilha da beira-mar (cruza o riacho)
-	for pth in paths:
-		_dirt_path(pth, 4.5)
-	# riacho: nascente num laguinho entre os morros, desce pelo vale até o mar (norte)
-	stream_pts = [Vector3(-103, 0, 330), Vector3(-104, 0, 352), Vector3(-107, 0, 378), Vector3(-111, 0, 400), Vector3(-116, 0, 418), Vector3(-121, 0, 436), Vector3(-123, 0, 447)]
-	var wst := SurfaceTool.new()
-	wst.begin(Mesh.PRIMITIVE_TRIANGLES)
-	wst.set_normal(Vector3.UP)
-	for i in stream_pts.size() - 1:
-		var a: Vector3 = stream_pts[i]
-		var b: Vector3 = stream_pts[i + 1]
-		var d := (b - a)
-		d.y = 0
-		var side := Vector3(-d.z, 0, d.x).normalized()
-		var steps := int(d.length() / 3.0) + 1
-		for k in steps:
-			var p0 := a.lerp(b, float(k) / steps)
-			var p1 := a.lerp(b, float(k + 1) / steps)
-			var w0 := 2.2 + sin(p0.z * 0.3) * 0.5
-			var w1 := 2.2 + sin(p1.z * 0.3) * 0.5
-			var y0 := hill_h(p0.x, p0.z) + 0.06
-			var y1 := hill_h(p1.x, p1.z) + 0.06
-			var q := [Vector3(p0.x, y0, p0.z) - side * w0, Vector3(p0.x, y0, p0.z) + side * w0, Vector3(p1.x, y1, p1.z) + side * w1, Vector3(p1.x, y1, p1.z) - side * w1]
-			for idx in [0, 2, 1, 0, 3, 2]:
-				wst.set_uv(Vector2(q[idx].x, q[idx].z) * 0.15)
-				wst.add_vertex(q[idx])
-			# pedrinhas nas margens
-			if k % 2 == 0:
-				for sg in [-1.0, 1.0]:
-					var rp: Vector3 = Vector3(p0.x, y0, p0.z) + side * sg * (w0 + 0.5)
-					_boxr(Vector3(0.7, 0.35, 0.6), Transform3D(Basis(Vector3.UP, p0.z * 0.7), rp), M.rock(), false)
-	var wm := MeshInstance3D.new()
-	wm.mesh = wst.commit()
-	var wmat := StandardMaterial3D.new()
-	wmat.albedo_color = Color(0.2, 0.42, 0.55, 0.85)
-	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wmat.roughness = 0.08
-	wmat.metallic_specular = 0.9
-	wm.material_override = wmat
-	wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(wm)
-	# nascente: laguinho com pedras em volta
-	var src: Vector3 = stream_pts[0]
-	_box(Vector3(9.0, 0.04, 7.0), src + Vector3(0, 0.07, -2.0), wmat, false)
-	for k in 10:
-		var a2 := TAU * k / 10.0
-		_boxr(Vector3(1.1, 0.6, 0.9), Transform3D(Basis(Vector3.UP, a2), src + Vector3(cos(a2) * 5.0, 0.2, -2.0 + sin(a2) * 4.0)), M.rock(), k % 3 == 0)
-	# pontezinhas de madeira onde as trilhas cruzam o riacho (arco baixo, guarda-corpo)
+		[Vector3(-65, 0, 335), Vector3(-104, 0, 345), Vector3(-128, 0, 352)],          # trilha que liga as duas (cruza o riacho)
+		[Vector3(-150, 0, 372), Vector3(-130, 0, 405), Vector3(-96, 0, 428)]]
+	# riacho: do laguinho (−103, 330) para nordeste e depois norte até o mar (longe da base, x < −94)
+	stream_pts = [Vector3(-103, 0, 330), Vector3(-90, 0, 349), Vector3(-72, 0, 366), Vector3(-60, 0, 385), Vector3(-56, 0, 405), Vector3(-57, 0, 425), Vector3(-58, 0, 449)]
+	# cruzamentos trilha × riacho (ponte)
+	var crossings: Array = []
 	for pth in paths:
 		for i in pth.size() - 1:
 			for j in stream_pts.size() - 1:
@@ -2186,7 +2148,12 @@ func _serra() -> void:
 				if ip != null:
 					var dir2: Vector3 = (pth[i + 1] - pth[i])
 					dir2.y = 0
-					_footbridge(Vector3(ip.x, hill_h(ip.x, ip.y), ip.y), dir2.normalized())
+					crossings.append([Vector3(ip.x, 0, ip.y), dir2.normalized()])
+	for pth in paths:
+		_trail(pth, 4.2, crossings)
+	_stream()
+	for cr in crossings:
+		_footbridge(cr[0], cr[1])
 	# pinheiros e pedras nas encostas (longe das trilhas e do riacho)
 	var trng := RandomNumberGenerator.new()
 	trng.seed = 909
@@ -2204,7 +2171,7 @@ func _serra() -> void:
 		var p := Vector3(c.x + cos(a3) * rr, 0, c.y + sin(a3) * rr)
 		if p.z > 436.0 or p.z < 306.0 or p.x < -238.0:
 			continue
-		if _near_lines(p, paths, 4.0) or _near_lines(p, [stream_pts], 5.0) or Vector2(p.x, p.z).distance_to(Vector2(-165, 385)) < 9.0:
+		if _near_lines(p, paths, 4.0) or _near_lines(p, [stream_pts], 7.0) or Vector2(p.x, p.z).distance_to(Vector2(-165, 385)) < 9.0:
 			continue
 		p.y = hill_h(p.x, p.z)
 		var th := trng.randf_range(2.0, 3.2)
@@ -2220,12 +2187,240 @@ func _serra() -> void:
 		var c2: Vector2 = hl2[0]
 		var a4 := trng.randf() * TAU
 		var p2 := Vector3(c2.x + cos(a4) * trng.randf_range(0.2, 0.9) * float(hl2[1]), 0, c2.y + sin(a4) * trng.randf_range(0.2, 0.9) * float(hl2[1]))
-		if p2.z > 436.0 or _near_lines(p2, paths, 3.0):
+		if p2.z > 436.0 or _near_lines(p2, paths, 3.0) or _near_lines(p2, [stream_pts], 6.5):
 			continue
 		p2.y = hill_h(p2.x, p2.z)
 		var rs := trng.randf_range(1.0, 3.2)
 		_boxr(Vector3(rs, rs * 0.65, rs * 0.85), Transform3D(Basis(Vector3.UP, trng.randf() * PI) * Basis(Vector3.RIGHT, trng.randf_range(-0.3, 0.3)), p2 + Vector3(0, rs * 0.15, 0)), M.rock(), rs > 1.8)
 	_lookout(Vector3(-165, hill_h(-165, 385), 385))
+
+## trilha: faixa de terra mais escura colada no relevo (malha fina, sem colisão — o chão/morro é que
+## segura); some perto das pontes (a cabeceira da ponte é o fim da trilha)
+var _trail_mat: StandardMaterial3D
+func _trail(pts: Array, w: float, crossings: Array) -> void:
+	if _trail_mat == null:
+		_trail_mat = M.plain(Color(0.56, 0.44, 0.3), 0.97).duplicate()
+		_trail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n_q := 0
+	for i in pts.size() - 1:
+		var a: Vector3 = pts[i]
+		var b: Vector3 = pts[i + 1]
+		var d := b - a
+		d.y = 0
+		var side := Vector3(-d.z, 0, d.x).normalized()
+		var n := int(d.length() / 1.5) + 1
+		for k in n:
+			var p0 := a.lerp(b, float(k) / n)
+			var p1 := a.lerp(b, float(k + 1) / n)
+			var skip := false
+			for cr in crossings:
+				var cp: Vector3 = cr[0]
+				if Vector2(p0.x - cp.x, p0.z - cp.z).length() < 5.8 or Vector2(p1.x - cp.x, p1.z - cp.z).length() < 5.8:
+					skip = true
+			if skip:
+				continue
+			# bordas um pouco mais estreitas no começo/fim de cada trecho = curva sem "dente"
+			var q := []
+			for v in [p0 - side * w * 0.5, p0 + side * w * 0.5, p1 + side * w * 0.5, p1 - side * w * 0.5]:
+				q.append(Vector3(v.x, hill_h(v.x, v.z) + 0.07, v.z))
+			for idx in [0, 1, 2, 0, 2, 3]:
+				st.set_normal(Vector3.UP)
+				st.set_uv(Vector2(q[idx].x, q[idx].z) * 0.2)
+				st.add_vertex(q[idx])
+			n_q += 1
+		# junta de curva: disco simples no vértice (sem buraco no "cotovelo")
+		if i > 0:
+			var jc: Vector3 = pts[i]
+			var near_b := false
+			for cr in crossings:
+				if Vector2(jc.x - cr[0].x, jc.z - cr[0].z).length() < 6.0:
+					near_b = true
+			if not near_b:
+				for k in 8:
+					var a0 := TAU * k / 8.0
+					var a1 := TAU * (k + 1) / 8.0
+					var r := w * 0.5
+					var v0 := Vector3(jc.x, hill_h(jc.x, jc.z) + 0.075, jc.z)
+					var v1 := Vector3(jc.x + cos(a0) * r, 0, jc.z + sin(a0) * r)
+					var v2 := Vector3(jc.x + cos(a1) * r, 0, jc.z + sin(a1) * r)
+					v1.y = hill_h(v1.x, v1.z) + 0.075
+					v2.y = hill_h(v2.x, v2.z) + 0.075
+					for vv in [v0, v1, v2]:
+						st.set_normal(Vector3.UP)
+						st.set_uv(Vector2(vv.x, vv.z) * 0.2)
+						st.add_vertex(vv)
+		extra_roads.append([a, b, w, Color(0.45, 0.35, 0.24)])
+	if n_q == 0:
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _trail_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+## riacho com margens: leito no chão, barranco de terra dos dois lados (com colisão) e a água na
+## altura do joelho entre eles; laguinho na nascente
+func _stream() -> void:
+	# reamostra a linha a cada 2,5 m com direção suavizada
+	_stream_s.clear()
+	for i in stream_pts.size() - 1:
+		var a: Vector3 = stream_pts[i]
+		var b: Vector3 = stream_pts[i + 1]
+		var n := int(a.distance_to(b) / 2.5) + 1
+		for k in n:
+			_stream_s.append([a.lerp(b, float(k) / n), Vector3.ZERO, 0.0])
+	_stream_s.append([stream_pts[-1], Vector3.ZERO, 0.0])
+	var ns := _stream_s.size()
+	for i in ns:
+		var pa: Vector3 = _stream_s[maxi(0, i - 1)][0]
+		var pb: Vector3 = _stream_s[mini(ns - 1, i + 1)][0]
+		var d := pb - pa
+		d.y = 0
+		_stream_s[i][1] = d.normalized()
+		var pp: Vector3 = _stream_s[i][0]
+		_stream_s[i][2] = 2.3 + sin(pp.z * 0.21 + pp.x * 0.1) * 0.45
+	var bank := SurfaceTool.new()
+	bank.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bed := SurfaceTool.new()
+	bed.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wst := SurfaceTool.new()
+	wst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var grass_c := Color(1, 1, 1)
+	var mud_c := Color(0.62, 0.5, 0.36)
+	# perfil do barranco (distância do centro, altura, cor): do leito para fora
+	for i in ns - 1:
+		var s0: Array = _stream_s[i]
+		var s1: Array = _stream_s[i + 1]
+		var rows := []
+		for s in [s0, s1]:
+			var c: Vector3 = s[0]
+			var sd := Vector3(-s[1].z, 0, s[1].x)
+			var w: float = s[2]
+			var gy := hill_h(c.x, c.z)
+			var row := {}
+			for side in [-1.0, 1.0]:
+				var prof := [[w - 0.35, -0.02, mud_c], [w + 0.3, 0.92, mud_c], [w + 0.65, 0.95, grass_c], [w + 2.1, -0.04, grass_c]]
+				var pts2 := []
+				for pr in prof:
+					var v: Vector3 = c + sd * side * float(pr[0])
+					v.y = maxf(gy, hill_h(v.x, v.z)) + float(pr[1])
+					pts2.append([v, pr[2]])
+				row[side] = pts2
+			row["c"] = c
+			row["sd"] = sd
+			row["w"] = w
+			row["gy"] = gy
+			rows.append(row)
+		for side in [-1.0, 1.0]:
+			for k in 3:
+				var q := [rows[0][side][k], rows[0][side][k + 1], rows[1][side][k + 1], rows[1][side][k]]
+				for idx in [0, 1, 2, 0, 2, 3]:
+					bank.set_color(q[idx][1])
+					bank.set_uv(Vector2(q[idx][0].x, q[idx][0].z) * 0.1)
+					bank.add_vertex(q[idx][0])
+		# leito (lama/pedrisco) e água
+		var b0 := []
+		var w0 := []
+		for r in rows:
+			var c2: Vector3 = r.c
+			var sd2: Vector3 = r.sd
+			var ww: float = r.w
+			b0.append([c2 - sd2 * (ww - 0.2) + Vector3(0, r.gy + 0.015, 0), c2 + sd2 * (ww - 0.2) + Vector3(0, r.gy + 0.015, 0)])
+			w0.append([c2 - sd2 * (ww + 0.25) + Vector3(0, r.gy + STREAM_WATER, 0), c2 + sd2 * (ww + 0.25) + Vector3(0, r.gy + STREAM_WATER, 0)])
+		for arr in [[bed, b0], [wst, w0]]:
+			var tool: SurfaceTool = arr[0]
+			var e: Array = arr[1]
+			var q2 := [e[0][0], e[0][1], e[1][1], e[1][0]]
+			for idx in [0, 1, 2, 0, 2, 3]:
+				tool.set_normal(Vector3.UP)
+				tool.set_uv(Vector2(q2[idx].x, q2[idx].z) * 0.15)
+				tool.add_vertex(q2[idx])
+		# pedrinhas no leito e na beira
+		if i % 3 == 0:
+			var rp: Vector3 = rows[0].c + rows[0].sd * (0.6 if i % 2 == 0 else -0.9) + Vector3(0, rows[0].gy + 0.12, 0)
+			_boxr(Vector3(0.6, 0.3, 0.5), Transform3D(Basis(Vector3.UP, rp.z * 0.7), rp), M.rock(), false)
+	bank.generate_normals()
+	var bmesh := bank.commit()
+	var bmi := MeshInstance3D.new()
+	bmi.mesh = bmesh
+	var bmat: StandardMaterial3D = M.grass().duplicate()
+	bmat.vertex_color_use_as_albedo = true
+	bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bmi.material_override = bmat
+	add_child(bmi)
+	var bcs := CollisionShape3D.new()
+	var btri: ConcavePolygonShape3D = bmesh.create_trimesh_shape()
+	btri.backface_collision = true
+	bcs.shape = btri
+	body.add_child(bcs)
+	var bedm := MeshInstance3D.new()
+	bedm.mesh = bed.commit()
+	var bedmat := M.plain(Color(0.33, 0.28, 0.2), 0.95).duplicate()
+	bedmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bedm.material_override = bedmat
+	bedm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bedm)
+	var wm := MeshInstance3D.new()
+	wm.mesh = wst.commit()
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(0.22, 0.45, 0.55, 0.78)
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.roughness = 0.06
+	wmat.metallic_specular = 0.9
+	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	wm.material_override = wmat
+	wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wm)
+	# laguinho da nascente: água no mesmo nível, cercado de pedras (o riacho sai pelo lado do vale)
+	var src: Vector3 = stream_pts[0] - (_stream_s[0][1] as Vector3) * 3.0
+	var pond := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 4.6
+	cm.bottom_radius = 4.6
+	cm.height = 0.05
+	cm.radial_segments = 20
+	pond.mesh = cm
+	pond.material_override = wmat
+	pond.position = src + Vector3(0, hill_h(src.x, src.z) + STREAM_WATER, 0)
+	add_child(pond)
+	var pbed := MeshInstance3D.new()
+	var cm2 := CylinderMesh.new()
+	cm2.top_radius = 4.7
+	cm2.bottom_radius = 4.7
+	cm2.height = 0.03
+	cm2.radial_segments = 20
+	pbed.mesh = cm2
+	pbed.material_override = bedmat
+	pbed.position = src + Vector3(0, hill_h(src.x, src.z) + 0.02, 0)
+	add_child(pbed)
+	var outa: float = atan2((_stream_s[0][1] as Vector3).z, (_stream_s[0][1] as Vector3).x)
+	for k in 16:
+		var a2 := TAU * k / 16.0
+		if absf(wrapf(a2 - outa, -PI, PI)) < 0.45:
+			continue          # saída do riacho
+		var rp2 := src + Vector3(cos(a2) * 5.1, 0.0, sin(a2) * 5.1)
+		rp2.y = hill_h(rp2.x, rp2.z) + 0.35
+		_boxr(Vector3(1.6, 1.05, 1.2), Transform3D(Basis(Vector3.UP, a2), rp2), M.rock(), true)
+
+## correnteza: devolve a velocidade da água (m/s) no ponto, ou ZERO fora do riacho
+func stream_flow(p: Vector3) -> Vector3:
+	if _stream_s.is_empty() or p.z < 300.0 or p.x > -20.0 or p.x < -130.0:
+		return Vector3.ZERO
+	var best := 1e9
+	var bi := -1
+	for i in _stream_s.size():
+		var c: Vector3 = _stream_s[i][0]
+		var dd := Vector2(p.x - c.x, p.z - c.z).length_squared()
+		if dd < best:
+			best = dd
+			bi = i
+	if bi < 0 or sqrt(best) > float(_stream_s[bi][2]) - 0.1:
+		return Vector3.ZERO
+	if p.y > hill_h(p.x, p.z) + STREAM_WATER + 0.4:
+		return Vector3.ZERO      # em cima da ponte
+	return (_stream_s[bi][1] as Vector3) * 1.3
 
 func _near_lines(p: Vector3, lines: Array, r: float) -> bool:
 	for ln in lines:
@@ -2237,20 +2432,62 @@ func _near_lines(p: Vector3, lines: Array, r: float) -> bool:
 				return true
 	return false
 
-## ponte de madeira em arco baixo sobre o riacho
+## caixa entre dois pontos (eixo z do comprimento), largura w e altura h
+func _seg(p0: Vector3, p1: Vector3, w: float, h: float, mat: Material, collide: bool) -> void:
+	var d := p1 - p0
+	if d.length() < 0.01:
+		return
+	_boxr(Vector3(w, h, d.length()), Transform3D(Basis.looking_at(-d.normalized(), Vector3.UP), (p0 + p1) * 0.5), mat, collide)
+
+## ponte de madeira reta sobre o riacho: vão plano acima das margens, rampas até a trilha dos dois
+## lados, longarinas, tábuas, pilares de pedra nas margens e guarda-corpo dos dois lados
 func _footbridge(c: Vector3, dir: Vector3) -> void:
 	var wd := M.wood()
+	var dark := M.plain(Color(0.3, 0.2, 0.12), 0.9)
 	var yaw := atan2(dir.x, dir.z)
 	var b := Basis(Vector3.UP, yaw)
-	for k in 5:
-		var t := (k - 2) / 2.0
-		var lp := Vector3(0, 0.35 + (1.0 - t * t) * 0.45, t * 3.0)
-		var tilt := -t * 0.28
-		_boxr(Vector3(2.6, 0.18, 1.6), Transform3D(b * Basis(Vector3.RIGHT, tilt), c + b * lp), wd, true)
-	for sx in [-1.0, 1.0]:
-		for k in 3:
-			_box(Vector3(0.14, 1.0, 0.14), c + b * Vector3(sx * 1.25, 0.95, (k - 1) * 3.0), wd, false)
-		_boxr(Vector3(0.12, 0.12, 6.6), Transform3D(b, c + b * Vector3(sx * 1.25, 1.45, 0)), wd, false)
+	var half := 3.0          # meio vão plano
+	var reach := 7.0         # até onde vão as rampas
+	var ea := c - dir * reach
+	var eb := c + dir * reach
+	ea.y = hill_h(ea.x, ea.z) + 0.02
+	eb.y = hill_h(eb.x, eb.z) + 0.02
+	var top := maxf(maxf(ea.y, eb.y), hill_h(c.x, c.z)) + 1.45
+	var ma := c - dir * half
+	var mb := c + dir * half
+	ma.y = top
+	mb.y = top
+	var deck := [[ea, ma], [ma, mb], [mb, eb]]
+	var side := b * Vector3(1, 0, 0)
+	for sg in deck:
+		var p0: Vector3 = sg[0]
+		var p1: Vector3 = sg[1]
+		# tablado (colisão) + longarinas escuras embaixo
+		_seg(p0 + Vector3(0, -0.1, 0), p1 + Vector3(0, -0.1, 0), 2.7, 0.14, wd, true)
+		for sx in [-1.0, 1.0]:
+			_seg(p0 + side * sx * 1.2 + Vector3(0, -0.3, 0), p1 + side * sx * 1.2 + Vector3(0, -0.3, 0), 0.18, 0.3, dark, false)
+		# tábuas transversais (frestas)
+		var L := p0.distance_to(p1)
+		var n := int(L / 0.42)
+		var dd := (p1 - p0).normalized()
+		for k in n:
+			var pk := p0.lerp(p1, (k + 0.5) / n)
+			_boxr(Vector3(2.8, 0.05, 0.34), Transform3D(Basis.looking_at(-dd, Vector3.UP), pk + Vector3(0, 0.0, 0)), wd, false)
+		# guarda-corpo: postes e corrimão
+		for sx in [-1.0, 1.0]:
+			var q0: Vector3 = p0 + side * sx * 1.32
+			var q1: Vector3 = p1 + side * sx * 1.32
+			var np := maxi(1, int(L / 1.7))
+			for k in np + 1:
+				var pp := q0.lerp(q1, float(k) / np)
+				_box(Vector3(0.12, 1.0, 0.12), pp + Vector3(0, 0.45, 0), dark, false)
+			_seg(q0 + Vector3(0, 0.95, 0), q1 + Vector3(0, 0.95, 0), 0.1, 0.1, wd, true)
+			_seg(q0 + Vector3(0, 0.5, 0), q1 + Vector3(0, 0.5, 0), 0.06, 0.06, wd, false)
+	# pilares de pedra nas margens (seguram o vão)
+	for m in [ma, mb]:
+		var gy := hill_h(m.x, m.z)
+		var hh: float = m.y - 0.2 - gy + 0.3
+		_boxr(Vector3(3.0, hh, 0.8), Transform3D(b, Vector3(m.x, gy - 0.3 + hh * 0.5, m.z)), M.rock(), true)
 
 ## MIRANTE no alto do morro maior: deque com guarda-corpo, quiosque coberto, bancos, luneta e placa
 func _lookout(top: Vector3) -> void:
@@ -2325,11 +2562,30 @@ func _expressway() -> void:
 		for sx in [-1.0, 1.0]:
 			_boxr(Vector3(0.3, 1.0, dir.length()), xf * Transform3D(Basis(), Vector3(sx * (w * 0.5 - 0.15), 0.8, 0)), conc, true)
 	_road(Vector3(x, 0, -284.0), Vector3(x, 0, -324.0), 12.0)
+	_road(Vector3(x, 0, 284.0), Vector3(x, 0, 296.0), 12.0)       # pé da rampa norte → rua de casas (esquerda/direita)
 	# placas
 	for sg in [-1.0, 1.0]:
 		_sign("VIA EXPRESSA", Vector3(x + 7.5, 4.2, (232.0 if sg > 0 else -232.0) + sg * 30.0), 0.0 if sg < 0 else PI, Color(0.2, 0.9, 0.4), 120)
 	# GPS: a via só se liga às ruas nas pontas (passa por cima dos cruzamentos)
 	extra_roads.append([Vector3(x, 0, -284.0), Vector3(x, 0, 284.0), 10.0, Color(0.5, 0.5, 0.52), true])
+
+## altura da pista da via expressa / do túnel no ponto (0 fora delas) — usada no spawn dos carros
+## (no carregamento a física ainda não enxerga o tabuleiro recém-criado)
+func road_y(p: Vector3) -> float:
+	if absf(p.x - EXP_X) < 7.0:
+		var az := absf(p.z)
+		if az <= 224.0:
+			return EXP_H + 0.06
+		if az < 284.0:
+			return lerpf(EXP_H, 0.12, (az - 224.0) / 60.0)
+	if absf(p.x - TUN_X) < 7.0:
+		if p.z < TUN_N0 and p.z > TUN_S1:
+			return -TUN_D + 0.05
+		if p.z >= TUN_N0 and p.z < TUN_N1:
+			return lerpf(-TUN_D, 0.02, (p.z - TUN_N0) / (TUN_N1 - TUN_N0))
+		if p.z <= TUN_S1 and p.z > TUN_S0:
+			return lerpf(-TUN_D, 0.02, (TUN_S1 - p.z) / (TUN_S1 - TUN_S0))
+	return 0.0
 
 ## TÚNEL norte–sul por baixo da cidade: bocas com rampa nas duas pontas (norte nas ruas de casas,
 ## sul perto da avenida do sul), paredes, teto com luzes, faixas; o chão do mundo tem um corte só
@@ -2356,7 +2612,8 @@ func _tunnel() -> void:
 		zl += 9.0
 	# paredes do túnel e das bocas (do piso até a rua)
 	for sx in [-1.0, 1.0]:
-		_box(Vector3(0.6, d + 0.6, TUN_N1 - TUN_S0), Vector3(x + sx * (w * 0.5 + 0.3), -d * 0.5 + 0.3, (TUN_N1 + TUN_S0) * 0.5), conc, true)
+		# topo rente ao chão (antes saía 0,6 m acima em todo o comprimento = "lombada" atravessando as ruas)
+		_box(Vector3(0.6, d - 0.02, TUN_N1 - TUN_S0), Vector3(x + sx * (w * 0.5 + 0.3), -d * 0.5 - 0.02, (TUN_N1 + TUN_S0) * 0.5), conc, true)
 		# faixa amarela de segurança na parede
 		_box(Vector3(0.05, 0.3, L), Vector3(x + sx * (w * 0.5 - 0.02), -d + 0.8, (TUN_N0 + TUN_S1) * 0.5), M.plain(Color(0.95, 0.75, 0.1), 0.6), false)
 	# rampas das bocas

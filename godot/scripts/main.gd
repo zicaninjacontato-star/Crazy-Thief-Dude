@@ -3622,7 +3622,16 @@ func _test9(v: String) -> void:
 			player.global_position = city.station.door + Vector3(0, 0, -8)
 	if v in ["v_islet", "v_north", "v_kiosk", "v_east"] and frames % 120 == 0:
 		print("RTE ", frames, " cars=", route_cars.map(func(r): return r.car.global_position.snapped(Vector3.ONE) if is_instance_valid(r.car) else "x"), " animals=", islets.alive_animals().size(), " chests=", islets.chests.size(), " land=", world2.land_rects().size())
-	if v == "v_tunin" and frames % 60 == 0:
+	if v == "v_exp2" and frames % 60 == 0 and OS.get_environment("STK") != "":
+		for rc in route_cars:
+			var c = rc.car
+			if is_instance_valid(c) and c.global_position.y > 5.0 and c.linear_velocity.length() < 3.0:
+				var fw: Vector3 = c.global_transform.basis.z
+				var q := PhysicsRayQueryParameters3D.create(c.global_position + Vector3(0, 0.3, 0), c.global_position + Vector3(0, 0.3, 0) + fw * 6.0)
+				q.exclude = [c.get_rid()]
+				var h := get_world_3d().direct_space_state.intersect_ray(q)
+				print("STK ", c.global_position.snapped(Vector3(0.1, 0.1, 0.1)), " thr=", c.throttle, " brk=", c.brake_in, " i=", rc.i, " dir=", rc.dir, " hit=", h.get("collider"), " at ", h.get("position"))
+	if v in ["v_tunin", "v_exp2"] and frames % 60 == 0:
 		print("RTE ", frames, " ", route_cars.map(func(rc): return [rc.car.global_position.snapped(Vector3.ONE), snappedf(rc.car.linear_velocity.length(), 0.1)] if is_instance_valid(rc.car) else "x"))
 	if v in ["v_cave", "v_cave2"]:
 		# dentro da caverna da 1ª ilhota (v_cave) e olhando a boca de fora (v_cave2)
@@ -3653,6 +3662,29 @@ func _test9(v: String) -> void:
 			player.velocity = Vector3.ZERO
 			cam_yaw = sp[1]
 			cam_pitch = sp[2]
+	if v == "v_look":
+		# câmera livre: POS=x,z  TGT=x,z  PITCH=  (HUP= altura extra)  WALK=1 anda para o alvo
+		if frames > 3:
+			var ps := OS.get_environment("POS").split(",")
+			var ts := OS.get_environment("TGT").split(",")
+			var pp := Vector3(float(ps[0]), 0, float(ps[1]))
+			var tt := Vector3(float(ts[0]), 0, float(ts[1]))
+			if OS.get_environment("WALK") == "" or frames < 8:
+				pp.y = maxf(city.hill_h(pp.x, pp.z), 0.0) + 0.6 + float(OS.get_environment("HUP"))
+				player.global_position = pp
+				player.velocity = Vector3.ZERO
+			else:
+				hud.joy = Vector2(0, -0.45) if frames < int(OS.get_environment("WSTOP") if OS.get_environment("WSTOP") != "" else "9999") else Vector2.ZERO
+				if frames % 10 == 0:
+					print("WLK ", frames, " pos=", player.global_position.snapped(Vector3(0.1, 0.1, 0.1)), " stream=", player.in_stream, " flow=", city.stream_flow(player.global_position).snapped(Vector3(0.1, 0.1, 0.1)))
+			if OS.get_environment("CAM") != "":
+				var cs := OS.get_environment("CAM").split(",")
+				cine_cam = true
+				cam.global_position = Vector3(float(cs[0]), float(cs[1]), float(cs[2]))
+				cam.look_at(Vector3(tt.x, float(OS.get_environment("TY")), tt.z))
+			var to := tt - pp
+			cam_yaw = atan2(to.x, to.z) + PI
+			cam_pitch = float(OS.get_environment("PITCH")) if OS.get_environment("PITCH") != "" else 0.2
 	if v == "copexit":
 		if frames == 6:
 			wanted = 2
@@ -5602,6 +5634,8 @@ func _surface() -> String:
 	var p: Vector3 = player.global_position
 	if interior != "":
 		return "road"
+	if player.in_stream:
+		return "water"
 	if world2.is_water(p.x, p.z):
 		return "water" if p.y < world2.WATER_Y - 0.1 else "wood"
 	if p.y < world2.WATER_Y - 0.25 and world2.sea_dist(p.x, p.z) > -10.0:
@@ -5685,7 +5719,7 @@ func _spawn_population(first := true) -> void:
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
 const BRIDGE_ROUTES := [
 	[Vector3(130, 0, -400), Vector3(210, 0, -400), Vector3(210, 0, -530), Vector3(296, 0, -530)],
-	[Vector3(96, 0, 296), Vector3(96, 0, 290), Vector3(96, 0, -290), Vector3(96, 0, -324)],        # via expressa
+	[Vector3(96, 0, 296), Vector3(96, 0, 286), Vector3(96, 0, -286), Vector3(96, 0, -324)],        # via expressa
 	[Vector3(-128, 0, 296), Vector3(-128, 0, 292), Vector3(-128, 0, -296), Vector3(-128, 0, -324)]]    # túnel
 var route_cars: Array = []
 func _spawn_bridge_traffic() -> void:
@@ -5694,16 +5728,18 @@ func _spawn_bridge_traffic() -> void:
 	var kinds := ["sedan", "hatch", "suv", "pickup", "van"]
 	for ri in BRIDGE_ROUTES.size():
 		var rt: Array = BRIDGE_ROUTES[ri]
-		for k in (3 if ri == 0 else 2):
-			var i: int = 1 + (k * 2) % (rt.size() - 1)
+		# via expressa e túnel: 6 carros espalhados pelo trecho longo, nos dois sentidos
+		var long := ri > 0
+		for k in (3 if ri == 0 else 6):
+			var i: int = (2 if long else 1 + (k * 2) % (rt.size() - 1))
 			var dirn: int = 1 if k % 2 == 0 else -1
+			if long and dirn < 0:
+				i = 2
 			var a: Vector3 = rt[i - 1] if dirn > 0 else rt[i]
 			var b: Vector3 = rt[i] if dirn > 0 else rt[i - 1]
 			var d: Vector3 = (b - a).normalized()
-			var pos: Vector3 = a.lerp(b, 0.3) + Vector3(-d.z, 0, d.x) * 2.6
-			pos.y = ground_at(pos, [], 14.0) + 0.7          # em cima do tabuleiro se cair na ponte/via expressa
-			if absf(pos.x - city.TUN_X) < 8.0 and pos.z < city.TUN_N0 and pos.z > city.TUN_S1:
-				pos.y = -city.TUN_D + 0.7          # dentro do túnel
+			var pos: Vector3 = a.lerp(b, (0.1 + 0.8 * float(k) / 5.0) if long else 0.3) + Vector3(-d.z, 0, d.x) * 2.6
+			pos.y = (city.road_y(pos) if long else ground_at(pos, [], 14.0)) + 0.8     # tabuleiro da via expressa / piso do túnel
 			var c = _spawn_car(pos, atan2(d.x, d.z), cols[(ri * 3 + k) % cols.size()], false, kinds[(ri * 2 + k) % kinds.size()])
 			traffic_sys._driver({"car": c})
 			route_cars.append({"car": c, "rt": rt, "i": i if dirn > 0 else i - 1, "dir": dirn})
@@ -5726,8 +5762,38 @@ func _route_traffic_tick() -> void:
 		if Vector2(c.global_position.x - tgt.x, c.global_position.z - tgt.z).length() < 7.0:
 			var ni: int = i + rc.dir
 			if ni < 0 or ni >= rt.size():
-				rc.dir = -rc.dir          # fim da rota: faz o retorno e volta
-				ni = i + rc.dir
+				# fim da rota: fora da vista o carro reaparece no outro extremo, no mesmo sentido (o retorno
+				# numa rua de 12 m travava nas calçadas/cercas); visto, espera parado no acostamento
+				if police.hidden_from_player(c.global_position) or c.global_position.distance_to(pp) > 150.0:
+					var st_i: int = 0 if rc.dir > 0 else rt.size() - 1
+					var nx_i: int = st_i + rc.dir
+					var dd: Vector3 = (rt[nx_i] - rt[st_i]).normalized()
+					var sp: Vector3 = rt[st_i] + Vector3(-dd.z, 0, dd.x) * 2.6
+					# vaga de chegada livre (até 3 posições ao longo da faixa)
+					var busy := true
+					var base_sp := sp
+					var along := 0.0
+					for kk in 3:
+						along = 6.0 + kk * 14.0
+						sp = base_sp + dd * along
+						busy = false
+						for o in route_cars:
+							if is_instance_valid(o.car) and o.car != c and Vector2(o.car.global_position.x - sp.x, o.car.global_position.z - sp.z).length() < 10.0:
+								busy = true
+						if not busy:
+							break
+					if not busy and (police.hidden_from_player(sp) or sp.distance_to(pp) > 150.0):
+						sp.y = maxf(city.road_y(sp), ground_at(sp, [c], 3.0)) + 0.8
+						c.global_transform = Transform3D(Basis(Vector3.UP, atan2(dd.x, dd.z)), sp)
+						c.linear_velocity = Vector3.ZERO
+						c.angular_velocity = Vector3.ZERO
+						rc.i = nx_i
+						if along > rt[st_i].distance_to(rt[nx_i]) - 5.0:
+							rc.i = clampi(nx_i + rc.dir, 0, rt.size() - 1)       # já passou do 1º ponto
+						continue
+				c.throttle = 0.0
+				c.brake_in = 1.0
+				continue
 			rc.i = ni
 			continue
 		var ni2: int = clampi(i + rc.dir, 0, rt.size() - 1)

@@ -14,6 +14,7 @@ var gravity := 18.0
 var jump_v := 6.2
 var vehicle: Node = null
 var swimming := false
+var in_stream := false      # andando dentro do riacho (som de água nos passos)
 var world2: Node = null
 var aim_yaw := NAN          # mira: corpo virado para onde a câmera olha
 var diving := false         # segurando MERGULHAR (botão PULO na água)
@@ -119,8 +120,19 @@ func _physics_process(dt: float) -> void:
 	body.swimming = swimming     # todo quadro (o corpo pode ter sido recriado na água)
 	if swimming:
 		target_speed = lerpf(0.0, 5.0 if sprint else 3.3, mag)
+	# riacho da serra: água no joelho (anda mais devagar) e a correnteza empurra rio abaixo
+	var cur := Vector3.ZERO
+	if not swimming and is_on_floor():
+		var sc := get_tree().current_scene
+		var cty = sc.get("city") if sc else null
+		if cty and cty.has_method("stream_flow"):
+			cur = cty.stream_flow(global_position)
+			if cur != Vector3.ZERO:
+				target_speed *= 0.6
+	in_stream = cur != Vector3.ZERO
 	var hv := Vector3(velocity.x, 0, velocity.z)
 	var tv := want.normalized() * target_speed if mag > 0.05 else Vector3.ZERO
+	tv += cur
 	hv = hv.move_toward(tv, accel * dt * (1.6 if tv == Vector3.ZERO else 1.0))
 	velocity.x = hv.x
 	velocity.z = hv.z
