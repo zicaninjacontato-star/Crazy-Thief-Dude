@@ -61,7 +61,8 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 
 ## 2. Som e vida
 
-- **Etapa 2a FEITA**: rádio nos carros (5 estações com músicas geradas, locutor e legendas) e música dinâmica (perseguição/praia). Próxima: 2b = falas dos NPCs + rádio da polícia.
+- **Etapa 2a FEITA**: rádio nos carros (5 estações com músicas geradas, locutor e legendas) e música dinâmica (perseguição/praia). 
+- **Etapa 2b FEITA**: falas dos NPCs com balão (xingar, socorro, mãos para cima, ligação, roubo de carro, batida, testemunha, comentários da roupa) e rádio da polícia com legenda. **Item 2 concluído** (música dinâmica a pé foi retirada a pedido do usuário).
 
 - **Rádio nos carros**: estações e locutor gerado.
 - Mais **falas de NPCs** (xingar, pedir socorro, comentar a roupa) e **rádio da polícia** ("suspeito indo para o norte").

@@ -99,6 +99,8 @@ func knock(vel: Vector3, dmg: float) -> void:
 		return
 	knocked = 3.2
 	flee = 0.0
+	var _vo = get_tree().current_scene.get("voices")
+	if _vo: _vo.say(self, "angry", 0.6)
 	_fall_y = global_position.y       # se cair de um prédio durante a derrubada, a queda conta
 	body.rag_alive = true
 	body.ragdoll(vel + Vector3(0, 1.5, 0), null, false)
@@ -187,6 +189,8 @@ func damage(amount: float, dir: Vector3, gore: bool, src: PhysicsBody3D = null, 
 ## testemunha: liga para a polícia enquanto se afasta (se morrer antes, ninguém avisa)
 func start_call(t: float) -> void:
 	_end_mode()
+	var _vo = get_tree().current_scene.get("voices")
+	if _vo: _vo.say(self, "call", 0.8)
 	mode = "call"
 	mode_t = t
 	body.arm_pose = "phone"
@@ -203,6 +207,9 @@ func scare() -> void:
 		return
 	if not down and mode != "hostage" and mode != "handsup" and mode != "clerk" and mode != "call":
 		_end_mode()
+		if flee <= 0.0:
+			var _vo = get_tree().current_scene.get("voices")
+			if _vo: _vo.say(self, "scared", 0.35)
 		flee = 6.0
 
 # ---------------------------------------------------------------- gravidade (telhados, andares)
@@ -333,6 +340,8 @@ func _end_mode() -> void:
 
 func start_brawl() -> void:
 	_end_mode()
+	var _vo = get_tree().current_scene.get("voices")
+	if _vo: _vo.say(self, "brawl", 0.8)
 	mode = "brawl"
 	mode_t = 25.0
 	flee = 0.0
@@ -356,6 +365,7 @@ func react_aim() -> void:
 	if r < 0.32:
 		flee = 10.0
 		main.audio.play("scream", global_position, -6.0)
+		if main.get("voices"): main.voices.say(self, "scared", 0.7)
 	elif r < 0.52:
 		mode = "call"
 		mode_t = 3.5
@@ -368,6 +378,7 @@ func react_aim() -> void:
 		mode_t = 6.0
 		body.arm_pose = "handsup"
 		flee = 0.0
+		if main.get("voices"): main.voices.say(self, "handsup")
 
 func _mode_tick(dt: float) -> void:
 	var main := get_tree().current_scene

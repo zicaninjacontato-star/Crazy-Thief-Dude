@@ -85,6 +85,7 @@ var quality := 1
 var daynight: Node
 var weather: Node3D
 var music: Node
+var voices: Node
 var police: Node
 var world2: Node3D
 var missions: Node
@@ -215,6 +216,9 @@ func _ready() -> void:
 	add_child(phone)
 	hud.phone_pressed.connect(func(): phone.open_home())
 	hud.reload_pressed.connect(func(): combat.reload())
+	voices = preload("res://scripts/voices.gd").new()
+	add_child(voices)
+	voices.setup(self)
 	music = preload("res://scripts/music.gd").new()
 	add_child(music)
 	music.setup(self)
@@ -640,6 +644,8 @@ func _on_ped_died(p) -> void:
 		elif r < 0.3 and q.mode == "" and witness == null:
 			q.start_call(4.0)
 		else:
+			if voices and r > 0.75:
+				voices.say(q, "witness")
 			q.scare()
 
 func _block_loop(i: int, j: int, k: int) -> Array:
@@ -787,6 +793,8 @@ func _windshield_npc(c) -> void:
 ## carro, te perseguir — ou o carro quebra e fica parado
 func _crash_reaction(c, dv: float) -> void:
 	c.set_meta("crash_react", true)
+	if voices and dv < 17.0:
+		voices.say(c, "crash", 0.75)
 	var r := rng.randf()
 	if dv > 17.0 and r < 0.6:
 		traffic_sys.kill_driver(c)              # morreu na batida
@@ -3886,6 +3894,33 @@ func _test9(v: String) -> void:
 				music.next_station()
 		if frames % 20 == 0:
 			print("RAD ", frames, " veh=", player.vehicle != null, " st=", music.station, " cur=", music._cur_key, " tracks=", music.tracks.keys(), " btn=", hud.buttons.has("radio"), " playing=", music._pa.playing)
+	if v == "talk":
+		# 2b: balões de fala + rádio da polícia
+		if frames == 4:
+			player.global_position = Vector3(0, 0.3, -32)
+			cam_yaw = 0.0
+			cam_pitch = -0.1
+			var base: Vector3 = road_snap(player.global_position)
+			for i in 3:
+				var pd := Ped.new()
+				var pth := [base + Vector3(-3.0 + i * 3.0, 0, -5.0), base + Vector3(-3.0 + i * 3.0, 0, -5.1)]
+				var r2 := RandomNumberGenerator.new()
+				r2.seed = 70 + i
+				pd.setup(pth, 0, r2)
+				add_child(pd)
+				pd.global_position = pth[0]
+				pd.set_physics_process(false)
+				pd.set_process(false)
+				set_meta("tp%d" % i, pd)
+		if frames == 8:
+			voices.say(get_meta("tp0"), "angry")
+			voices.say(get_meta("tp1"), "scared")
+			voices.say(get_meta("tp2"), "glasses")
+			wanted = 2
+			police.on_crime()
+			police.knows = true
+		if frames % 10 == 0:
+			print("TLK ", frames, " clips=", voices.clips.size(), " bubbles=", voices._bubbles.size(), " radio='", voices._radio_msg, "' show=", snappedf(voices._radio_show, 0.1))
 	if v == "walkanim":
 		if frames == 4:
 			cam_yaw = PI * 0.5

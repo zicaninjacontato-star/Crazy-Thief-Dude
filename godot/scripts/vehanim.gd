@@ -269,6 +269,7 @@ func _begin_pull() -> void:
 	_drv_to.y = main.player.global_position.y
 	h.rotation.y = atan2(out.x, out.z)
 	main.audio.play("scream", h.global_position, -4.0)
+	if main.get("voices"): main.voices.say(h, "carjack")
 	_go("pull", 1.0)
 
 ## motorista retirado: cai no chão (vivo foge depois; morto vira corpo)
