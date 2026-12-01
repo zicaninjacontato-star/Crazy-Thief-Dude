@@ -3619,14 +3619,34 @@ func _test9(v: String) -> void:
 			player.global_position = city.station.door + Vector3(0, 0, -8)
 	if v in ["v_islet", "v_north", "v_kiosk", "v_east"] and frames % 120 == 0:
 		print("RTE ", frames, " cars=", route_cars.map(func(r): return r.car.global_position.snapped(Vector3.ONE) if is_instance_valid(r.car) else "x"), " animals=", islets.alive_animals().size(), " chests=", islets.chests.size(), " land=", world2.land_rects().size())
-	if v in ["v_bridge", "v_viaduct", "v_hills", "v_houses", "v_build", "v_cliff", "v_avenue", "v_island", "v_islet", "v_north", "v_kiosk", "v_east"]:
-		var spots := {"v_bridge": [Vector3(196, 0.5, -400), PI + 0.15, 0.2], "v_viaduct": [Vector3(-20, 0.5, -350), PI * 0.5 - 0.6, 0.25], "v_hills": [Vector3(-110, 0.5, 300), PI + 0.5, 0.25],
+	if v == "v_tunin" and frames % 60 == 0:
+		print("RTE ", frames, " ", route_cars.map(func(rc): return [rc.car.global_position.snapped(Vector3.ONE), snappedf(rc.car.linear_velocity.length(), 0.1)] if is_instance_valid(rc.car) else "x"))
+	if v in ["v_cave", "v_cave2"]:
+		# dentro da caverna da 1ª ilhota (v_cave) e olhando a boca de fora (v_cave2)
+		if frames > 3:
+			var cv: Array = islets.caves[0]
+			var b := Basis(Vector3.UP, float(cv[1]))
+			var cpos: Vector3 = cv[0]
+			if v == "v_cave":
+				player.global_position = cpos + b * Vector3(0, 0.3, -2.5)
+				cam_yaw = float(cv[1])
+				cam_pitch = 0.05
+			else:
+				player.global_position = cpos + b * Vector3(1.5, 0.5, -22.0)
+				player.global_position.y = islets.ground_h(player.global_position.x, player.global_position.z) + 0.5
+				cam_yaw = float(cv[1]) + PI
+				cam_pitch = 0.1
+			player.velocity = Vector3.ZERO
+	if v in ["v_exp", "v_exp2", "v_tun", "v_tunin", "v_serra", "v_mirante", "v_bridge", "v_viaduct", "v_hills", "v_houses", "v_build", "v_cliff", "v_avenue", "v_island", "v_islet", "v_north", "v_kiosk", "v_east"]:
+		var spots := {"v_exp": [Vector3(112, 0.5, 262), 0.35, 0.22], "v_exp2": [Vector3(96, 9.6, 120), 0.0, 0.12], "v_tun": [Vector3(-110, 0.5, 302), 0.5, 0.45], "v_tunin": [Vector3(-125, -6.4, 120), 0.0, 0.05], "v_serra": [Vector3(-94, 0.5, 368), 0.927, 0.25], "v_mirante": [Vector3(-150, 0.5, 375), 2.159, 0.2], "v_bridge": [Vector3(196, 0.5, -400), PI + 0.15, 0.2], "v_viaduct": [Vector3(-20, 0.5, -350), PI * 0.5 - 0.6, 0.25], "v_hills": [Vector3(-110, 0.5, 300), PI + 0.5, 0.25],
 			"v_houses": [Vector3(60, 0.5, 300), PI * 0.5 + 0.4, 0.15], "v_build": [Vector3(40, 0.5, -255), 0.2, 0.3], "v_cliff": [Vector3(-60, 0.4, 475), 0.3, 0.05],
 			"v_avenue": [Vector3(-20, 0.5, 32), PI * 0.5, 0.1], "v_island": [Vector3(210, 4.0, -470), 0.2, 0.3],
 			"v_islet": [Vector3(453, 0.5, -575), PI, 0.15], "v_north": [Vector3(206, 0.5, 392), PI, 0.2], "v_kiosk": [Vector3(276, 1.6, 64), PI, 0.15], "v_east": [Vector3(296, 0.6, -536), -PI * 0.5, 0.15]}
 		if frames > 3:
 			var sp: Array = spots[v]
 			player.global_position = sp[0]
+			if v in ["v_serra", "v_mirante"]:
+				player.global_position.y = city.hill_h(sp[0].x, sp[0].z) + 0.6
 			player.velocity = Vector3.ZERO
 			cam_yaw = sp[1]
 			cam_pitch = sp[2]
@@ -5332,14 +5352,18 @@ func _rg_build() -> void:
 	_rg_segs.clear()
 	var ext: float = city.N * city.CELL * 0.5
 	var segs := []
+	var elev := []        # via elevada / túnel: só se liga às outras ruas nas pontas
 	for r in hud.map_roads:
 		segs.append([Vector2(r, -ext), Vector2(r, ext)])
 		segs.append([Vector2(-ext, r), Vector2(ext, r)])
+		elev.append(false)
+		elev.append(false)
 	for e in city.extra_roads:
 		var ea: Vector3 = e[0]
 		var eb: Vector3 = e[1]
 		if Vector2(ea.x, ea.z).distance_to(Vector2(eb.x, eb.z)) > 2.0:
 			segs.append([Vector2(ea.x, ea.z), Vector2(eb.x, eb.z)])
+			elev.append(e.size() > 4 and e[4] == true)
 	var ts := []
 	for s0 in segs:
 		ts.append([0.0, 1.0])
@@ -5351,6 +5375,8 @@ func _rg_build() -> void:
 			var a2: Vector2 = segs[j][0]
 			var b2: Vector2 = segs[j][1]
 			var ip = Geometry2D.segment_intersects_segment(a1, b1, a2, b2)
+			if elev[i] or elev[j]:
+				ip = null        # passa por cima/por baixo: não é cruzamento
 			if ip != null:
 				var t1: float = (ip - a1).length() / maxf(0.001, (b1 - a1).length())
 				var t2: float = (ip - a2).length() / maxf(0.001, (b2 - a2).length())
@@ -5360,6 +5386,8 @@ func _rg_build() -> void:
 				continue
 			# pontas que quase encostam (estrada que termina na beira de outra rua)
 			for pair in [[i, j], [j, i]]:
+				if elev[pair[0]]:
+					continue          # ninguém entra na via elevada pelo meio (só pelas pontas dela)
 				var sa: Vector2 = segs[pair[0]][0]
 				var sb: Vector2 = segs[pair[0]][1]
 				for te in [0.0, 1.0]:
@@ -5578,7 +5606,9 @@ func _spawn_population(first := true) -> void:
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
 const BRIDGE_ROUTES := [
-	[Vector3(130, 0, -400), Vector3(210, 0, -400), Vector3(210, 0, -530), Vector3(296, 0, -530)]]
+	[Vector3(130, 0, -400), Vector3(210, 0, -400), Vector3(210, 0, -530), Vector3(296, 0, -530)],
+	[Vector3(96, 0, 296), Vector3(96, 0, 290), Vector3(96, 0, -290), Vector3(96, 0, -324)],        # via expressa
+	[Vector3(-128, 0, 296), Vector3(-128, 0, 292), Vector3(-128, 0, -296), Vector3(-128, 0, -324)]]    # túnel
 var route_cars: Array = []
 func _spawn_bridge_traffic() -> void:
 	route_cars.clear()
@@ -5593,7 +5623,9 @@ func _spawn_bridge_traffic() -> void:
 			var b: Vector3 = rt[i] if dirn > 0 else rt[i - 1]
 			var d: Vector3 = (b - a).normalized()
 			var pos: Vector3 = a.lerp(b, 0.3) + Vector3(-d.z, 0, d.x) * 2.6
-			pos.y = ground_at(pos, [], 8.0) + 0.7          # em cima do tabuleiro se cair na ponte
+			pos.y = ground_at(pos, [], 14.0) + 0.7          # em cima do tabuleiro se cair na ponte/via expressa
+			if absf(pos.x - city.TUN_X) < 8.0 and pos.z < city.TUN_N0 and pos.z > city.TUN_S1:
+				pos.y = -city.TUN_D + 0.7          # dentro do túnel
 			var c = _spawn_car(pos, atan2(d.x, d.z), cols[(ri * 3 + k) % cols.size()], false, kinds[(ri * 2 + k) % kinds.size()])
 			traffic_sys._driver({"car": c})
 			route_cars.append({"car": c, "rt": rt, "i": i if dirn > 0 else i - 1, "dir": dirn})

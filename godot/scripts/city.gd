@@ -7,6 +7,17 @@ const M := preload("res://scripts/mats.gd")
 const W2 := preload("res://scripts/world2.gd")
 const N := 7            # quadras por lado
 const CELL := 64.0      # distância entre centros de quadras
+# túnel norte–sul por baixo da cidade (x = TUN_X): bocas a céu aberto entre TUN_N0..TUN_N1 e TUN_S1..TUN_S0
+const TUN_X := -128.0
+const TUN_W := 14.0
+const TUN_D := 7.0             # profundidade do piso
+const TUN_N0 := 232.0          # começo da rampa norte (embaixo)
+const TUN_N1 := 290.0          # boca norte (nível da rua)
+const TUN_S1 := -232.0
+const TUN_S0 := -292.0
+# via expressa elevada norte–sul em cima da rua x = EXP_X
+const EXP_X := 96.0
+const EXP_H := 9.0
 const ROADW := 14.0     # largura do asfalto entre quadras
 const SIDE := 4.0       # largura da calçada
 var BLOCK := CELL - ROADW   # lado da laje da quadra (calçada + lotes)
@@ -226,20 +237,32 @@ func _ground() -> void:
 	add_child(asphalt)
 	# terra só na ilha (cidade + praia) e na península do aeroporto: mar em volta
 	for r in W2.land_rects():
-		var grass := MeshInstance3D.new()
-		var gm := PlaneMesh.new()
-		gm.size = r.size
-		grass.mesh = gm
-		grass.position = Vector3(r.get_center().x, -0.03, r.get_center().y)
-		grass.material_override = M.grass()
-		add_child(grass)
+		# a ilha principal ganha um corte para o túnel (as bocas ficam a céu aberto; no meio, o teto)
+		var pieces: Array = [r]
+		var cols: Array = [Rect2(r.position.x + (4.0 if W2.beach_rect(r) else 0.0) - (4.0 if W2.beach_rect(r) else 0.0), r.position.y, r.size.x + (8.0 if W2.beach_rect(r) else 0.0), r.size.y)]
+		if W2.beach_rect(r):
+			var tx0 := TUN_X - TUN_W * 0.5
+			var tx1 := TUN_X + TUN_W * 0.5
+			pieces = [Rect2(r.position.x, r.position.y, tx0 - r.position.x, r.size.y), Rect2(tx1, r.position.y, r.end.x - tx1, r.size.y),
+				Rect2(tx0, TUN_S1, TUN_W, TUN_N0 - TUN_S1), Rect2(tx0, TUN_N1, TUN_W, r.end.y - TUN_N1), Rect2(tx0, r.position.y, TUN_W, TUN_S0 - r.position.y)]
+			cols = [Rect2(r.position.x, r.position.y, tx0 - r.position.x, r.size.y), Rect2(tx1, r.position.y, r.end.x + 8.0 - tx1, r.size.y),
+				Rect2(tx0, TUN_N1, TUN_W, r.end.y - TUN_N1), Rect2(tx0, r.position.y, TUN_W, TUN_S0 - r.position.y)]
+		for pr in pieces:
+			var grass := MeshInstance3D.new()
+			var gm := PlaneMesh.new()
+			gm.size = (pr as Rect2).size
+			grass.mesh = gm
+			grass.position = Vector3((pr as Rect2).get_center().x, -0.03, (pr as Rect2).get_center().y)
+			grass.material_override = M.grass()
+			add_child(grass)
 		# chão firme só em terra (o leito do mar fica no world2, a −12 m)
-		var cs := CollisionShape3D.new()
-		var bx := BoxShape3D.new()
-		bx.size = Vector3(r.size.x + 8.0, 20.0, r.size.y)
-		cs.shape = bx
-		cs.position = Vector3(r.get_center().x + (4.0 if W2.beach_rect(r) else 0.0), -10.0, r.get_center().y)
-		body.add_child(cs)
+		for cr in cols:
+			var cs := CollisionShape3D.new()
+			var bx := BoxShape3D.new()
+			bx.size = Vector3((cr as Rect2).size.x, 20.0, (cr as Rect2).size.y)
+			cs.shape = bx
+			cs.position = Vector3((cr as Rect2).get_center().x, -10.0, (cr as Rect2).get_center().y)
+			body.add_child(cs)
 
 func _block(cx: float, cz: float) -> void:
 	# laje da calçada (meio-fio de 15 cm)
@@ -375,6 +398,7 @@ func _roof_party(c: Vector2, w: float, d: float, fy: float) -> void:
 	_box(Vector3(2.4 if sd.y != 0 else 0.15, 2.6, 0.15 if sd.y != 0 else 2.4), Vector3(c.x + sd.x * (half.x + 0.08), 1.45, c.y + sd.y * (half.y + 0.08)), M.plain(Color(0.08, 0.08, 0.1), 0.3), false)
 	var lb := Label3D.new()
 	lb.text = "TERRAÇO · POOL PARTY"
+	lb.double_sided = false
 	lb.font_size = 64
 	lb.pixel_size = 0.01
 	lb.modulate = col
@@ -1251,6 +1275,7 @@ func _sign(txt: String, p: Vector3, yaw: float, col := Color(1, 1, 1), sz := 38)
 	var l := Label3D.new()
 	l.text = txt
 	l.font_size = sz
+	l.double_sided = false      # por trás não aparece espelhado
 	l.pixel_size = 0.006
 	l.modulate = col
 	l.outline_size = 6
@@ -1943,7 +1968,9 @@ func hill_h(x: float, z: float) -> float:
 	for hl in hills:
 		var d := Vector2(x, z).distance_to(hl[0])
 		if d < hl[1]:
-			h = maxf(h, hl[2] * (cos(PI * d / hl[1]) + 1.0) * 0.5)
+			# relevo irregular (cristas e vales) em cima da forma de sino
+			var n := 1.0 + 0.16 * sin(x * 0.11 + z * 0.07) * cos(z * 0.09 - x * 0.03) + 0.09 * sin(x * 0.29 - z * 0.23)
+			h = maxf(h, hl[2] * (cos(PI * d / hl[1]) + 1.0) * 0.5 * n)
 	return h
 
 func _road(a: Vector3, b: Vector3, w: float, dirt := false) -> void:
@@ -1977,6 +2004,7 @@ func _dirt_path(pts: Array, w: float) -> void:
 			_boxr(Vector3(w, 0.08, dir.length() + 0.3), xf, mat, false)
 		extra_roads.append([a, b, w, Color(0.45, 0.35, 0.24)])
 
+var _hill_mat: StandardMaterial3D
 func _hill_mesh(c: Vector2, r: float) -> void:
 	var step := 3.0
 	var n := int(r * 2.0 / step) + 1
@@ -1991,13 +2019,24 @@ func _hill_mesh(c: Vector2, r: float) -> void:
 				var pz: float = o.y + v.y * step
 				q.append(Vector3(px, hill_h(px, pz) + 0.01, pz))
 			for k in [0, 1, 2, 0, 2, 3]:      # sentido horário visto de cima (antes as faces olhavam para baixo: morro invisível no celular)
+				var pv: Vector3 = q[k]
+				var nx := hill_h(pv.x - 0.8, pv.z) - hill_h(pv.x + 0.8, pv.z)
+				var nz := hill_h(pv.x, pv.z - 0.8) - hill_h(pv.x, pv.z + 0.8)
+				var steep := 1.0 - Vector3(nx, 1.6, nz).normalized().y
+				# encosta íngreme = pedra; alto = mais seco
+				var col := Color(1, 1, 1).lerp(Color(0.62, 0.58, 0.52), clampf(steep * 3.2, 0.0, 1.0))
+				col = col.lerp(Color(0.85, 0.82, 0.6), clampf((pv.y - 12.0) * 0.06, 0.0, 0.4))
+				st.set_color(col)
 				st.set_uv(Vector2(q[k].x, q[k].z) * 0.1)
 				st.add_vertex(q[k])
 	st.generate_normals()
 	var mesh := st.commit()
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	mi.material_override = M.grass()
+	if _hill_mat == null:
+		_hill_mat = M.grass().duplicate()
+		_hill_mat.vertex_color_use_as_albedo = true
+	mi.material_override = _hill_mat
 	add_child(mi)
 	var cs := CollisionShape3D.new()
 	var tri: ConcavePolygonShape3D = mesh.create_trimesh_shape()
@@ -2017,7 +2056,7 @@ func _districts() -> void:
 		var xx: float = street[1]
 		while xx < street[2]:
 			var near_cross := false
-			for cxr in [-96.0, 96.0, 200.0, 224.0]:
+			for cxr in [-96.0, 96.0, 200.0, 224.0, TUN_X]:
 				if absf(xx - cxr) < 13.0:
 					near_cross = true
 			if not near_cross:
@@ -2043,20 +2082,15 @@ func _districts() -> void:
 	hills = [[Vector2(-165, 385), 62.0, 24.0], [Vector2(-80, 418), 34.0, 11.0], [Vector2(-215, 330), 26.0, 8.0]]
 	for hl in hills:
 		_hill_mesh(hl[0], hl[1])
-	_dirt_path([Vector3(-140, 0, 306), Vector3(-120, 0, 345), Vector3(-150, 0, 372), Vector3(-165, 0, 385)], 5.0)
-	_dirt_path([Vector3(-60, 0, 306), Vector3(-75, 0, 395), Vector3(-80, 0, 418)], 4.0)
-	var top := Vector3(-165, hill_h(-165, 385), 385)
-	_box(Vector3(8.0, 0.3, 8.0), top + Vector3(0, 0.15, 0), M.wood(), true)
-	for sx in [-1.0, 1.0]:
-		_box(Vector3(8.0, 0.9, 0.1), top + Vector3(0, 0.75, 4.0 * sx), M.wood(), true)
-	_box(Vector3(2.0, 0.45, 0.5), top + Vector3(0, 0.5, -2.0), M.wood(), false)
+	_serra()
 	# ---- SUL: rua sob o viaduto, viaduto com rampas, obra, galpões, casas
 	_road(Vector3(-236, 0, -330), Vector3(236, 0, -330), 12.0)
 	for x in [-160.0, 32.0, 210.0]:
 		_road(Vector3(x, 0, -e - 7.0), Vector3(x, 0, -436.0 if x == 210.0 else -330.0), 12.0)
 	_road(Vector3(-200, 0, -400), Vector3(236, 0, -400), 11.0)      # chega até a ponte (acesso pelos dois lados)
 	_road(Vector3(-160, 0, -330), Vector3(-160, 0, -400), 11.0)
-	_viaduct(-150.0, 160.0, -330.0, 8.0)
+	_expressway()
+	_tunnel()
 	_construction(40.0, -282.0, 42.0)
 	_gang_hq(-90.0, -282.0, 42.0, "g", 0.0)
 	_warehouses(150.0, -282.0, 42.0)
@@ -2084,6 +2118,265 @@ func _districts() -> void:
 	for k in 3:
 		var hc := Vector3(isl.position.x + 30.0 + k * 22.0, 0.0, -512.0)
 		_house(Transform3D(Basis(Vector3.UP, PI), hc), 18.0, k == 1)
+
+## SERRA (noroeste): trilhas de terra, um riacho que nasce entre os morros e desce até o mar,
+## pontezinhas de madeira onde as trilhas cruzam o riacho, pinheiros e pedras nas encostas e um
+## mirante de verdade no alto (deque com guarda-corpo, quiosque coberto, bancos e luneta)
+var stream_pts: Array = []
+func _serra() -> void:
+	var paths := [[Vector3(-140, 0, 306), Vector3(-120, 0, 345), Vector3(-150, 0, 372), Vector3(-165, 0, 385)],
+		[Vector3(-60, 0, 306), Vector3(-75, 0, 395), Vector3(-80, 0, 418)],
+		[Vector3(-72, 0, 362), Vector3(-104, 0, 360), Vector3(-128, 0, 352)],          # trilha que liga as duas (cruza o riacho)
+		[Vector3(-150, 0, 372), Vector3(-130, 0, 405), Vector3(-96, 0, 428)]]          # trilha da beira-mar (cruza o riacho)
+	for pth in paths:
+		_dirt_path(pth, 4.5)
+	# riacho: nascente num laguinho entre os morros, desce pelo vale até o mar (norte)
+	stream_pts = [Vector3(-103, 0, 330), Vector3(-104, 0, 352), Vector3(-107, 0, 378), Vector3(-111, 0, 400), Vector3(-116, 0, 418), Vector3(-121, 0, 436), Vector3(-123, 0, 447)]
+	var wst := SurfaceTool.new()
+	wst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	wst.set_normal(Vector3.UP)
+	for i in stream_pts.size() - 1:
+		var a: Vector3 = stream_pts[i]
+		var b: Vector3 = stream_pts[i + 1]
+		var d := (b - a)
+		d.y = 0
+		var side := Vector3(-d.z, 0, d.x).normalized()
+		var steps := int(d.length() / 3.0) + 1
+		for k in steps:
+			var p0 := a.lerp(b, float(k) / steps)
+			var p1 := a.lerp(b, float(k + 1) / steps)
+			var w0 := 2.2 + sin(p0.z * 0.3) * 0.5
+			var w1 := 2.2 + sin(p1.z * 0.3) * 0.5
+			var y0 := hill_h(p0.x, p0.z) + 0.06
+			var y1 := hill_h(p1.x, p1.z) + 0.06
+			var q := [Vector3(p0.x, y0, p0.z) - side * w0, Vector3(p0.x, y0, p0.z) + side * w0, Vector3(p1.x, y1, p1.z) + side * w1, Vector3(p1.x, y1, p1.z) - side * w1]
+			for idx in [0, 2, 1, 0, 3, 2]:
+				wst.set_uv(Vector2(q[idx].x, q[idx].z) * 0.15)
+				wst.add_vertex(q[idx])
+			# pedrinhas nas margens
+			if k % 2 == 0:
+				for sg in [-1.0, 1.0]:
+					var rp: Vector3 = Vector3(p0.x, y0, p0.z) + side * sg * (w0 + 0.5)
+					_boxr(Vector3(0.7, 0.35, 0.6), Transform3D(Basis(Vector3.UP, p0.z * 0.7), rp), M.rock(), false)
+	var wm := MeshInstance3D.new()
+	wm.mesh = wst.commit()
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(0.2, 0.42, 0.55, 0.85)
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.roughness = 0.08
+	wmat.metallic_specular = 0.9
+	wm.material_override = wmat
+	wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wm)
+	# nascente: laguinho com pedras em volta
+	var src: Vector3 = stream_pts[0]
+	_box(Vector3(9.0, 0.04, 7.0), src + Vector3(0, 0.07, -2.0), wmat, false)
+	for k in 10:
+		var a2 := TAU * k / 10.0
+		_boxr(Vector3(1.1, 0.6, 0.9), Transform3D(Basis(Vector3.UP, a2), src + Vector3(cos(a2) * 5.0, 0.2, -2.0 + sin(a2) * 4.0)), M.rock(), k % 3 == 0)
+	# pontezinhas de madeira onde as trilhas cruzam o riacho (arco baixo, guarda-corpo)
+	for pth in paths:
+		for i in pth.size() - 1:
+			for j in stream_pts.size() - 1:
+				var ip = Geometry2D.segment_intersects_segment(Vector2(pth[i].x, pth[i].z), Vector2(pth[i + 1].x, pth[i + 1].z), Vector2(stream_pts[j].x, stream_pts[j].z), Vector2(stream_pts[j + 1].x, stream_pts[j + 1].z))
+				if ip != null:
+					var dir2: Vector3 = (pth[i + 1] - pth[i])
+					dir2.y = 0
+					_footbridge(Vector3(ip.x, hill_h(ip.x, ip.y), ip.y), dir2.normalized())
+	# pinheiros e pedras nas encostas (longe das trilhas e do riacho)
+	var trng := RandomNumberGenerator.new()
+	trng.seed = 909
+	var pine := M.plain(Color(0.13, 0.3, 0.14), 0.9)
+	var pine2 := M.plain(Color(0.17, 0.36, 0.16), 0.9)
+	var bark := M.plain(Color(0.33, 0.22, 0.13), 0.9)
+	var placed := 0
+	var tries := 0
+	while placed < 150 and tries < 900:
+		tries += 1
+		var hl: Array = hills[trng.randi() % mini(3, hills.size())]
+		var c: Vector2 = hl[0]
+		var a3 := trng.randf() * TAU
+		var rr: float = sqrt(trng.randf()) * float(hl[1]) * 0.92
+		var p := Vector3(c.x + cos(a3) * rr, 0, c.y + sin(a3) * rr)
+		if p.z > 436.0 or p.z < 306.0 or p.x < -238.0:
+			continue
+		if _near_lines(p, paths, 4.0) or _near_lines(p, [stream_pts], 5.0) or Vector2(p.x, p.z).distance_to(Vector2(-165, 385)) < 9.0:
+			continue
+		p.y = hill_h(p.x, p.z)
+		var th := trng.randf_range(2.0, 3.2)
+		var sc := trng.randf_range(0.8, 1.35)
+		_box(Vector3(0.45, th, 0.45) * Vector3(sc, 1, sc), p + Vector3(0, th * 0.5, 0), bark, true)
+		for t in 3:
+			var tw := (3.4 - t * 0.9) * sc
+			var ty: float = th + t * 1.5 * sc
+			_boxr(Vector3(tw, 1.6 * sc, tw), Transform3D(Basis(Vector3.UP, PI * 0.25 + t * 0.4), p + Vector3(0, ty, 0)), pine if t % 2 == 0 else pine2, false)
+		placed += 1
+	for k in 34:
+		var hl2: Array = hills[k % mini(3, hills.size())]
+		var c2: Vector2 = hl2[0]
+		var a4 := trng.randf() * TAU
+		var p2 := Vector3(c2.x + cos(a4) * trng.randf_range(0.2, 0.9) * float(hl2[1]), 0, c2.y + sin(a4) * trng.randf_range(0.2, 0.9) * float(hl2[1]))
+		if p2.z > 436.0 or _near_lines(p2, paths, 3.0):
+			continue
+		p2.y = hill_h(p2.x, p2.z)
+		var rs := trng.randf_range(1.0, 3.2)
+		_boxr(Vector3(rs, rs * 0.65, rs * 0.85), Transform3D(Basis(Vector3.UP, trng.randf() * PI) * Basis(Vector3.RIGHT, trng.randf_range(-0.3, 0.3)), p2 + Vector3(0, rs * 0.15, 0)), M.rock(), rs > 1.8)
+	_lookout(Vector3(-165, hill_h(-165, 385), 385))
+
+func _near_lines(p: Vector3, lines: Array, r: float) -> bool:
+	for ln in lines:
+		for i in ln.size() - 1:
+			var a: Vector3 = ln[i]
+			var b: Vector3 = ln[i + 1]
+			var cp := Geometry2D.get_closest_point_to_segment(Vector2(p.x, p.z), Vector2(a.x, a.z), Vector2(b.x, b.z))
+			if cp.distance_to(Vector2(p.x, p.z)) < r:
+				return true
+	return false
+
+## ponte de madeira em arco baixo sobre o riacho
+func _footbridge(c: Vector3, dir: Vector3) -> void:
+	var wd := M.wood()
+	var yaw := atan2(dir.x, dir.z)
+	var b := Basis(Vector3.UP, yaw)
+	for k in 5:
+		var t := (k - 2) / 2.0
+		var lp := Vector3(0, 0.35 + (1.0 - t * t) * 0.45, t * 3.0)
+		var tilt := -t * 0.28
+		_boxr(Vector3(2.6, 0.18, 1.6), Transform3D(b * Basis(Vector3.RIGHT, tilt), c + b * lp), wd, true)
+	for sx in [-1.0, 1.0]:
+		for k in 3:
+			_box(Vector3(0.14, 1.0, 0.14), c + b * Vector3(sx * 1.25, 0.95, (k - 1) * 3.0), wd, false)
+		_boxr(Vector3(0.12, 0.12, 6.6), Transform3D(b, c + b * Vector3(sx * 1.25, 1.45, 0)), wd, false)
+
+## MIRANTE no alto do morro maior: deque com guarda-corpo, quiosque coberto, bancos, luneta e placa
+func _lookout(top: Vector3) -> void:
+	var wd := M.wood()
+	_box(Vector3(12.0, 0.35, 12.0), top + Vector3(0, 0.2, 0), wd, true)
+	# pilares até o chão (a encosta cai em volta do topo)
+	for px in [-5.7, 0.0, 5.7]:
+		for pz in [-5.7, 0.0, 5.7]:
+			var gy := hill_h(top.x + px, top.z + pz)
+			var hh := top.y + 0.1 - gy + 0.6
+			if hh > 0.3:
+				_box(Vector3(0.35, hh, 0.35), Vector3(top.x + px, gy - 0.6 + hh * 0.5, top.z + pz), wd, false)
+	# guarda-corpo nos 4 lados, com a entrada (3 m) no lado leste, por onde chega a trilha
+	for sz in [-1.0, 1.0]:
+		_box(Vector3(12.0, 1.0, 0.15), top + Vector3(0, 0.85, 6.0 * sz), wd, true)
+		_box(Vector3(0.15, 1.0, 4.5), top + Vector3(6.0, 0.85, 3.75 * sz), wd, true)
+	_box(Vector3(0.15, 1.0, 12.0), top + Vector3(-6.0, 0.85, 0.0), wd, true)
+	# quiosque coberto
+	for p in [Vector3(-3.5, 0, -3.5), Vector3(3.5, 0, -3.5), Vector3(-3.5, 0, 3.5), Vector3(3.5, 0, 3.5)]:
+		_box(Vector3(0.25, 3.0, 0.25), top + p + Vector3(0, 1.85, 0), wd, true)
+	var roofm := M.plain(Color(0.45, 0.22, 0.14), 0.8)
+	_roof(Transform3D(Basis(), top + Vector3(0, 0.35, 0)), 8.0, 8.0, 3.2, roofm, 0.45, wd)
+	# bancos e luneta virada para a cidade (sul)
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(2.4, 0.12, 0.5), top + Vector3(sx * 2.0, 0.85, 1.5), wd, false)
+		_box(Vector3(2.4, 0.5, 0.1), top + Vector3(sx * 2.0, 1.15, 1.75), wd, false)
+	_box(Vector3(0.12, 1.2, 0.12), top + Vector3(0, 0.95, -4.6), M.plain(Color(0.2, 0.2, 0.22), 0.4, 0.8), false)
+	_boxr(Vector3(0.18, 0.18, 0.7), Transform3D(Basis(Vector3.RIGHT, 0.2), top + Vector3(0, 1.6, -4.7)), M.plain(Color(0.15, 0.3, 0.6), 0.3, 0.7), false)
+	_sign("MIRANTE DA SERRA", top + Vector3(0, 4.6, -4.2), PI, Color(1.0, 0.85, 0.3), 90)
+
+## VIA EXPRESSA: avenida elevada que atravessa a cidade inteira de norte a sul por cima da rua x = 96
+## (pilares no canteiro central, fora dos cruzamentos), com rampas que descem até as ruas de casas
+## (norte, z = 300) e até a avenida do sul (z = −330). Substitui o viaduto curto que não ia a lugar nenhum.
+func _expressway() -> void:
+	var conc := M.concrete(Color(0.64, 0.64, 0.62))
+	var deck := M.asphalt()
+	var w := 12.0
+	var h := EXP_H
+	var z0 := -224.0
+	var z1 := 224.0
+	var x := EXP_X
+	_box(Vector3(w, 0.7, z1 - z0), Vector3(x, h - 0.35, 0.0), conc, true)
+	_box(Vector3(w - 0.6, 0.06, z1 - z0), Vector3(x, h + 0.03, 0.0), deck, false)
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.3, 1.1, z1 - z0), Vector3(x + sx * (w * 0.5 - 0.15), h + 0.55, 0.0), conc, true)
+	# faixa central tracejada e luminárias no canteiro
+	var zz := z0 + 6.0
+	while zz < z1:
+		_box(Vector3(0.2, 0.02, 2.6), Vector3(x, h + 0.08, zz), M.plain(Color(0.95, 0.8, 0.2), 0.6), false)
+		zz += 7.0
+	# pilares duplos no canteiro, longe dos cruzamentos (os carros passam dos dois lados)
+	var zp := z0 + 16.0
+	while zp < z1 - 8.0:
+		var near_x := false
+		for k in N + 1:
+			if absf(zp - (k - N * 0.5) * CELL) < 14.0:
+				near_x = true
+		if not near_x:
+			_box(Vector3(1.0, h - 0.7, 1.6), Vector3(x, (h - 0.7) * 0.5, zp), conc, true)
+			_box(Vector3(w, 0.8, 1.8), Vector3(x, h - 1.1, zp), conc, false)       # travessa embaixo do tabuleiro
+		zp += 16.0
+	# rampas nas duas pontas (descem 60 m) e um trecho de rua até a avenida do sul
+	for sg in [-1.0, 1.0]:
+		var za: float = z1 if sg > 0 else z0
+		var zb: float = za + sg * 60.0
+		var a := Vector3(x, h, za)
+		var b := Vector3(x, 0.12, zb)
+		var dir := b - a
+		var xf := Transform3D(Basis.looking_at(-dir.normalized(), Vector3.UP), (a + b) * 0.5 + Vector3(0, -0.3, 0))
+		_boxr(Vector3(w, 0.6, dir.length()), xf, conc, true)
+		_boxr(Vector3(w - 0.6, 0.05, dir.length()), xf * Transform3D(Basis(), Vector3(0, 0.32, 0)), deck, false)
+		for sx in [-1.0, 1.0]:
+			_boxr(Vector3(0.3, 1.0, dir.length()), xf * Transform3D(Basis(), Vector3(sx * (w * 0.5 - 0.15), 0.8, 0)), conc, true)
+	_road(Vector3(x, 0, -284.0), Vector3(x, 0, -324.0), 12.0)
+	# placas
+	for sg in [-1.0, 1.0]:
+		_sign("VIA EXPRESSA", Vector3(x + 7.5, 4.2, (232.0 if sg > 0 else -232.0) + sg * 30.0), 0.0 if sg < 0 else PI, Color(0.2, 0.9, 0.4), 120)
+	# GPS: a via só se liga às ruas nas pontas (passa por cima dos cruzamentos)
+	extra_roads.append([Vector3(x, 0, -284.0), Vector3(x, 0, 284.0), 10.0, Color(0.5, 0.5, 0.52), true])
+
+## TÚNEL norte–sul por baixo da cidade: bocas com rampa nas duas pontas (norte nas ruas de casas,
+## sul perto da avenida do sul), paredes, teto com luzes, faixas; o chão do mundo tem um corte só
+## nas bocas (o resto do túnel fica coberto pelo "teto" = chão da cidade)
+func _tunnel() -> void:
+	var conc := M.concrete(Color(0.55, 0.55, 0.53))
+	var dark := M.concrete(Color(0.32, 0.32, 0.31))
+	var deck := M.asphalt()
+	var x := TUN_X
+	var w := TUN_W
+	var d := TUN_D
+	var L := TUN_N0 - TUN_S1
+	# piso
+	_box(Vector3(w, 1.0, L), Vector3(x, -d - 0.5, (TUN_N0 + TUN_S1) * 0.5), conc, true)
+	_box(Vector3(w - 1.0, 0.05, L), Vector3(x, -d + 0.03, (TUN_N0 + TUN_S1) * 0.5), deck, false)
+	# teto (é o chão da cidade por cima) e luzes no teto
+	_box(Vector3(w, 1.4, L), Vector3(x, -0.7, (TUN_N0 + TUN_S1) * 0.5), dark, true)
+	var lamp := M.emissive(Color(1.0, 0.85, 0.55), 3.0)
+	var zl := TUN_S1 + 5.0
+	while zl < TUN_N0:
+		_box(Vector3(0.4, 0.08, 2.0), Vector3(x - 3.0, -1.45, zl), lamp, false)
+		_box(Vector3(0.4, 0.08, 2.0), Vector3(x + 3.0, -1.45, zl), lamp, false)
+		_box(Vector3(0.2, 0.02, 2.6), Vector3(x, -d + 0.08, zl), M.plain(Color(0.95, 0.8, 0.2), 0.6), false)
+		zl += 9.0
+	# paredes do túnel e das bocas (do piso até a rua)
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.6, d + 0.6, TUN_N1 - TUN_S0), Vector3(x + sx * (w * 0.5 + 0.3), -d * 0.5 + 0.3, (TUN_N1 + TUN_S0) * 0.5), conc, true)
+		# faixa amarela de segurança na parede
+		_box(Vector3(0.05, 0.3, L), Vector3(x + sx * (w * 0.5 - 0.02), -d + 0.8, (TUN_N0 + TUN_S1) * 0.5), M.plain(Color(0.95, 0.75, 0.1), 0.6), false)
+	# rampas das bocas
+	for sg in [-1.0, 1.0]:
+		var za: float = TUN_N0 if sg > 0 else TUN_S1
+		var zb: float = TUN_N1 if sg > 0 else TUN_S0
+		var a := Vector3(x, -d, za)
+		var b := Vector3(x, 0.02, zb)
+		var dir := b - a
+		var xf := Transform3D(Basis.looking_at(-dir.normalized(), Vector3.UP), (a + b) * 0.5 + Vector3(0, -0.5, 0))
+		_boxr(Vector3(w, 1.0, dir.length() + 0.6), xf, conc, true)
+		_boxr(Vector3(w - 1.0, 0.05, dir.length()), xf * Transform3D(Basis(), Vector3(0, 0.53, 0)), deck, false)
+		# fachada da boca (moldura de concreto por cima da entrada)
+		_box(Vector3(w + 1.8, 1.6, 0.8), Vector3(x, -0.2, za + sg * 0.4), conc, true)
+		_box(Vector3(w + 1.8, 0.5, 0.8), Vector3(x, 0.85, za + sg * 0.4), M.plain(Color(0.95, 0.75, 0.1), 0.6), false)
+		# mureta em volta da boca (ninguém cai sem querer)
+		for sx in [-1.0, 1.0]:
+			_box(Vector3(0.4, 1.0, absf(zb - za)), Vector3(x + sx * (w * 0.5 + 0.8), 0.5, (za + zb) * 0.5), conc, true)
+		_box(Vector3(w + 2.0, 1.0, 0.4), Vector3(x, 0.5, za - sg * 0.6), conc, true)
+		_sign("TÚNEL", Vector3(x, 2.6, za + sg * 0.85), 0.0 if sg < 0 else PI, Color(1.0, 0.85, 0.2), 140)
+	# trechos de rua até as avenidas (norte: rua de casas z = 300; sul: avenida z = −330)
+	_road(Vector3(x, 0, TUN_N1), Vector3(x, 0, 296.0), 12.0)
+	_road(Vector3(x, 0, TUN_S0), Vector3(x, 0, -324.0), 12.0)
+	extra_roads.append([Vector3(x, 0, TUN_S0), Vector3(x, 0, TUN_N1), 10.0, Color(0.38, 0.36, 0.33), true])
 
 ## rua elevada: tabuleiro a 'h' m de altura entre x0 e x1 (sobre a rua z), rampas de 60 m nas pontas
 func _viaduct(x0: float, x1: float, z: float, h: float) -> void:

@@ -73,7 +73,7 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 - **25b FEITO**: asa quebra em prédio/poste e cai, destroço explodido cai girando, cerca do aeroporto tomba com física, semáforos com onda verde e postes quebráveis, telhados das casas e pedestres fora dos quintais. (Pedido do usuário: **não adicionar crianças**.)
 - **25c FEITO**: polícia sai da delegacia (ou de longe, fora da vista), bloqueios na estrada e cerco, carros-fortes do exército e tanques chegando, caça abatido volta em ~15 s, soco com alvo travado, esquiva e nocaute (tela amarela/vermelha).
 - **25d FEITO**: AMMU★NATION com personalização (cores, 6 pinturas especiais, mira telescópica, silenciador que esconde da polícia, pente estendido).
-- 25e: mapa maior com ponte-avenida, túneis, montanhas com rios/trilhas, ilhotas refeitas.
+- **25e FEITO**: via expressa elevada atravessando a cidade (norte–sul, rampas para as ruas de casas e a avenida do sul), túnel norte–sul por baixo da cidade, serra com relevo, pinheiros, riacho, trilhas, pontezinhas e mirante; ilhotas com morro, mata densa e caverna escondida dentro do morro. (Mapa maior não foi preciso para encaixar o túnel; fica para depois se o usuário quiser.)
 
 ## 3. Variedade de gente
 

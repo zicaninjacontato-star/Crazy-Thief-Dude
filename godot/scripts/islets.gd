@@ -47,6 +47,60 @@ func _solid(st: SurfaceTool, size: Vector3, pos: Vector3, col: Color, collide :=
 		cs.transform = Transform3D(Basis(Vector3.UP, rot), pos)
 		body.add_child(cs)
 
+## morros das ilhotas: [centro (x,z), raio, altura, fase do relevo, retângulo do buraco da caverna]
+var hills: Array = []
+var caves: Array = []        # [centro, yaw] (testes)
+
+func _hill_raw(hl: Array, x: float, z: float) -> float:
+	var c: Vector2 = hl[0]
+	var d := Vector2(x, z).distance_to(c)
+	var R: float = hl[1]
+	if d >= R:
+		return 0.0
+	var env := (cos(PI * d / R) + 1.0) * 0.5
+	var ph: float = hl[3]
+	var n := 1.0 + 0.22 * sin(x * 0.23 + ph) * cos(z * 0.19 - ph) + 0.12 * sin(x * 0.51 - z * 0.37 + ph * 2.0)
+	return float(hl[2]) * env * n
+
+func _in_hole(hl: Array, x: float, z: float) -> bool:
+	for hr in hl[4]:
+		if (hr as Rect2).has_point(Vector2(x, z)):
+			return true
+	return false
+
+## retângulo (alinhado aos eixos) de um retângulo local da caverna girado por yaw (múltiplo de 90°)
+func _lrect(c: Vector2, yaw: float, x0: float, x1: float, z0: float, z1: float) -> Rect2:
+	var b := Basis(Vector3.UP, yaw)
+	var out := Rect2()
+	var first := true
+	for lp in [Vector3(x0, 0, z0), Vector3(x1, 0, z0), Vector3(x1, 0, z1), Vector3(x0, 0, z1)]:
+		var w: Vector3 = b * lp
+		var p := Vector2(c.x + w.x, c.y + w.z)
+		if first:
+			out = Rect2(p, Vector2.ZERO)
+			first = false
+		else:
+			out = out.expand(p)
+	return out
+
+## altura do chão das ilhotas (morro); dentro do buraco da caverna o chão é 0
+func ground_h(x: float, z: float) -> float:
+	var h := 0.0
+	for hl in hills:
+		if _in_hole(hl, x, z):
+			continue
+		var hr := _hill_raw(hl, x, z)
+		# por cima da câmara/corredor a terra nunca fica abaixo do teto de pedra (não atravessa a caverna)
+		if hl.size() > 5 and hr > 0.0:
+			var inner: Array = hl[5]
+			if inner.size() > 1:
+				if (inner[0] as Rect2).grow(0.8).has_point(Vector2(x, z)):
+					hr = maxf(hr, 4.35)
+				elif (inner[1] as Rect2).grow(0.8).has_point(Vector2(x, z)):
+					hr = maxf(hr, 3.25)
+		h = maxf(h, hr)
+	return h
+
 func _islet(st: SurfaceTool, r: Rect2) -> void:
 	var c := Vector3(r.get_center().x, 0, r.get_center().y)
 	var sand := Color(0.86, 0.78, 0.55)
@@ -55,46 +109,175 @@ func _islet(st: SurfaceTool, r: Rect2) -> void:
 	_solid(st, Vector3(r.size.x, 0.06, 6.0), Vector3(c.x, 0.01, r.end.y - 3.0), sand, false)
 	_solid(st, Vector3(6.0, 0.06, r.size.y), Vector3(r.position.x + 3.0, 0.01, c.z), sand, false)
 	_solid(st, Vector3(6.0, 0.06, r.size.y), Vector3(r.end.x - 3.0, 0.01, c.z), sand, false)
-	var cave := c + Vector3(-r.size.x * 0.25, 0, -r.size.y * 0.25)    # fora das estradas/pontes
-	# coqueiros
-	for k in 12:
-		var p := Vector3(rng.randf_range(r.position.x + 6.0, r.end.x - 6.0), 0, rng.randf_range(r.position.y + 6.0, r.end.y - 6.0))
-		if p.distance_to(cave) < 10.0 or _on_road(p, 2.5):
+	# ---- morro no meio da ilha (relevo irregular) com a caverna escondida na encosta
+	var hc := Vector2(c.x + rng.randf_range(-6.0, 6.0), c.z + rng.randf_range(-5.0, 5.0))
+	var R: float = minf(r.size.x, r.size.y) * 0.38
+	var H := rng.randf_range(9.0, 12.5)
+	var hl := [hc, R, H, rng.randf() * TAU, [], []]
+	# caverna na encosta, boca virada para fora (para o mar aberto), longe do centro do mapa
+	var out := Vector2(c.x, c.z).normalized()
+	var ed := Vector2(signf(out.x), 0.0) if absf(out.x) > absf(out.y) else Vector2(0.0, signf(out.y))
+	if rng.randf() < 0.5:
+		ed = Vector2(-ed.y, ed.x)          # às vezes de lado (ainda mais escondida)
+	var cc2: Vector2 = hc + ed * R * 0.32
+	var yaw := atan2(-ed.x, -ed.y)          # local −z = direção da boca
+	# buraco no morro só onde ficam a câmara e o corredor (as paredes de pedra cobrem a borda)
+	# o morro cobre a caverna (só a boca fica aberta, entre pedras); a câmara e o corredor ficam
+	# dentro do morro, com paredes e teto próprios
+	var inner := [_lrect(cc2, yaw, -6.1, 6.1, -5.6, 5.6), _lrect(cc2, yaw, -2.4, 2.4, -13.1, -5.4)]
+	var hole: Rect2 = (inner[0] as Rect2).merge(inner[1])
+	var top_h := 0.0
+	hl[4] = [_lrect(cc2, yaw, -1.4, 1.4, -13.6, -10.2)]
+	hl[5] = inner
+	hills.append(hl)
+	_hill_mesh(hl)
+	var cave := Vector3(cc2.x, 0, cc2.y)
+	_cave(st, cave, yaw, maxf(top_h, 4.4))
+	caves.append([cave, yaw])
+	# ---- vegetação: mata densa (arbustos sem colisão), árvores de copa no morro, coqueiros na praia
+	var bush_c := [Color(0.16, 0.38, 0.14), Color(0.22, 0.45, 0.16), Color(0.12, 0.3, 0.12), Color(0.3, 0.5, 0.2)]
+	for k in 70:
+		var p := Vector3(rng.randf_range(r.position.x + 7.0, r.end.x - 7.0), 0, rng.randf_range(r.position.y + 7.0, r.end.y - 7.0))
+		if _in_hole(hl, p.x, p.z):
+			continue
+		p.y = ground_h(p.x, p.z)
+		var sz := rng.randf_range(1.2, 2.6)
+		CM._ell(st, p + Vector3(0, sz * 0.35, 0), Vector3(sz, sz * 0.75, sz * 1.1), bush_c[k % bush_c.size()].lightened(rng.randf_range(-0.05, 0.08)))
+	# a boca da caverna fica atrás de uma moita fechada e de uma pedra grande
+	var mouth := cave + Vector3(ed.x, 0, ed.y) * 13.5
+	for k in 7:
+		var bp := mouth + Vector3(rng.randf_range(-3.5, 3.5), 0, rng.randf_range(-3.5, 3.5))
+		var bs := rng.randf_range(1.8, 2.8)
+		CM._ell(st, bp + Vector3(0, bs * 0.4, 0), Vector3(bs, bs * 0.85, bs), bush_c[k % 3])
+	_solid(st, Vector3(3.4, 2.8, 2.4), mouth + Vector3(ed.x, 0, ed.y) * 2.6 + Vector3(ed.y * 2.0, 1.3, -ed.x * 2.0), Color(0.4, 0.38, 0.35), true, yaw + 0.4)
+	for k in 16:
+		var p2 := Vector3(rng.randf_range(r.position.x + 9.0, r.end.x - 9.0), 0, rng.randf_range(r.position.y + 9.0, r.end.y - 9.0))
+		if hole.grow(2.0).has_point(Vector2(p2.x, p2.z)) or Vector2(p2.x, p2.z).distance_to(hc) > R * 0.95:
+			continue
+		p2.y = ground_h(p2.x, p2.z)
+		var th := rng.randf_range(3.5, 5.5)
+		_solid(st, Vector3(0.45, th, 0.45), p2 + Vector3(0, th * 0.5, 0), Color(0.36, 0.25, 0.15), true)
+		CM._ell(st, p2 + Vector3(0, th + 0.6, 0), Vector3(3.6, 2.4, 3.6), Color(0.18, 0.42, 0.15).lightened(rng.randf_range(-0.05, 0.06)))
+		CM._ell(st, p2 + Vector3(0.6, th + 1.6, 0.3), Vector3(2.4, 1.8, 2.4), Color(0.22, 0.48, 0.18))
+	for k in 10:
+		var p := Vector3(rng.randf_range(r.position.x + 5.0, r.end.x - 5.0), 0, rng.randf_range(r.position.y + 5.0, r.end.y - 5.0))
+		if Vector2(p.x, p.z).distance_to(hc) < R * 0.85 or _on_road(p, 2.5):
 			continue
 		var h := rng.randf_range(5.5, 8.0)
 		for q in 5:
 			_solid(st, Vector3(0.32 - q * 0.03, h / 5.0, 0.32 - q * 0.03), p + Vector3(q * 0.1, h / 5.0 * (q + 0.5), 0), Color(0.45, 0.33, 0.2), q == 0)
 		for a in 6:
 			_solid(st, Vector3(3.2, 0.08, 0.6), p + Vector3(0.5 + cos(a * 1.05) * 1.5, h + 0.1, sin(a * 1.05) * 1.5), Color(0.2, 0.5, 0.18), false, -a * 1.05)
-	# caverna: monte de pedra oco com entrada voltada para o sul; baú de tesouro lá dentro
-	var c0 := c
-	c = cave
-	var rock := Color(0.42, 0.4, 0.37)
-	var cw := 11.0
-	var cd := 10.0
-	var hh := 4.6
-	_solid(st, Vector3(cw, hh, 1.2), c + Vector3(0, hh * 0.5, cd * 0.5), rock)               # fundo
-	_solid(st, Vector3(1.2, hh, cd), c + Vector3(-cw * 0.5, hh * 0.5, 0), rock)              # lados
-	_solid(st, Vector3(1.2, hh, cd), c + Vector3(cw * 0.5, hh * 0.5, 0), rock)
-	_solid(st, Vector3(cw * 0.34, hh, 1.2), c + Vector3(-cw * 0.33, hh * 0.5, -cd * 0.5), rock)   # frente com entrada de 3,6 m
-	_solid(st, Vector3(cw * 0.34, hh, 1.2), c + Vector3(cw * 0.33, hh * 0.5, -cd * 0.5), rock)
-	_solid(st, Vector3(cw + 1.2, 1.3, cd + 1.2), c + Vector3(0, hh + 0.6, 0), rock.darkened(0.1))   # teto
-	_solid(st, Vector3(4.0, 1.1, 1.3), c + Vector3(0, hh - 0.55, -cd * 0.5), rock)            # verga da entrada
-	for k in 7:
-		var a := rng.randf() * TAU
-		var p2 := c + Vector3(cos(a) * rng.randf_range(2.0, cw * 0.55), hh + 1.2 + rng.randf() * 0.8, sin(a) * rng.randf_range(2.0, cd * 0.55))
-		var s := rng.randf_range(1.6, 3.2)
-		_solid(st, Vector3(s, s * 0.7, s * 0.9), p2, rock.lightened(rng.randf_range(-0.08, 0.08)), false, rng.randf() * PI)
-	_solid(st, Vector3(cw - 1.2, 0.05, cd - 1.2), c + Vector3(0, 0.03, 0), Color(0.3, 0.28, 0.25), false)   # chão escuro
-	_chest(c + Vector3(0, 0.0, cd * 0.5 - 1.6), PI, false, rng.randi_range(900, 2600))
-	c = c0
+	# pedras soltas pelo morro
+	for k in 10:
+		var p3 := Vector3(hc.x + rng.randf_range(-R, R) * 0.8, 0, hc.y + rng.randf_range(-R, R) * 0.8)
+		if hole.grow(2.0).has_point(Vector2(p3.x, p3.z)):
+			continue
+		p3.y = ground_h(p3.x, p3.z)
+		var rs := rng.randf_range(1.0, 2.4)
+		_solid(st, Vector3(rs, rs * 0.7, rs * 0.9), p3 + Vector3(0, rs * 0.2, 0), Color(0.45, 0.43, 0.4).lightened(rng.randf_range(-0.06, 0.06)), rs > 1.6, rng.randf() * PI)
 	# baú afundado ao lado da ilha (leito a −12 m)
 	var side := 1.0 if rng.randf() < 0.5 else -1.0
 	var up := Vector3(c.x + side * (r.size.x * 0.5 + 38.0), W2.SEA_FLOOR, c.z + rng.randf_range(-15.0, 15.0))
 	_chest(up, rng.randf() * TAU, true, rng.randi_range(1500, 4200))
-	# destroços em volta do baú do fundo (pedaços de casco)
 	for k in 4:
 		_solid(st, Vector3(rng.randf_range(1.5, 4.0), 0.4, rng.randf_range(0.6, 1.4)), up + Vector3(rng.randf_range(-6, 6), 0.2, rng.randf_range(-6, 6)), Color(0.3, 0.22, 0.14), false, rng.randf() * PI)
+
+## malha do morro (cor por vértice: grama embaixo, pedra nas partes íngremes) + colisão
+func _hill_mesh(hl: Array) -> void:
+	var c: Vector2 = hl[0]
+	var R: float = hl[1]
+	var step := 2.5
+	var n := int(R * 2.0 / step) + 1
+	var o := c - Vector2(R, R)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var faces := PackedVector3Array()
+	for i in n:
+		for j in n:
+			var q := []
+			var skip := true
+			for v in [Vector2(i, j), Vector2(i + 1, j), Vector2(i + 1, j + 1), Vector2(i, j + 1)]:
+				var px: float = o.x + v.x * step
+				var pz: float = o.y + v.y * step
+				var hh := ground_h(px, pz)
+				if hh > 0.05:
+					skip = false
+				q.append(Vector3(px, hh, pz))
+			if skip:
+				continue
+			for k in [0, 1, 2, 0, 2, 3]:
+				var pv: Vector3 = q[k]
+				var e := 0.6
+				var nx := ground_h(pv.x - e, pv.z) - ground_h(pv.x + e, pv.z)
+				var nz := ground_h(pv.x, pv.z - e) - ground_h(pv.x, pv.z + e)
+				var nrm := Vector3(nx, 2.0 * e, nz).normalized()
+				var steep := 1.0 - nrm.y
+				var col := Color(0.24, 0.42, 0.17).lerp(Color(0.42, 0.4, 0.36), clampf(steep * 3.0, 0.0, 1.0))
+				col = col.lerp(Color(0.46, 0.44, 0.38), clampf((pv.y - float(hl[2]) * 0.85) * 0.3, 0.0, 0.35))
+				st.set_color(col)
+				st.set_normal(nrm)
+				st.add_vertex(pv)
+				faces.append(pv)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var hm := StandardMaterial3D.new()
+	hm.vertex_color_use_as_albedo = true
+	hm.roughness = 1.0
+	hm.metallic_specular = 0.08
+	mi.material_override = hm
+	add_child(mi)
+	var cs := CollisionShape3D.new()
+	var tri := ConcavePolygonShape3D.new()
+	tri.set_faces(faces)
+	tri.backface_collision = true
+	cs.shape = tri
+	body.add_child(cs)
+
+## caverna de verdade dentro do morro: corredor estreito e baixo que leva a uma câmara escura com o baú
+## (paredes grossas de pedra da altura do morro; cogumelos que brilham lá dentro)
+func _cave(st: SurfaceTool, cc: Vector3, yaw: float, top: float) -> void:
+	var rock := Color(0.38, 0.36, 0.33)
+	var b := Basis(Vector3.UP, yaw)
+	var put := func(size: Vector3, lp: Vector3, col: Color, collide := true) -> void:
+		_solid(st, size, cc + b * lp, col, collide, yaw)
+	var wh := 4.2
+	put.call(Vector3(12.0, wh, 2.0), Vector3(0, wh * 0.5, 4.5), rock)                     # fundo
+	put.call(Vector3(2.0, wh, 11.0), Vector3(-5.0, wh * 0.5, 0), rock)                    # lados
+	put.call(Vector3(2.0, wh, 11.0), Vector3(5.0, wh * 0.5, 0), rock)
+	put.call(Vector3(5.1, wh, 2.0), Vector3(-3.45, wh * 0.5, -4.5), rock)                 # frente com passagem de 1,8 m
+	put.call(Vector3(5.1, wh, 2.0), Vector3(3.45, wh * 0.5, -4.5), rock)
+	put.call(Vector3(12.0, 1.0, 11.0), Vector3(0, 3.7, 0), rock.darkened(0.15))          # teto
+	put.call(Vector3(2.2, 1.2, 2.0), Vector3(0, 3.6, -4.5), rock)                         # verga da passagem
+	# corredor estreito e baixo (1,8 m × 2,4 m) até a boca
+	put.call(Vector3(1.4, 3.0, 7.6), Vector3(-1.6, 1.5, -9.3), rock)
+	put.call(Vector3(1.4, 3.0, 7.6), Vector3(1.6, 1.5, -9.3), rock)
+	put.call(Vector3(4.6, 0.7, 7.6), Vector3(0, 2.75, -9.3), rock.darkened(0.12))
+	put.call(Vector3(8.0, 0.05, 9.0), Vector3(0, 0.03, 0), Color(0.25, 0.23, 0.2), false)        # chão escuro
+	put.call(Vector3(1.8, 0.05, 7.6), Vector3(0, 0.03, -9.3), Color(0.28, 0.26, 0.22), false)
+	# boca: fenda entre pedras grandes na encosta
+	put.call(Vector3(2.4, 3.6, 2.6), Vector3(-2.5, 1.6, -12.6), rock.lightened(0.04))
+	put.call(Vector3(2.4, 3.2, 2.6), Vector3(2.5, 1.4, -12.6), rock.lightened(0.02))
+	put.call(Vector3(6.4, 1.8, 2.4), Vector3(0, 3.3, -12.4), rock)
+	# cogumelos que brilham (dá para enxergar o baú no escuro)
+	var glow := M.emissive(Color(0.35, 1.0, 0.7), 2.2)
+	for k in 6:
+		var gm := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.12
+		sm.height = 0.12
+		sm.is_hemisphere = true
+		gm.mesh = sm
+		gm.material_override = glow
+		add_child(gm)
+		gm.global_position = cc + b * Vector3(rng.randf_range(-3.5, 3.5), 0.05, rng.randf_range(-3.5, 3.0))
+	var lt := OmniLight3D.new()
+	lt.light_color = Color(0.45, 1.0, 0.75)
+	lt.light_energy = 0.9
+	lt.omni_range = 7.0
+	add_child(lt)
+	lt.global_position = cc + Vector3(0, 1.2, 0)
+	_chest(cc + b * Vector3(0, 0.0, 2.6), yaw + PI, false, rng.randi_range(900, 2600))
 
 func _on_road(p: Vector3, margin: float) -> bool:
 	for rd in main.city.extra_roads:
@@ -250,7 +433,7 @@ class Animal extends Node3D:
 			var np := global_position + want * dt
 			np.x = clampf(np.x, area.position.x, area.end.x)
 			np.z = clampf(np.z, area.position.y, area.end.y)
-			np.y = 0.02
+			np.y = (mn.islets.ground_h(np.x, np.z) if mn.get("islets") else 0.0) + 0.02
 			global_position = np
 		if want.length() > 0.1:
 			rotation.y = lerp_angle(rotation.y, atan2(want.x, want.z), minf(1.0, dt * 6.0))
