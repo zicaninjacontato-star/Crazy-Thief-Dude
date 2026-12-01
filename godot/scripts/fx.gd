@@ -140,6 +140,8 @@ static func _make_splats() -> void:
 						al = maxf(al, clampf((1.0 - e) * 3.0, 0.0, 1.0))
 				var dark := clampf(f * 1.4, 0.0, 1.0)
 				var c := Color(0.36, 0.015, 0.02).lerp(Color(0.2, 0.0, 0.01), dark)
+				if x < 3 or y < 3 or x > S - 4 or y > S - 4:
+					al = 0.0          # borda transparente: projetada na lataria a textura não "estica" para fora
 				img.set_pixel(x, y, Color(c.r, c.g, c.b, al * 0.95))
 		img.generate_mipmaps()
 		var tex := ImageTexture.create_from_image(img)
@@ -193,48 +195,168 @@ static func blood_pool(world: Node, pos: Vector3) -> void:
 	_capped("pool", mi, 30)
 	mi.get_tree().create_timer(60.0).timeout.connect(mi.queue_free)
 
-## sangue no veículo onde a pessoa foi atingida (decalque na lataria, anda com o carro)
+## sangue no veículo onde a pessoa foi atingida: a mancha é "projetada" nos triângulos da própria
+## lataria (malha nova que segue a curva do capô/para-choque/porta, filha da peça: abre e cai junto)
+static var _clamp_mats: Array = []
 static func car_blood(car: Node3D, pos: Vector3, spd: float) -> void:
 	if not blood_on or car.get("body_size") == null:
 		return
 	if _splats.is_empty():
 		_make_splats()
-	var hs: Vector3 = car.body_size * 0.5
-	var lp: Vector3 = car.global_transform.affine_inverse() * pos
-	var n := Vector3.ZERO
-	var pt := lp
-	if absf(lp.x) / maxf(0.1, hs.x) > absf(lp.z) / maxf(0.1, hs.z):
-		n = Vector3(signf(lp.x), 0, 0)
-		pt.x = hs.x * n.x + n.x * 0.02
-		pt.z = clampf(lp.z, -hs.z * 0.9, hs.z * 0.9)
-	else:
-		n = Vector3(0, 0, signf(lp.z))
-		pt.z = hs.z * n.z + n.z * 0.02
-		pt.x = clampf(lp.x, -hs.x * 0.85, hs.x * 0.85)
-	pt.y = clampf(lp.y, 0.5, hs.y * 1.4)
+	if _clamp_mats.is_empty():
+		for m in _splat_mats:
+			var m2: StandardMaterial3D = m.duplicate()
+			m2.texture_repeat = false
+			_clamp_mats.append(m2)
+	var inv := car.global_transform.affine_inverse()
+	var lp: Vector3 = inv * pos
+	var meshes: Array = []
+	_body_meshes(car, inv, car, meshes)
+	if meshes.is_empty():
+		return
+	var out := Vector3(lp.x, 0.0, lp.z)
+	if out.length() < 0.1:
+		out = Vector3(0, 0, 1)
+	out = out.normalized()
+	var hit = _ray_meshes(meshes, lp + out * 4.0, -out)
+	if hit == null:
+		return
+	var sz := clampf(0.45 + spd * 0.035, 0.45, 1.3)
+	_conform(meshes, hit[0], hit[1], sz, _clamp_mats[randi() % _clamp_mats.size()], randf() * TAU)
+	# batida forte de frente: respinga também no capô / para-brisa (raio de cima)
+	if spd > 12.0:
+		var hs: Vector3 = car.body_size * 0.5
+		var top := Vector3(clampf(lp.x, -hs.x * 0.5, hs.x * 0.5), hs.y * 3.0, signf(lp.z) * hs.z * 0.55)
+		var h2 = _ray_meshes(meshes, top, Vector3.DOWN)
+		if h2 != null:
+			_conform(meshes, h2[0], h2[1], sz * 0.8, _clamp_mats[randi() % _clamp_mats.size()], randf() * TAU)
+
+## malhas visíveis da lataria (sem rodas/LOD/vidro de farol), com triângulos no espaço do carro
+static func _body_meshes(n: Node, inv: Transform3D, car: Node3D, out: Array) -> void:
+	for ch in n.get_children():
+		if ch is VehicleWheel3D or ch.has_method("ragdoll") or ch is CPUParticles3D or ch is GPUParticles3D:
+			continue          # rodas giram; motorista; efeitos
+		var nm: String = ch.name.to_lower()
+		if nm.contains("wheel") or nm.contains("roda") or nm.contains("lod"):
+			continue
+		if ch is MeshInstance3D:
+			var mi: MeshInstance3D = ch
+			if mi.mesh != null and mi.is_visible_in_tree() and not (mi.material_override in _clamp_mats) and not (mi.material_override in _splat_mats):
+				var f: PackedVector3Array = mi.mesh.get_faces()
+				if f.size() > 0 and f.size() <= 60000:
+					var xf: Transform3D = inv * mi.global_transform
+					var fc := PackedVector3Array()
+					fc.resize(f.size())
+					for i in f.size():
+						fc[i] = xf * f[i]
+					out.append([mi, xf, fc])
+		if ch is Node3D:
+			_body_meshes(ch, inv, car, out)
+
+## raio contra as malhas (espaço do carro): [ponto, normal para fora] do mais próximo
+static func _ray_meshes(meshes: Array, ro: Vector3, rd: Vector3):
+	var best := 1e9
+	var res = null
+	for m in meshes:
+		var fc: PackedVector3Array = m[2]
+		for i in range(0, fc.size(), 3):
+			var h = Geometry3D.ray_intersects_triangle(ro, rd, fc[i], fc[i + 1], fc[i + 2])
+			if h != null:
+				var d: float = (h - ro).length()
+				if d < best:
+					best = d
+					var nn: Vector3 = (fc[i + 1] - fc[i]).cross(fc[i + 2] - fc[i]).normalized()
+					if nn.dot(rd) > 0.0:
+						nn = -nn
+					res = [h, nn]
+	return res
+
+## monta a mancha sobre os triângulos perto do ponto (UV pela projeção no plano da mancha)
+static func _conform(meshes: Array, c: Vector3, n: Vector3, sz: float, mat: Material, ang: float) -> void:
+	var u := n.cross(Vector3.UP)
+	if u.length() < 0.2:
+		u = n.cross(Vector3.RIGHT)
+	u = u.normalized().rotated(n, ang)
+	var v := n.cross(u).normalized()
+	var r := sz * 0.75
+	for m in meshes:
+		var fc: PackedVector3Array = m[2]
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var cnt := 0
+		var xi: Transform3D = (m[1] as Transform3D).affine_inverse()
+		for i in range(0, fc.size(), 3):
+			var a: Vector3 = fc[i]
+			var b: Vector3 = fc[i + 1]
+			var d: Vector3 = fc[i + 2]
+			var tn: Vector3 = (b - a).cross(d - a)
+			if tn.length() < 1e-7:
+				continue
+			tn = tn.normalized()
+			var facing := tn.dot(n)
+			if absf(facing) < 0.25:
+				continue
+			var near := a.distance_to(c) < r or b.distance_to(c) < r or d.distance_to(c) < r
+			if not near:
+				var cen := (a + b + d) / 3.0
+				if cen.distance_to(c) > r + 0.6:
+					continue
+				near = Geometry3D.ray_intersects_triangle(c + n * 0.3, -n, a, b, d) != null
+			if not near:
+				continue
+			var off := tn * (0.012 if facing > 0.0 else -0.012)
+			for vtx in [a, b, d]:
+				var q: Vector3 = vtx - c
+				st.set_uv(Vector2(q.dot(u) / sz + 0.5, q.dot(v) / sz + 0.5))
+				st.set_normal(tn * signf(facing))
+				st.add_vertex(xi * (vtx + off))
+			cnt += 1
+		if cnt == 0:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		(m[0] as Node3D).add_child(mi)
+		_capped("carblood", mi, 30)
+
+## respingo de sangue numa parede/chão atrás de quem foi atingido (tiro que atravessa, corpo que bate)
+static func wall_splat(world: Node3D, from: Vector3, dir: Vector3, dist: float, exclude: Array = [], size := 0.9) -> void:
+	if not blood_on or dir.length() < 0.01:
+		return
+	if _splats.is_empty():
+		_make_splats()
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir.normalized() * dist, 1)
+	q.exclude = exclude
+	var r: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(q)
+	if r.is_empty() or not (r.collider is StaticBody3D):
+		return
+	var nrm: Vector3 = r.normal
 	var mi := MeshInstance3D.new()
 	mi.mesh = _plane
 	mi.material_override = _splat_mats[randi() % _splat_mats.size()]
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var par: Node3D = car.get("model_root") if car.get("model_root") != null else car
-	par.add_child(mi)
-	_capped("carblood", mi, 24)
-	# o plano (normal +Y) fica de frente para fora da lataria
-	var bz := Vector3.UP
-	mi.transform = Transform3D(Basis(n.cross(bz), n, bz), pt)
-	var sz := clampf(0.45 + spd * 0.035, 0.45, 1.3)
-	mi.scale = Vector3(sz, 1, sz)
+	mi.visibility_range_end = 60.0
+	world.add_child(mi)
+	_capped("wallblood", mi, 24)
+	var side := nrm.cross(Vector3.UP)
+	if side.length() < 0.2:
+		side = nrm.cross(Vector3.RIGHT)
+	side = side.normalized()
+	var fwd := side.cross(nrm).normalized()
+	mi.global_transform = Transform3D(Basis(side, nrm, fwd), r.position + nrm * 0.015)
 	mi.rotate_object_local(Vector3.UP, randf() * TAU)
-	# em batida forte também respinga no capô/para-brisa
-	if spd > 12.0 and n.z > 0.5:
-		var m2 := MeshInstance3D.new()
-		m2.mesh = _plane
-		m2.material_override = _splat_mats[randi() % _splat_mats.size()]
-		par.add_child(m2)
-		_capped("carblood", m2, 24)
-		m2.position = Vector3(clampf(lp.x, -hs.x * 0.6, hs.x * 0.6), hs.y * 1.05, hs.z * 0.55)
-		m2.rotation.y = randf() * TAU
-		m2.scale = Vector3.ONE * 0.8
+	mi.scale = Vector3(size, 1, size) * randf_range(0.8, 1.2)
+	# escorre um pouco na parede (risco mais comprido para baixo)
+	if absf(nrm.y) < 0.4:
+		var d2 := MeshInstance3D.new()
+		d2.mesh = _plane
+		d2.material_override = mi.material_override
+		d2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(d2)
+		_capped("wallblood", d2, 24)
+		d2.global_transform = Transform3D(Basis(side, nrm, -Vector3.UP.slide(nrm).normalized()), r.position + nrm * 0.016 + Vector3(0, -size * 0.45, 0))
+		d2.scale = Vector3(size * 0.3, 1, size * 0.9)
 
 ## pequenas gotas saindo de um membro arrancado durante 2 s
 static func blood_trail(rb: Node3D) -> void:

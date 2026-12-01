@@ -140,6 +140,9 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 		shoe = skin.darkened(0.1)
 		shoes = 2
 		top = 1
+		# mulheres: biquíni (sutiã + calcinha na mesma cor; a cor do "short" vira a do biquíni)
+		if body_t == 1 or body_t == 4:
+			shirt = pants
 	elif dive:
 		# roupa de mergulho: macacão de neoprene escuro com faixas e nadadeiras
 		shirt = Color(0.05, 0.07, 0.12)
@@ -335,7 +338,7 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 		if dive:
 			fore_cc = shirt
 		_skin_body({"shirt": shirt, "pants": pants, "shin": shin_c, "skin": skin, "shoe": shoe, "shoes": (9 if dive else shoes),
-			"jacket": jacket if has_j else Color(0, 0, 0, 0), "jk": jk, "arm": arm_cc, "fore": fore_cc, "hand": skin if not dive else Color(0.05, 0.05, 0.06), "shorts": shorts, "body": body_t})
+			"jacket": jacket if has_j else Color(0, 0, 0, 0), "jk": jk, "arm": arm_cc, "fore": fore_cc, "hand": skin if not dive else Color(0.05, 0.05, 0.06), "shorts": shorts, "body": body_t, "bikini": ex.get("beach", false) and (body_t == 1 or body_t == 4)})
 	# objeto na mão (vassoura do gari, bengala do idoso)
 	var prop: String = str(ex.get("prop", ""))
 	if prop != "":
@@ -447,6 +450,16 @@ func _skin_body(c: Dictionary) -> void:
 			if bt == 3 and y < 1.55:
 				rg[1] *= 0.85
 				rg[2] *= 0.88
+	# biquíni: calcinha no quadril, sutiã no busto, o resto do tronco à mostra
+	if c.get("bikini", false):
+		for rg in torso:
+			var yb: float = rg[0]
+			if yb < 0.95:
+				rg[5] = c.pants
+			elif yb > 1.2 and yb < 1.42:
+				rg[5] = c.shirt
+			elif yb < 1.59:
+				rg[5] = c.skin
 	var lw: float = 0.88 if fem and not heavy else (1.2 if heavy else (0.86 if bt == 3 else 1.0))
 	var ax := 0.235 + (0.03 if heavy else (-0.012 if fem or bt == 3 else 0.0))      # braço mais para fora no forte
 	_tube(st, torso, Vector3.ZERO, 16, true, jack.a > 0.5 and int(c.jk) == 0, shirt, true)
@@ -491,6 +504,10 @@ func _skin_body(c: Dictionary) -> void:
 			[0.06, 0.04, 0.042, 0.0, [[sh, 1.0]], low_c if not boot else c.shoe]]
 		if c.shorts:
 			leg[3][5] = c.pants
+		if c.get("bikini", false):
+			leg[1][5] = c.shin
+			leg[2][5] = c.shin
+			leg[3][5] = c.shin
 		if lw != 1.0 or fem:
 			var lwl: float = lw * (1.06 if fem else 1.0)
 			for li in leg.size():
@@ -817,11 +834,23 @@ func _io() -> float:
 
 var stoop := 0.0          # idoso: costas curvadas (somado por cima da animação)
 var _stoop_on := 0.0
+var look_yaw := 0.0       # cabeça virada para algo (ex.: olhando o jogador ao passar), somada à animação
+var _look_on := 0.0
 func animate(speed: float, dt: float) -> void:
 	if stoop > 0.0 and bones.has("chest"):
 		bones.chest.rotation.x -= _stoop_on
 		bones.head.rotation.x += _stoop_on * 0.55
+	if _look_on != 0.0 and bones.has("head"):
+		bones.head.rotation.y -= _look_on
+		bones.chest.rotation.y -= _look_on * 0.3
 	_animate_core(speed, dt)
+	if bones.has("head") and not ragdolled and (absf(look_yaw) > 0.001 or absf(_look_on) > 0.001):
+		var nv := lerpf(_look_on, clampf(look_yaw, -1.25, 1.25), minf(1.0, dt * 5.0))
+		if absf(nv) < 0.002 and look_yaw == 0.0:
+			nv = 0.0
+		_look_on = nv
+		bones.head.rotation.y += _look_on
+		bones.chest.rotation.y += _look_on * 0.3
 	if stoop > 0.0 and bones.has("chest") and not ragdolled:
 		_stoop_on = stoop
 		bones.chest.rotation.x += _stoop_on
@@ -1543,6 +1572,26 @@ func _pose(dt: float, th: Array, sh: Array, up: Array, fo: Array) -> void:
 				th[i].rotation.x = -0.3
 				sh[i].rotation.x = 0.6
 
+var _imp_rb: RigidBody3D = null
+var _imp_t := 0.0
+var _imp_n := 0
+var _imp_prev := Vector3.ZERO
+func _impact_tick() -> void:
+	_imp_t -= 1.0 / 40.0
+	if _imp_t <= 0.0 or _imp_rb == null or not is_instance_valid(_imp_rb) or _imp_n >= 2:
+		if get_tree() and get_tree().physics_frame.is_connected(_impact_tick):
+			get_tree().physics_frame.disconnect(_impact_tick)
+		return
+	var v: Vector3 = _imp_rb.linear_velocity
+	if _imp_prev.length() > 6.0 and (_imp_prev - v).length() > 6.0:
+		var ex: Array = []
+		for pb in parts:
+			if is_instance_valid(pb):
+				ex.append(pb.get_rid())
+		FXW.wall_splat(get_tree().current_scene, _imp_rb.global_position - _imp_prev.normalized() * 0.15, _imp_prev, 1.3, ex, 0.8 + minf(_imp_prev.length(), 20.0) * 0.04)
+		_imp_n += 1
+	_imp_prev = v
+
 ## Ragdoll físico: cada osso vira um corpo rígido ligado por juntas com limites.
 ## gore = arranca um membro se o impacto for forte.
 func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> Array:
@@ -1557,6 +1606,19 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 			if c0 is MeshInstance3D:
 				c0.visibility_range_end = 0.0
 	var world := get_tree().current_scene
+	# atropelado: o corpo começa FORA da caixa do veículo (na frente/atrás/do lado mais perto) e a
+	# exceção de colisão com o carro só dura um instante — antes durava para sempre e o corpo
+	# atravessava a lataria
+	if ignore != null and ignore.get("body_size") != null:
+		var ihs: Vector3 = ignore.body_size * 0.5
+		var iinv: Transform3D = ignore.global_transform.affine_inverse()
+		var ilp: Vector3 = iinv * (global_position + Vector3(0, 0.9, 0))
+		if absf(ilp.z) / maxf(0.1, ihs.z) >= absf(ilp.x) / maxf(0.1, ihs.x):
+			ilp.z = signf(ilp.z if ilp.z != 0.0 else 1.0) * (ihs.z + 0.35)
+		else:
+			ilp.x = signf(ilp.x if ilp.x != 0.0 else 1.0) * (ihs.x + 0.3)
+		var ng: Vector3 = ignore.global_transform * ilp - Vector3(0, 0.9, 0)
+		global_position = Vector3(ng.x, global_position.y, ng.z)
 	var rbs := {}
 	var order := ["hips", "chest", "head", "thighL", "thighR", "shinL", "shinR", "upperL", "upperR", "foreL", "foreR"]
 	var parent_of := {"chest": "hips", "head": "chest", "thighL": "hips", "thighR": "hips", "shinL": "thighL", "shinR": "thighR", "upperL": "chest", "upperR": "chest", "foreL": "upperL", "foreR": "upperR"}
@@ -1589,6 +1651,10 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 				c.global_transform = gx
 		if ignore:
 			rb.add_collision_exception_with(ignore)
+			var ig: PhysicsBody3D = ignore
+			get_tree().create_timer(0.18).timeout.connect(func():
+				if is_instance_valid(rb) and is_instance_valid(ig):
+					rb.remove_collision_exception_with(ig))
 		rbs[n] = rb
 	var torn := ""
 	if gore and impulse.length() > 13.0:
@@ -1654,6 +1720,13 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 	world.add_child(mu)
 	mu.add_to_group("tmp")
 	rag_alive = false
+	# corpo que bate forte numa parede/chão deixa sangue nela
+	_imp_rb = rbs.get("chest")
+	_imp_t = 4.0
+	_imp_n = 0
+	_imp_prev = impulse
+	if not get_tree().physics_frame.is_connected(_impact_tick):
+		get_tree().physics_frame.connect(_impact_tick)
 	return [rbs, torn]
 
 ## ferimento visível na parte do corpo (tiro, queda, explosão): mancha de sangue presa ao osso

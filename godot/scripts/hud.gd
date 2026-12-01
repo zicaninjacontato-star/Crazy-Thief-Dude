@@ -247,6 +247,18 @@ func _ready() -> void:
 	mlabel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mlabel.size = Vector2(700, 60)
 	mlabel.add_theme_color_override("font_color", Color(1, 0.9, 0.35))
+	_alert = _label(Vector2(0, 0), 21)
+	_alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_alert.size = Vector2(760, 34)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.05, 0.07, 0.72)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	_alert.add_theme_stylebox_override("normal", sb)
+	_alert.visible = false
 	_banner = _label(Vector2(0, 0), 44)
 	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner.size = Vector2(1000, 60)
@@ -319,6 +331,14 @@ func _layout() -> void:
 			var r: Rect2 = buttons[k]
 			var sz: Vector2 = r.size * float(o[2])
 			buttons[k] = Rect2(r.get_center() + Vector2(o[0], o[1]) - sz * 0.5, sz)
+
+## aviso pequeno no topo (segurança/exército): claro, mas sem tapar a visão
+var _alert: Label
+var _alert_t := 0.0
+func alert(text: String, col: Color, secs := 3.0) -> void:
+	_alert.text = text
+	_alert.add_theme_color_override("font_color", col)
+	_alert_t = secs
 
 func banner(text: String, col: Color, secs := 3.5) -> void:
 	_banner.text = text
@@ -803,6 +823,15 @@ func _process(_dt: float) -> void:
 		tt = "   ⏱ %d:%02d" % [int(mission_timer) / 60, int(mission_timer) % 60]
 	mlabel.text = mission_text + tt
 	_banner.position = Vector2(s.x * 0.5 - 500, s.y * 0.26)
+	_alert_t -= _dt
+	_alert.visible = _alert_t > 0.0
+	_alert.size = Vector2(minf(760.0, s.x * 0.62), 34)
+	var ay := 104.0
+	var mn2 = get_parent()
+	if mn2 and mn2.get("voices") != null and mn2.voices and mn2.voices._radio_show > 0.0:
+		ay = 182.0          # embaixo da legenda do rádio da polícia
+	_alert.position = Vector2(s.x * 0.5 - _alert.size.x * 0.5, ay)
+	_alert.modulate.a = clampf(_alert_t / 0.4, 0.0, 1.0)
 	_banner_t -= _dt
 	_banner.visible = _banner_t > 0.0
 	stars.modulate.a = (0.25 if int(Time.get_ticks_msec() / 300) % 2 == 0 else 1.0) if stars_blink else 1.0

@@ -356,7 +356,15 @@ static func build(kind: String, paint: Color) -> Dictionary:
 		_box(det, Vector3(W * 0.86, 0.05, 1.9), Vector3(0, 1.06, -1.5), Color(0.1, 0.1, 0.11))
 	if kind == "offroad":
 		# para-choque de impulsão, estepe atrás, rack no teto e faróis auxiliares
-		_box(det, Vector3(W * 0.9, 0.35, 0.12), Vector3(0, 0.75, L * 0.5 + 0.1), Color(0.1, 0.1, 0.11))
+		# quebra-mato tubular no meio (antes era uma placa preta que tapava os faróis)
+		var bb := Color(0.1, 0.1, 0.11)
+		var bz := L * 0.5 + 0.14
+		_box(det, Vector3(W * 0.62, 0.07, 0.07), Vector3(0, 0.52, bz), bb)
+		_box(det, Vector3(0.62, 0.06, 0.06), Vector3(0, 0.98, bz), bb)
+		for sx in [-0.31, 0.31]:
+			_box(det, Vector3(0.06, 0.52, 0.06), Vector3(sx, 0.74, bz), bb)
+			_box(det, Vector3(0.05, 0.05, 0.18), Vector3(sx, 0.62, bz - 0.09), bb)
+		_box(det, Vector3(0.045, 0.42, 0.045), Vector3(0, 0.76, bz), bb)
 		_prim(det, preload("res://scripts/vehmodel.gd")._cyl(0.42, 0.26, 16), Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, 1.25, -L * 0.5 - 0.14)), Color(0.05, 0.05, 0.05))
 		_box(det, Vector3(W * 0.8, 0.06, 1.6), Vector3(0, 2.08, -0.6), Color(0.15, 0.15, 0.16))
 		for s in [-1.0, 1.0]:
@@ -674,8 +682,9 @@ static func _details(det: SurfaceTool, lit: SurfaceTool, litf: SurfaceTool, mir:
 		# friso preto na base das janelas (do lado da porta do motorista vai dentro da porta)
 		var y_bl := belt + 0.015
 		var x_bl: float = s * (W * 0.5 * 0.94)
-		var z_a := zc0 + 0.05
-		var z_b := zc1 - 0.05
+		# traseira alta (jipe/van/SUV): zc0 caía além da carroceria e o friso "saía" para trás como um fio
+		var z_a := maxf(zc0 + 0.05, -zf + 0.12)
+		var z_b := minf(zc1 - 0.05, zf - 0.12)
 		if s < 0.0:
 			_box(det, Vector3(0.03, 0.025, z_b - z_a), Vector3(x_bl, y_bl, (z_a + z_b) * 0.5), black)
 		else:

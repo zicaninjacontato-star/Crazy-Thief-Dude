@@ -253,6 +253,8 @@ func _poles_tick(dt: float) -> void:
 		for c in vs:
 			var lp: Vector3 = c.global_transform.affine_inverse() * pl.p
 			var hs: Vector3 = c.body_size * 0.5
+			if lp.y > 1.2 or lp.y < -4.0:
+				continue          # poste lá em cima (carro no túnel) ou embaixo (via expressa)
 			if absf(lp.x) < hs.x + 0.35 and absf(lp.z) < hs.z + 0.35 + c.linear_velocity.length() * 0.06:
 				break_pole(pl, c.linear_velocity)
 				c.linear_velocity *= 0.8

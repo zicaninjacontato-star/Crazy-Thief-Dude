@@ -95,6 +95,14 @@ func set_work(w: String, prop := "") -> void:
 		_make_body()
 
 var beach := false
+var talk_t := 0.0
+var talk_to = null
+var talk_stop := false
+## comentário com o jogador (voices): para e vira, ou segue devagar só virando a cabeça
+func start_talk(who: Node3D) -> void:
+	talk_to = who
+	talk_stop = _rng.randf() < 0.55
+	talk_t = 3.4 if talk_stop else 2.6
 var swim_y := 0.0           # altura no mar (modo "swim")
 var swim_area := Rect2()    # piscina: nunca sai dela (antes fugia nadando no ar, fora do prédio)
 func _make_body() -> void:
@@ -131,7 +139,7 @@ func hit(from_body: PhysicsBody3D, vel: Vector3, gore: bool) -> void:
 		FX.blood_trail(torn)
 
 ## derruba sem matar (empurrão forte, carro devagar). Se a vida acabar, vira morte.
-func knock(vel: Vector3, dmg: float) -> void:
+func knock(vel: Vector3, dmg: float, src: PhysicsBody3D = null) -> void:
 	if down:
 		return
 	hp -= dmg
@@ -146,7 +154,7 @@ func knock(vel: Vector3, dmg: float) -> void:
 	if _vo: _vo.say(self, "angry", 0.6)
 	_fall_y = global_position.y       # se cair de um prédio durante a derrubada, a queda conta
 	body.rag_alive = true
-	body.ragdoll(vel + Vector3(0, 1.5, 0), null, false)
+	body.ragdoll(vel + Vector3(0, 1.5, 0), src, false)
 	_rag = body.parts
 
 ## nocaute: cai desacordado (corpo mole) por ~12 s; apanhando no chão pode morrer
@@ -657,6 +665,23 @@ func _ped_tick(dt: float) -> void:
 		return
 	if mode == "":
 		_bump(dt)
+		# conversando com o jogador: para e vira o corpo inteiro para ele, ou passa devagar só olhando
+		if talk_t > 0.0 and flee <= 0.0:
+			talk_t -= dt
+			var tw = talk_to
+			if tw != null and is_instance_valid(tw):
+				var tv: Vector3 = tw.global_position - global_position
+				var ty := atan2(tv.x, tv.z) - rotation.y
+				if talk_stop:
+					body.rotation.y = lerp_angle(body.rotation.y, ty, minf(1.0, dt * 4.0))
+					body.look_yaw = clampf(wrapf(ty - body.rotation.y, -PI, PI), -0.9, 0.9)
+					body.animate(0.0, dt)
+					if talk_t <= 0.0:
+						body.look_yaw = 0.0
+					return
+				body.look_yaw = clampf(wrapf(ty - body.rotation.y, -PI, PI), -1.2, 1.2)
+			if talk_t <= 0.0:
+				body.look_yaw = 0.0
 	if stagger > 0.0:
 		stagger -= dt
 		body.animate(0.5, dt)
@@ -664,7 +689,7 @@ func _ped_tick(dt: float) -> void:
 	if limp_t > 0.0:
 		limp_t -= dt
 		body.limp = clampf(limp_t / 4.0, 0.0, 1.0)
-	var sp: float = speed * (2.8 if flee > 0.0 else 1.0) * (1.0 - 0.6 * body.limp)
+	var sp: float = speed * (2.8 if flee > 0.0 else 1.0) * (1.0 - 0.6 * body.limp) * (0.55 if talk_t > 0.0 else 1.0)
 	if RAIN > 0.3 and flee <= 0.0 and not beach:
 		if get_instance_id() % 100 < 55:
 			_umbrella(true)

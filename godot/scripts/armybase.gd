@@ -78,7 +78,7 @@ func army_alert(why: String) -> void:
 	main.police.knows = true
 	main.police.last_known = main.player.global_position
 	state = "hostile"
-	main.hud.banner("BASE MILITAR: " + why + "!  ★★★★★", Color(1, 0.2, 0.15), 3.0)
+	main.hud.alert("BASE MILITAR: " + why + "!  ★★★★★", Color(1, 0.2, 0.15), 3.0)
 
 func _on_soldier_died(_s) -> void:
 	army_alert("SOLDADO ABATIDO")
@@ -93,7 +93,7 @@ func tick(dt: float) -> void:
 	# qualquer pessoa morta lá dentro (civil, policial) também conta
 	if in_now and state != "hostile" and Time.get_ticks_msec() / 1000.0 - main.combat.last_shot_t < 0.3:
 		state = "hostile"
-		main.hud.banner("BASE MILITAR: TIROS! FOGO À VONTADE", Color(1, 0.2, 0.15), 2.5)
+		main.hud.alert("BASE MILITAR: TIROS! FOGO À VONTADE", Color(1, 0.2, 0.15), 2.5)
 	match state:
 		"calm":
 			if in_now:
@@ -103,7 +103,7 @@ func tick(dt: float) -> void:
 						warn_t = 8.0
 						_out_t = 0.0
 						main.audio.play("radio" if main.audio.sounds.has("radio") else "click", s.global_position, 2.0)
-						main.hud.banner("EXÉRCITO: ÁREA MILITAR! SAIA AGORA", Color(1, 0.8, 0.2), 4.0)
+						main.hud.alert("EXÉRCITO: ÁREA MILITAR! SAIA AGORA", Color(1, 0.8, 0.2), 4.0)
 						break
 		"warn":
 			for s in soldiers:
@@ -118,7 +118,7 @@ func tick(dt: float) -> void:
 				warn_t -= dt
 				if warn_t <= 0.0:
 					state = "hostile"
-					main.hud.banner("EXÉRCITO: FOGO!", Color(1, 0.2, 0.15), 2.0)
+					main.hud.alert("EXÉRCITO: FOGO!", Color(1, 0.2, 0.15), 2.0)
 			else:
 				_out_t += dt
 				if _out_t > 5.0:

@@ -111,7 +111,7 @@ func _process(dt: float) -> void:
 		if want != "" and _cur_key == want and _plays > _len(want) * 2.0 - 0.5:
 			_plays = 0.0
 			_track_i = (_track_i + 1) % 2
-			if randf() < 0.7 and djs.has(stv.style):
+			if randf() < 0.7 and (djs.has(stv.style) or _tts()):
 				_dj(stv.style)
 	elif enabled and in_car:
 		# a pé não tem música (pedido do usuário); no carro com o rádio desligado só a tensão da perseguição
@@ -181,21 +181,31 @@ func _dj(style: String) -> void:
 	if _djp == null:
 		_djp = AudioStreamPlayer.new()
 		add_child(_djp)
-	var pair: Array = djs[style]
-	_djp.stream = pair[1]
-	_djp.volume_db = linear_to_db(maxf(0.0005, radio_vol)) + 5.0
-	_djp.play()
-	_dj_t = (pair[1] as AudioStreamWAV).data.size() / 2.0 / SR + 0.3
 	var lines: Array = DJ_LINES[style]
-	_msg = "“" + lines[randi() % lines.size()] + "”"
+	var line: String = lines[randi() % lines.size()]
+	# voz de verdade (TTS do aparelho, locutor homem) falando a frase; a "embromation" só sem TTS
+	if _tts() and main.voices.speak_line(line, false, 1.12, int(clampf(radio_vol * 100.0, 20.0, 100.0))):
+		_dj_t = 0.6 + line.length() * 0.075
+	elif djs.has(style):
+		var pair: Array = djs[style]
+		_djp.stream = pair[1]
+		_djp.volume_db = linear_to_db(maxf(0.0005, radio_vol)) + 5.0
+		_djp.play()
+		_dj_t = (pair[1] as AudioStreamWAV).data.size() / 2.0 / SR + 0.3
+	else:
+		return
+	_msg = "“" + line + "”"
 	_sub_t = _dj_t + 1.5
 	_panel_t = maxf(_panel_t, _sub_t)
 
 ## logo da estação ao lado do minimapa por alguns segundos
 func _announce() -> void:
 	_panel_t = 4.0
-	if station >= 0 and djs.has(STATIONS[station].style):
+	if station >= 0 and (djs.has(STATIONS[station].style) or _tts()):
 		_dj(STATIONS[station].style)
+
+func _tts() -> bool:
+	return main != null and main.get("voices") != null and main.voices.tts_on() and main.voices.tts_voice != ""
 
 ## botão do HUD: próxima estação → ... → desligado → primeira
 func next_station() -> void:
@@ -211,6 +221,8 @@ func next_station() -> void:
 	_instant = true
 	if _djp:
 		_djp.stop()
+	if _dj_t > 0.0 and _tts():
+		DisplayServer.tts_stop()
 	_dj_t = 0.0
 	_sub_t = 0.0
 	_announce()

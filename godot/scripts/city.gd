@@ -2602,7 +2602,8 @@ func _tunnel() -> void:
 	_box(Vector3(w, 1.0, L), Vector3(x, -d - 0.5, (TUN_N0 + TUN_S1) * 0.5), conc, true)
 	_box(Vector3(w - 1.0, 0.05, L), Vector3(x, -d + 0.03, (TUN_N0 + TUN_S1) * 0.5), deck, false)
 	# teto (é o chão da cidade por cima) e luzes no teto
-	_box(Vector3(w, 1.4, L), Vector3(x, -0.7, (TUN_N0 + TUN_S1) * 0.5), dark, true)
+	# topo 5 cm abaixo do chão: antes ficava na mesma altura do asfalto e "piscava" (faixa clara na rua)
+	_box(Vector3(w, 1.35, L), Vector3(x, -0.725, (TUN_N0 + TUN_S1) * 0.5), dark, true)
 	var lamp := M.emissive(Color(1.0, 0.85, 0.55), 3.0)
 	var zl := TUN_S1 + 5.0
 	while zl < TUN_N0:

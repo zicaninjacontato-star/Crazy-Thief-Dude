@@ -1971,7 +1971,7 @@ func _physics_process(dt: float) -> void:
 		player.sprint = hud.sprint or Input.is_action_pressed("sprint")
 	elif passenger_ride:
 		pass       # passageiro do Uber: quem dirige é o motorista
-	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props"]:
+	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props"]:
 		var c = player.vehicle
 		var g := 1.0 if hud.gas else 0.0
 		var b := 1.0 if hud.brk else 0.0
@@ -2228,6 +2228,9 @@ func _props_tick() -> void:
 		for i in city.props_near(pos):
 			var pr: Dictionary = city.props[i]
 			var dd := Vector2(pr.pos.x - pos.x, pr.pos.z - pos.z).length()
+			# altura conta: passando por baixo (túnel) ou por cima (via expressa) não derruba o poste
+			if absf(c.global_position.y - float(pr.pos.y)) > 2.5:
+				continue
 			if dd > c.body_size.x * 0.5 + 0.7 + spd * 0.03:
 				continue
 			var need := 5.5 if pr.type == "lamp" else 14.0
@@ -2283,7 +2286,7 @@ func _crimes(dt: float) -> void:
 			if inside.call(p.global_position + Vector3(0, 0.9, 0)):
 				var spd: float = vc.linear_velocity.length()
 				if spd < 8.0:
-					p.knock(vc.linear_velocity * 1.1, 30.0)
+					p.knock(vc.linear_velocity * 1.1, 30.0, vc)
 				else:
 					# nem todo atropelamento arranca membros: só batida muito forte, e nem sempre
 					p.hit(vc, vc.linear_velocity, gore and spd > 18.0 and randf() < 0.4)
@@ -2300,7 +2303,7 @@ func _crimes(dt: float) -> void:
 				if is_instance_valid(c) and not c.down and c.get("knocked") is float and c.knocked <= 0.0 and inside.call(c.global_position + Vector3(0, 0.9, 0)):
 					var spd2: float = vc.linear_velocity.length()
 					if spd2 < 9.0 and c.has_method("knock"):
-						c.knock(vc.linear_velocity * 1.1 + Vector3(0, 1.5, 0))
+						c.knock(vc.linear_velocity * 1.1 + Vector3(0, 1.5, 0), 0.0, vc)
 					else:
 						c.hit(vc, vc.linear_velocity, gore and spd2 > 18.0 and randf() < 0.4)
 					run_over(vc, c.global_position, spd2)
@@ -2583,6 +2586,10 @@ func _process(dt: float) -> void:
 	elif not cine_cam:
 		# presa ao personagem (antes deslizava atrás de um alvo que anda aos saltos da física a 40 Hz
 		# e "tremia" para frente e para trás); o giro continua livre pelo dedo
+		# no trecho coberto do túnel a câmera não sobe para dentro do teto (via a grama por baixo)
+		var tp: Vector3 = player.vehicle.global_position if player.vehicle else player.global_position
+		if tp.y < -0.8 and absf(want_pos.x - city.TUN_X) < city.TUN_W * 0.5 + 1.0 and want_pos.z > city.TUN_S1 - 1.0 and want_pos.z < city.TUN_N0 + 1.0:
+			want_pos.y = minf(want_pos.y, -1.75)
 		cam.global_position = want_pos
 		cam.look_at(focus + (-off.normalized() * 6.0 if aiming else Vector3.ZERO), Vector3.UP)
 	# ambiente: cidade x mar pela distância da água; braçadas; carros e barcos passando
@@ -3214,10 +3221,10 @@ func _test9(v: String) -> void:
 			cam_yaw = PI * 0.5
 		if frames % 8 == 0:
 			print("HILL ", frames, " pos=", player.global_position.snapped(Vector3.ONE * 0.1), " ground_h=", snappedf(city.hill_h(player.global_position.x, player.global_position.z), 0.1))
-	if v in ["bridgedrive", "viaductdrive"]:
+	if v in ["bridgedrive", "viaductdrive", "tundrive"]:
 		if frames == 4:
-			var st0: Vector3 = Vector3(210.0, 0.8, -395.0) if v == "bridgedrive" else Vector3(-235.0, 0.8, -332.6)
-			var yaw0: float = PI if v == "bridgedrive" else PI * 0.5
+			var st0: Vector3 = Vector3(210.0, 0.8, -395.0) if v == "bridgedrive" else (Vector3(-125.5, 0.8, 300.0) if v == "tundrive" else Vector3(-235.0, 0.8, -332.6))
+			var yaw0: float = PI if v in ["bridgedrive", "tundrive"] else PI * 0.5
 			var bc = _spawn_car(st0, yaw0, Color.RED, false, "sedan")
 			player.global_position = bc.global_position
 			vehanim.cancel()
@@ -3236,7 +3243,7 @@ func _test9(v: String) -> void:
 				var r := get_world_3d().direct_space_state.intersect_ray(q)
 				print("BRG ray h=", hh, " ", (str(r.collider) + " " + str(r.position.snapped(Vector3.ONE * 0.1)) + " shape=" + str(r.shape)) if not r.is_empty() else "-")
 		if frames % 6 == 0 and player.vehicle:
-			print("BRG ", frames, " pos=", player.vehicle.global_position.snapped(Vector3.ONE * 0.1), " spd=", snappedf(player.vehicle.linear_velocity.length(), 0.1))
+			print("BRG ", frames, " pos=", player.vehicle.global_position.snapped(Vector3.ONE * 0.1), " spd=", snappedf(player.vehicle.linear_velocity.length(), 0.1), " hp=", snappedf(float(player.vehicle.get("hp")), 0.1), " cam=", cam.global_position.snapped(Vector3.ONE * 0.1))
 	if v == "physprof2" and frames == 500:
 		var pr2: Dictionary = get_meta("pp", {})
 		for k in pr2:
@@ -3662,8 +3669,70 @@ func _test9(v: String) -> void:
 			player.velocity = Vector3.ZERO
 			cam_yaw = sp[1]
 			cam_pitch = sp[2]
+	if v == "runover":
+		# atropelamento: carro do jogador acelera contra um pedestre parado; depois tiro com parede atrás
+		if frames == 4:
+			var base := Vector3(-80.0, 0.0, -34.6)
+			var rc = _spawn_car(base + Vector3(0, 0.8, 0), PI * 0.5, Color(0.85, 0.85, 0.88), false, OS.get_environment("RK") if OS.get_environment("RK") != "" else "sedan")
+			player.global_position = rc.global_position
+			vehanim.cancel()
+			finish_enter(rc)
+			var pd := Ped.new()
+			add_child(pd)
+			var r := RandomNumberGenerator.new()
+			r.seed = 5
+			var pp: Vector3 = base + Vector3(30.0, 0, 0)
+			pp.y = 0.1
+			pd.setup([pp, pp + Vector3(0.01, 0, 0), pp, pp], 0, r)
+			pd.global_position = pp
+			pd.speed = 0.0
+			pd.mode = "clerk"
+			peds.append(pd)
+			set_meta("rped", pd)
+		if frames > 6 and frames < 110 and player.vehicle:
+			player.vehicle.throttle = 1.0
+		if frames >= 110 and player.vehicle:
+			player.vehicle.throttle = 0.0
+			player.vehicle.brake_in = 1.0
+		if frames % 10 == 0 and has_meta("rped") and player.vehicle:
+			var pd2 = get_meta("rped")
+			if is_instance_valid(pd2) and pd2.down and pd2.body.parts.size() > 1:
+				var c4 = player.vehicle
+				var lp4: Vector3 = c4.global_transform.affine_inverse() * pd2.body.parts[1].global_position
+				var hs4: Vector3 = c4.body_size * 0.5
+				var inside: bool = absf(lp4.x) < hs4.x - 0.1 and absf(lp4.z) < hs4.z - 0.1 and lp4.y < hs4.y * 2.0
+				print("RUN f=", frames, " chest_local=", lp4.snapped(Vector3(0.1, 0.1, 0.1)), " inside_car=", inside, " carblood=", FX._caps.get("carblood", []).filter(func(x): return is_instance_valid(x)).size())
+		if frames >= 125 and player.vehicle:
+			cine_cam = true
+			var cc5 = player.vehicle
+			cam.global_position = cc5.global_position + cc5.global_transform.basis.z * 3.6 + cc5.global_transform.basis.x * 1.6 + Vector3(0, 1.7, 0)
+			cam.look_at(cc5.global_position + cc5.global_transform.basis.z * 1.5 + Vector3(0, 0.6, 0))
+		if frames % 20 == 0 and player.vehicle and has_meta("rped"):
+			print("RUNC f=", frames, " car=", player.vehicle.global_position.snapped(Vector3.ONE), " spd=", snappedf(player.vehicle.linear_velocity.length(), 0.1), " ped=", (get_meta("rped").global_position.snapped(Vector3.ONE) if is_instance_valid(get_meta("rped")) else "x"))
+		if frames == 150:
+			# parede: acha um prédio ao lado da rua e atira num pedestre na frente dela
+			var o: Vector3 = road_snap(player.global_position) + Vector3(0, 1.2, 0)
+			for dv in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+				var q := PhysicsRayQueryParameters3D.create(o, o + dv * 40.0, 1)
+				var rr := get_world_3d().direct_space_state.intersect_ray(q)
+				if not rr.is_empty() and rr.collider is StaticBody3D:
+					var pd3 := Ped.new()
+					add_child(pd3)
+					var r3 := RandomNumberGenerator.new()
+					r3.seed = 9
+					var p3: Vector3 = rr.position - dv * 1.3
+					p3.y = rr.position.y - 1.15
+					pd3.setup([p3, p3 + Vector3(0.01, 0, 0), p3, p3], 0, r3)
+					pd3.global_position = p3
+					peds.append(pd3)
+					combat.weapon = "pistol"
+					combat._damage(pd3, 30.0, dv, "torso")
+					print("WALL hit at ", rr.position.snapped(Vector3.ONE * 0.1), " wallblood=", FX._caps.get("wallblood", []).size())
+					break
 	if v == "v_look":
 		# câmera livre: POS=x,z  TGT=x,z  PITCH=  (HUP= altura extra)  WALK=1 anda para o alvo
+		if frames == 4 and OS.get_environment("HOUR") != "":
+			tod = float(OS.get_environment("HOUR"))
 		if frames > 3:
 			var ps := OS.get_environment("POS").split(",")
 			var ts := OS.get_environment("TGT").split(",")
@@ -4054,12 +4123,14 @@ func _test9(v: String) -> void:
 				[{"body": 0, "old": true, "prop": "cane"}, Color(0.5, 0.45, 0.4)], [{"body": 1, "old": true, "hair_style": 2}, Color(0.6, 0.5, 0.7)],
 				[{"work": "doctor"}, Color.WHITE], [{"work": "nurse", "body": 1, "hair_style": 2}, Color.WHITE],
 				[{"work": "gari", "prop": "broom"}, Color.WHITE], [{"work": "guard"}, Color.WHITE], [{"work": "worker", "body": 2}, Color.WHITE]]
+			if OS.get_environment("BEACH") != "":
+				row = [[{"body": 1, "beach": true, "hair_style": 1}, Color.WHITE], [{"body": 4, "beach": true, "hair_style": 2}, Color.WHITE], [{"body": 1, "beach": true, "hair_style": 4}, Color.WHITE], [{"body": 0, "beach": true}, Color.WHITE], [{"body": 2, "beach": true}, Color.WHITE]]
 			var by := float(OS.get_environment("BYAW")) if OS.get_environment("BYAW") != "" else 0.0
 			for i in row.size():
 				var h := Humanoid.new()
 				var ex: Dictionary = row[i][0]
 				var hair := Color(0.8, 0.8, 0.78) if ex.has("old") else Color(0.12, 0.08, 0.05)
-				h.build(row[i][1], Color(0.18, 0.2, 0.28), [Color(0.92, 0.75, 0.6), Color(0.55, 0.36, 0.22), Color(0.78, 0.56, 0.38)][i % 3], hair, ex)
+				h.build(row[i][1], Color(0.18, 0.2, 0.28) if not ex.has("beach") else Color.from_hsv(float(i) * 0.21, 0.7, 0.8), [Color(0.92, 0.75, 0.6), Color(0.55, 0.36, 0.22), Color(0.78, 0.56, 0.38)][i % 3], hair, ex)
 				add_child(h)
 				h.add_to_group("tmp")
 				h.global_position = base + Vector3(-7.8 + i * 1.3, 0, 3.0)

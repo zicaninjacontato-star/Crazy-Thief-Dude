@@ -304,7 +304,7 @@ func tick(dt: float) -> void:
 				warn_t -= dt
 				if warn_t <= 0.0:
 					state = "hostile"
-					main.hud.banner("SEGURANÇA: FOGO!", Color(1, 0.2, 0.15), 2.0)
+					main.hud.alert("SEGURANÇA: FOGO!", Color(1, 0.2, 0.15), 2.0)
 		"hostile":
 			gate_want = 1.0
 			for g in guards:
@@ -342,7 +342,7 @@ func _alarm(w) -> void:
 	main.audio.play("radio" if main.audio.sounds.has("radio") else "click", w.global_position, 2.0)
 	if w is Node3D and w.get("body") and w.body.get("arm_pose") != null:
 		w.body.arm_pose = "phone"
-	main.hud.banner("SEGURANÇA: ÁREA RESTRITA! SAIA PELO PORTÃO", Color(1, 0.8, 0.2), 4.0)
+	main.hud.alert("SEGURANÇA: ÁREA RESTRITA! SAIA PELO PORTÃO", Color(1, 0.8, 0.2), 4.0)
 
 func _calm() -> void:
 	state = "calm"

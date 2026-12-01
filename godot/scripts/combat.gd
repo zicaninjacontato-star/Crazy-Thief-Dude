@@ -812,6 +812,13 @@ func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
 	var hostile: bool = t in main.missions.hostiles()
 	if t.get("body") and t.body.has_method("add_wound") and dmg >= 8.0:
 		t.body.add_wound(zone, dir, dmg > 60.0)
+	# tiro: o sangue sai pelas costas e marca a parede/chão logo atrás (até 3,5 m)
+	if weapon != "fist" and dmg >= 8.0 and t is Node3D and dir.length() > 0.1:
+		var hy := 1.55 if zone == "head" else (0.55 if zone == "leg" else 1.15)
+		var ex: Array = []
+		if t is CollisionObject3D:
+			ex.append(t.get_rid())
+		FX.wall_splat(main, t.global_position + Vector3(0, hy, 0) + dir.normalized() * 0.3, (dir.normalized() + Vector3(0, -0.12, 0)), 3.5, ex, 0.7 + minf(dmg, 80.0) * 0.006)
 	if t.damage(dmg, dir, main.gore, null, zone):
 		if not hostile:
 			main._add_wanted(2 if was_cop else 1)

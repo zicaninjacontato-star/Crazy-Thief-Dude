@@ -154,7 +154,7 @@ func hit(from_body: PhysicsBody3D, vel: Vector3, gore: bool) -> void:
 
 ## derrubado (queda da moto, empurrão): ragdoll e levanta com animação depois de ~3 s
 var knocked := 0.0
-func knock(vel: Vector3, _dmg := 0.0) -> void:
+func knock(vel: Vector3, _dmg := 0.0, src: PhysicsBody3D = null) -> void:
 	if down or knocked > 0.0:
 		return
 	knocked = 3.0
@@ -162,7 +162,7 @@ func knock(vel: Vector3, _dmg := 0.0) -> void:
 		_fall_y = global_position.y
 	collision_mask = 0
 	body.rag_alive = true
-	body.ragdoll(vel, null, false)
+	body.ragdoll(vel, src, false)
 
 ## troca a arma (gangue sobe de nível: pistola → submetralhadora/escopeta)
 func set_weapon(w: String) -> void:

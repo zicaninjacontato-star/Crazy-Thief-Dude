@@ -50,6 +50,7 @@ var _panel: Control
 # voz falada de verdade: o TTS do aparelho (Android) em português; sem ele, a "embromation" sintetizada
 var tts_voice := ""
 var tts_fem := ""
+var tts_male := ""
 var use_tts := true
 var _tts_try := 0
 var _tts_wait := 3.0
@@ -58,22 +59,67 @@ func _find_tts() -> void:
 	if not ProjectSettings.get_setting("audio/general/text_to_speech", false) or OS.get_environment("NOTTS") != "":
 		return
 	var vs: Array = DisplayServer.tts_get_voices()
-	var best := ""
-	var best_s := -1
+	# separa vozes masculinas e femininas pelo nome/id (Google: ptd = masculina; afs/pte = femininas;
+	# Samsung: SMTm/SMTf); sem como saber, a mesma voz serve e o tom (pitch) faz a diferença
+	var best_m := ""
+	var best_f := ""
+	var best_any := ""
+	var sm := -1
+	var sf := -1
+	var sa := -1
 	for v in vs:
 		var lang: String = str(v.get("language", "")).to_lower().replace("-", "_")
 		if not lang.begins_with("pt"):
 			continue
 		var sc := 1 + (2 if lang.contains("br") else 0)
-		var nm: String = str(v.get("name", "")).to_lower()
+		var nm: String = (str(v.get("name", "")) + " " + str(v.get("id", ""))).to_lower()
 		if nm.contains("network") or nm.contains("online"):
 			sc -= 1          # voz de rede pode atrasar / não funcionar offline
-		if sc > best_s:
-			best_s = sc
-			best = str(v.get("id", ""))
-	tts_voice = best
-	if best != "" or _tts_try == 0:
-		print("TTS voices=", vs.size(), " pt=", best)
+		var id := str(v.get("id", ""))
+		var male := nm.contains("ptd") or nm.contains("smtm") or (nm.contains("male") and not nm.contains("female")) or nm.contains("masc")
+		var fem := nm.contains("afs") or nm.contains("pte") or nm.contains("smtf") or nm.contains("female") or nm.contains("femin")
+		if male and sc > sm:
+			sm = sc
+			best_m = id
+		elif fem and sc > sf:
+			sf = sc
+			best_f = id
+		if sc > sa:
+			sa = sc
+			best_any = id
+	tts_voice = best_any
+	tts_male = best_m
+	tts_fem = best_f
+	if best_any != "" or _tts_try == 0:
+		print("TTS voices=", vs.size(), " pt=", best_any, " m=", best_m, " f=", best_f)
+
+## TTS do aparelho pronto (ou ainda procurando): nesse caso nunca toca a "embromation" antiga
+func tts_on() -> bool:
+	if not use_tts or OS.get_environment("NOTTS") != "" or not ProjectSettings.get_setting("audio/general/text_to_speech", false):
+		return false
+	return tts_voice != "" or _tts_try < 10
+
+## voz para um gênero: a voz própria quando existe; senão a mesma voz com o tom deslocado
+func _voice_for(female: bool) -> Array:
+	if female:
+		if tts_fem != "":
+			return [tts_fem, 1.0]
+		if tts_male != "":
+			return [tts_male, 1.45]
+		return [tts_voice, 1.12]
+	if tts_male != "":
+		return [tts_male, 1.0]
+	if tts_fem != "":
+		return [tts_fem, 0.62]
+	return [tts_voice, 0.72]
+
+## fala uma frase (locutor da rádio, etc.) com voz masculina/feminina; true se o TTS falou
+func speak_line(text: String, female := false, rate := 1.12, vol := 90, interrupt := true) -> bool:
+	if tts_voice == "" or not use_tts:
+		return false
+	var vp: Array = _voice_for(female)
+	DisplayServer.tts_speak(text.replace("“", "").replace("”", ""), vp[0], vol, clampf(float(vp[1]), 0.5, 1.8), rate, 0, interrupt)
+	return true
 
 func setup(m: Node3D) -> void:
 	main = m
@@ -102,7 +148,7 @@ func setup(m: Node3D) -> void:
 func _process(dt: float) -> void:
 	if main == null or get_tree().paused:
 		return
-	if not _busy and not _queue.is_empty():
+	if not _busy and not _queue.is_empty() and not tts_on():
 		_busy = true
 		var job: Dictionary = _queue.pop_front()
 		WorkerThreadPool.add_task(func():
@@ -142,8 +188,9 @@ func say(node: Node3D, kind: String, chance := 1.0) -> void:
 	node.set_meta("say_t", now)
 	var lines: Array = LINES.get(kind, LINES["angry"]) if not OUTFIT.has(kind) else OUTFIT[kind]
 	var text: String = lines[_rng.randi() % lines.size()]
-	if not _tts_say(text, _mood_of(kind), cam.global_position.distance_to(node.global_position), node.get_instance_id()):
-		_speak_audio(node.global_position + Vector3(0, 1.6, 0), _mood_of(kind))
+	if not _tts_say(text, _mood_of(kind), cam.global_position.distance_to(node.global_position), node.get_instance_id(), false, _is_female(node)):
+		if not tts_on():
+			_speak_audio(node.global_position + Vector3(0, 1.6, 0), _mood_of(kind))
 	var lb := Label3D.new()
 	lb.text = text
 	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -162,21 +209,33 @@ func say(node: Node3D, kind: String, chance := 1.0) -> void:
 	_bubbles.append({"label": lb, "node": node, "t": 2.6 + text.length() * 0.03})
 
 ## fala o texto com a voz do aparelho; volume cai com a distância, tom pela "pessoa" (id), ritmo pelo humor
-func _tts_say(text: String, mood: String, dist: float, who: int, radio := false) -> bool:
+func _tts_say(text: String, mood: String, dist: float, who: int, radio := false, female := false) -> bool:
 	if tts_voice == "" or not use_tts:
 		return false
 	if not radio and DisplayServer.tts_is_speaking():
 		return true            # já tem alguém falando: só o balão
 	var clean := text.replace("!!", "!").replace("...", ",")
-	var pitch := 0.75 + float(who % 7) * 0.09         # 0,75..1,29 (graves e agudas)
+	var vp: Array = _voice_for(female)
+	# variação pequena por pessoa (sem misturar: homem grave, mulher aguda)
+	var pitch: float = float(vp[1]) * (0.92 + float(who % 5) * 0.04)
 	var rate: float = {"angry": 1.18, "scared": 1.3, "chat": 1.05}.get(mood, 1.1)
 	var vol := int(clampf(100.0 * (1.0 - dist / 34.0), 15.0, 100.0))
 	if radio:
-		pitch = 0.9
+		vp = _voice_for(false)
+		pitch = float(vp[1]) * 0.95
 		rate = 1.22
 		vol = 85
-	DisplayServer.tts_speak(clean, tts_voice, vol, pitch, rate, 0, radio)
+	DisplayServer.tts_speak(clean, vp[0], vol, clampf(pitch, 0.5, 1.8), rate, 0, radio)
 	return true
+
+## mulher? (pedestre com corpo feminino; policiais/soldados/gangsters são homens)
+func _is_female(node) -> bool:
+	if node == null or not is_instance_valid(node):
+		return false
+	var vx = node.get("vex")
+	if vx is Dictionary:
+		return int(vx.get("body", 0)) in [1, 4]
+	return false
 
 func _mood_of(kind: String) -> String:
 	if kind in ["angry", "getup", "brawl", "carjack", "crash"]:
@@ -260,8 +319,8 @@ func _comment_tick(dt: float) -> void:
 		opts.append("jacket")
 	opts.append("generic")
 	# vira para o jogador e fala
-	var to: Vector3 = pl.global_position - best.global_position
-	best.rotation.y = atan2(to.x, to.z)
+	if best.has_method("start_talk"):
+		best.start_talk(pl)
 	say(best, opts[_rng.randi() % opts.size()])
 
 # ---------------------------------------------------------------- rádio da polícia
@@ -355,7 +414,7 @@ func _radio(text: String) -> void:
 	var key := "police_%d" % (_rng.randi() % 5)
 	if _tts_say(text, "police", 0.0, 0, true):
 		return
-	if clips.has(key):
+	if clips.has(key) and not tts_on():
 		_radio_p.stream = clips[key]
 		_radio_p.volume_db = -3.0
 		_radio_p.play()
