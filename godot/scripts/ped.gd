@@ -522,7 +522,51 @@ func _process(dt: float) -> void:
 	_acc = 0.0
 	_ped_tick(dt)
 
+## chuva (`weather` atualiza): metade das pessoas abre guarda-chuva, o resto apressa o passo
+static var RAIN := 0.0
+var _umb: Node3D = null
+func _umbrella(on: bool) -> void:
+	if on == (_umb != null):
+		return
+	if not on:
+		if is_instance_valid(_umb):
+			_umb.queue_free()
+		_umb = null
+		if body and body.arm_pose == "umbrella":
+			body.arm_pose = ""
+		return
+	if body == null or not body.bones.has("chest"):
+		return
+	var u := Node3D.new()
+	var hue := float(get_instance_id() % 97) / 97.0
+	var cm := M.plain(Color.from_hsv(hue, 0.55, 0.55) if get_instance_id() % 3 != 0 else Color(0.06, 0.06, 0.07), 0.6)
+	var cy := CylinderMesh.new()
+	cy.top_radius = 0.03
+	cy.bottom_radius = 0.66
+	cy.height = 0.26
+	cy.radial_segments = 8
+	cy.rings = 1
+	var can := MeshInstance3D.new()
+	can.mesh = cy
+	can.material_override = cm
+	can.position = Vector3(0.06, 1.08, 0.14)
+	can.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	u.add_child(can)
+	var st := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.022, 1.0, 0.022)
+	st.mesh = bm
+	st.material_override = M.plain(Color(0.15, 0.15, 0.15), 0.5)
+	st.position = Vector3(0.1, 0.55, 0.2)
+	st.rotation.z = 0.06
+	u.add_child(st)
+	body.bones.chest.add_child(u)
+	_umb = u
+	body.arm_pose = "umbrella"
+
 func _ped_tick(dt: float) -> void:
+	if _umb != null and (down or knocked != 0.0 or mode != "" or flee > 0.0 or RAIN < 0.2):
+		_umbrella(false)
 	if down:
 		_t += dt
 		if _t > 1.6 and _t - dt <= 1.6 and _rag.size() > 1 and is_instance_valid(_rag[1]):
@@ -562,6 +606,12 @@ func _ped_tick(dt: float) -> void:
 		limp_t -= dt
 		body.limp = clampf(limp_t / 4.0, 0.0, 1.0)
 	var sp: float = speed * (2.8 if flee > 0.0 else 1.0) * (1.0 - 0.6 * body.limp)
+	if RAIN > 0.3 and flee <= 0.0 and not beach:
+		if get_instance_id() % 100 < 55:
+			_umbrella(true)
+			sp *= 1.15
+		else:
+			sp *= 1.9          # sem guarda-chuva: passo corrido, fugindo da chuva
 	flee -= dt
 	var target: Vector3
 	if cross_to != Vector3.INF:

@@ -785,9 +785,19 @@ func animate(speed: float, dt: float) -> void:
 		bones.head.rotation.x = -0.1
 		return
 	if sitting:
+		# pernas cabem no assoalho do carro: com pouco espaço a canela vai para frente (antes o pé atravessava o piso)
+		var shk := 1.35
+		var pc = get_parent()
+		if pc and pc.get("seat_floor") == null and pc.get_parent():
+			pc = pc.get_parent()
+		if pc and pc.get("seat_floor") != null and float(pc.seat_floor) > -5.0 and scale.y > 0.01:
+			var fl: float = (float(pc.seat_floor) - position.y) / scale.y
+			var room: float = 0.9 - fl
+			if room < 0.5:
+				shk = 1.45 - acos(clampf(room / 0.5, 0.25, 1.0))
 		for k in 2:
 			th[k].rotation.x = -1.45
-			sh[k].rotation.x = 1.35
+			sh[k].rotation.x = shk
 			up[k].rotation.x = -0.75
 			fo[k].rotation.x = -0.55
 		bones.chest.rotation.x = -0.32
@@ -999,6 +1009,10 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 				fo[k3].rotation.x = -0.3 + sin(_t * 7.0 + k3 * 2.0) * 0.25
 			bones.head.rotation.x = -0.2
 			return
+	if arm_pose == "umbrella":   # segurando o cabo do guarda-chuva na frente do peito
+		up[1].rotation = Vector3(-0.45, 0, -0.1)
+		fo[1].rotation.x = -1.35
+		return
 	if arm_pose == "phone":
 		up[1].rotation = Vector3(-0.35, 0, -0.75)
 		fo[1].rotation.x = -2.35
@@ -1102,6 +1116,8 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 		up[0].rotation = Vector3(-0.5, 0, 0.3)
 		fo[0].rotation.x = -0.8
 
+var swim_vy := 0.0
+var _sp := 1.3
 func _swim(speed: float, dt: float, th: Array, sh: Array, up: Array, fo: Array) -> void:
 	var mv := clampf(speed / 2.0, 0.0, 1.0)
 	_w = lerpf(_w, mv, minf(1.0, dt * 4.0))
@@ -1109,11 +1125,17 @@ func _swim(speed: float, dt: float, th: Array, sh: Array, up: Array, fo: Array) 
 	if _wr < WR_T:
 		_water_recover(dt, th, sh, up, fo)
 		return
-	if _w > 0.25 or dive:
+	# debaixo d'água a inclinação segue a velocidade vertical: descendo = cabeça para baixo,
+	# subindo = cabeça para cima, nadando na mesma profundidade = deitado na horizontal
+	var pt := 1.3
+	if dive:
+		pt = 1.5 - clampf(swim_vy / 2.6, -1.0, 1.0) * 0.55
+	_sp = lerpf(_sp, pt, minf(1.0, dt * 3.0))
+	if _w > 0.25 or (dive and absf(swim_vy) > 0.6):
 		# crawl: corpo deitado, braços girando em círculo alternados, pernada curta e rápida
-		bones.hips.rotation.x = 1.3 + (0.6 if dive else 0.0)
+		bones.hips.rotation.x = _sp
 		bones.hips.position.y = 0.6
-		bones.head.rotation.x = -1.0 + (0.6 if dive else 0.0)
+		bones.head.rotation.x = -1.0 + (0.35 if dive else 0.0) + (_sp - 1.3) * 0.5
 		bones.chest.rotation.y = sin(phase) * 0.25
 		# rolagem do corpo acompanhando a braçada e respiração de lado a cada duas braçadas
 		bones.hips.rotation.z = sin(phase) * 0.22

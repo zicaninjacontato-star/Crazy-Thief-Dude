@@ -9,6 +9,7 @@ extends Node3D
 ## - Configurações → Clima: Automático / Sempre limpo / Sempre chuva / Tempestade.
 
 const M := preload("res://scripts/mats.gd")
+const Ped := preload("res://scripts/ped.gd")
 
 var main: Node3D
 var state := "clear"
@@ -30,6 +31,43 @@ var _thunder_at := -1.0
 var _wet_mats: Array = []      # [material, rugosidade original, cor original]
 var _wet_q := -1.0
 var _morning_done := -1
+# cobertura (tetos) em volta do jogador: grade COV_N×COV_N de COV_CELL m; altura do teto em R8
+const COV_N := 12
+const COV_CELL := 3.0
+const COV_H := 60.0
+var _cov_img: Image
+var _cov_tex: ImageTexture
+var _cov_org := Vector2.ZERO
+var _cov_base := 0.0
+var _cov_i := 0
+var _cov_new: PackedFloat32Array = PackedFloat32Array()
+var _cov_next_org := Vector2.ZERO
+var _cov_next_base := 0.0
+var _rain_mat: ShaderMaterial
+const RAIN_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, shadows_disabled;
+uniform sampler2D cover : filter_nearest, repeat_disable;
+uniform vec3 org;
+uniform float cell = 3.0;
+uniform float n = 12.0;
+uniform float hmax = 60.0;
+varying vec3 wp;
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(normalize(cross(vec3(0.0, 1.0, 0.0), INV_VIEW_MATRIX[2].xyz)), 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(normalize(cross(INV_VIEW_MATRIX[0].xyz, vec3(0.0, 1.0, 0.0))), 0.0), MODEL_MATRIX[3]);
+	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0), vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0), vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+	wp = MODEL_MATRIX[3].xyz + vec3(0.0, VERTEX.y, 0.0);
+}
+void fragment() {
+	vec2 uv = (wp.xz - org.xz) / (cell * n);
+	if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
+		float h = texture(cover, uv).r;
+		if (h > 0.0 && wp.y < org.y + h * hmax) { discard; }
+	}
+	ALBEDO = vec3(0.75, 0.8, 0.9);
+	ALPHA = 0.32;
+}
+"""
 
 const TARGET := {
 	"clear":  {"cloud": 0.0,  "rain": 0.0, "fog": 0.0,    "wave": 0.0, "storm": 0.0},
@@ -118,6 +156,8 @@ func _process(dt: float) -> void:
 		wet = maxf(0.0, wet - dt / 240.0)
 	_rain_tick(dt)
 	_wet_tick()
+	_party_tick(dt)
+	Ped.RAIN = rain
 	_storm_tick(dt)
 	_grip_tick()
 	if main.world2:
@@ -145,12 +185,18 @@ func _make_rain() -> void:
 	_rain_p.process_material = pm
 	var qm := QuadMesh.new()
 	qm.size = Vector2(0.022, 0.75)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.75, 0.8, 0.9, 0.32)
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-	mat.billboard_keep_scale = true
+	# gota com "máscara de cobertura": não aparece debaixo de teto (vista de dentro de casa a chuva
+	# continua caindo lá fora, pela janela/porta)
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = RAIN_SHADER
+	mat.shader = sh
+	_cov_img = Image.create(COV_N, COV_N, false, Image.FORMAT_R8)
+	_cov_tex = ImageTexture.create_from_image(_cov_img)
+	mat.set_shader_parameter("cover", _cov_tex)
+	mat.set_shader_parameter("cell", COV_CELL)
+	mat.set_shader_parameter("n", float(COV_N))
+	_rain_mat = mat
 	qm.material = mat
 	_rain_p.draw_pass_1 = qm
 	_rain_p.emitting = false
@@ -199,7 +245,9 @@ func _rain_tick(_dt: float) -> void:
 	var on: bool = rain > 0.05 and not main._uw_fog and main.interior == ""
 	# dentro de casa (teto em cima) não chove na câmera
 	var inside: bool = main._indoor > 0.5
-	_rain_p.emitting = on and not inside
+	if on:
+		_cover_tick()
+	_rain_p.emitting = on
 	_splash_p.emitting = on and not inside and not main.player.swimming
 	if on:
 		var vel := Vector3.ZERO
@@ -223,6 +271,61 @@ func _rain_tick(_dt: float) -> void:
 	if _rain_snd:
 		var vol := rain * (0.35 if inside else 1.0) * (0.6 if main.player.vehicle else 1.0)
 		_rain_snd.volume_db = linear_to_db(maxf(0.0005, vol * 0.7))
+
+## varre a grade de cobertura aos poucos (24 raios por quadro): de cada célula, um raio para cima
+## a partir da altura do jogador; achou teto = guarda a altura (as gotas abaixo dela somem)
+func _cover_tick() -> void:
+	var pp: Vector3 = main.player.global_position
+	if _cov_i == 0:
+		_cov_next_org = Vector2(floorf(pp.x / COV_CELL) * COV_CELL, floorf(pp.z / COV_CELL) * COV_CELL) - Vector2.ONE * COV_CELL * COV_N * 0.5
+		_cov_next_base = pp.y - 4.0
+		_cov_new.resize(COV_N * COV_N)
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.new()
+	q.collision_mask = 1
+	var cnt := 0
+	while cnt < 24 and _cov_i < COV_N * COV_N:
+		var cx := _cov_i % COV_N
+		var cz := _cov_i / COV_N
+		var x := _cov_next_org.x + (cx + 0.5) * COV_CELL
+		var z := _cov_next_org.y + (cz + 0.5) * COV_CELL
+		q.from = Vector3(x, pp.y + 1.2, z)
+		q.to = Vector3(x, pp.y + 45.0, z)
+		var hit := space.intersect_ray(q)
+		_cov_new[_cov_i] = 0.0
+		if not hit.is_empty():
+			_cov_new[_cov_i] = clampf((hit.position.y - _cov_next_base) / COV_H, 0.02, 1.0)
+		_cov_i += 1
+		cnt += 1
+	if _cov_i >= COV_N * COV_N:
+		_cov_i = 0
+		for i in COV_N * COV_N:
+			_cov_img.set_pixel(i % COV_N, i / COV_N, Color(_cov_new[i], 0, 0))
+		_cov_tex.update(_cov_img)
+		_cov_org = _cov_next_org
+		_cov_base = _cov_next_base
+		_rain_mat.set_shader_parameter("org", Vector3(_cov_org.x, _cov_base, _cov_org.y))
+
+## festa no terraço: com chuva todo mundo vai embora (some); parou de chover, a festa volta
+## (só quando o jogador não está em cima de um dos terraços, para ninguém "aparecer" na frente dele)
+var _party_off := false
+var _party_t := 0.0
+func _party_tick(dt: float) -> void:
+	_party_t -= dt
+	if _party_t > 0.0:
+		return
+	_party_t = 2.0
+	if rain > 0.3:
+		main.clear_roof_party()
+		_party_off = true
+	elif _party_off and rain < 0.08:
+		var pp: Vector3 = main.player.global_position
+		for rt in main.city.rooftops:
+			var r: Rect2 = rt.rect
+			if r.grow(25.0).has_point(Vector2(pp.x, pp.z)) and pp.y > 6.0:
+				return
+		main._spawn_roof_party()
+		_party_off = false
 
 # ---------------------------------------------------------------- rua molhada
 func _collect_wet_mats() -> void:

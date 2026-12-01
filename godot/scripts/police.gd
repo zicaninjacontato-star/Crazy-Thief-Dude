@@ -156,8 +156,8 @@ func tick(dt: float) -> void:
 	var near = null
 	var nd := 1e9
 	for u in units:
-		if u.car == main.player.vehicle:
-			continue
+		if u.car == main.player.vehicle or u.car.get("siren_on") == false:
+			continue          # só viaturas com a sirene ligada tocam (equipe fora = só o giroflex)
 		var d: float = u.car.global_position.distance_to(pp)
 		if d < nd:
 			nd = d
@@ -388,7 +388,8 @@ func _crew_out(u: Dictionary, s: int) -> void:
 	u.out = true
 	var c = u.car
 	if "siren_on" in c:
-		c.siren_on = false        # desceram: a sirene para (o giroflex também)
+		c.siren_on = false
+		c.beacon = true     # desceram: o som para, o giroflex continua piscando
 	c.ai_target = null
 	c.throttle = 0.0
 	c.brake_in = 1.0

@@ -374,9 +374,6 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	if taxi:
 		_box(lit, Vector3(0.7, 0.22, 0.3), Vector3(0, _top(top, 0.0) + 0.14, -0.1), Color(1.0, 0.9, 0.35))
 		_box(det, Vector3(0.74, 0.04, 0.34), Vector3(0, _top(top, 0.0) + 0.02, -0.1), Color(0.1, 0.1, 0.1))
-		for zz in range(-10, 11):
-			_box(det, Vector3(0.02, 0.08, 0.16), Vector3(W * 0.5 - 0.02, 0.62, zz * 0.18), Color(0.05, 0.05, 0.05) if zz % 2 == 0 else Color(0.95, 0.95, 0.95))
-			_box(det, Vector3(0.02, 0.08, 0.16), Vector3(-W * 0.5 + 0.02, 0.62, zz * 0.18), Color(0.05, 0.05, 0.05) if zz % 2 == 0 else Color(0.95, 0.95, 0.95))
 	_commit(root, det, vc_mat())
 	_add(root, mir, paint_m)
 	_commit(root, lit, vc_lit())
@@ -395,7 +392,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 			wheels.append({"node": n, "pos": Vector3((W * 0.5 - 0.15) * s, wr, wz), "front": wz > 0})
 	var seat_z := drv_z
 	var door := {"zf": d_zf, "zb": d_zb, "y0": 0.32, "y1": belt + 0.02, "x": W * 0.5, "node": door_node, "trunk": trunk_node, "trunk_z": zc0, "L": L, "hood": hood_node, "bumpers": bumpers, "hood_z": [h_z0, h_z1]}
-	return {"root": root, "wheels": wheels, "wr": wr, "seat": Vector3(0.38, seat_y, seat_z), "size": Vector3(W, roof_max, L), "door": door, "paint": paint}
+	return {"root": root, "wheels": wheels, "wr": wr, "seat": Vector3(0.38, seat_y, seat_z), "size": Vector3(W, roof_max, L), "door": door, "paint": paint, "floor": floor_y}
 
 static func _first_cabin_z(top: Array, belt: float, front: bool) -> float:
 	# z onde o teto (vidro) encontra a linha de cintura, na frente ou atrás

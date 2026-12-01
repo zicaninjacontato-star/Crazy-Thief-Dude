@@ -79,28 +79,162 @@ static func blood_burst(world: Node, pos: Vector3, dir: Vector3, amount := 20) -
 	p.global_position = pos
 	p.emitting = true
 	p.get_tree().create_timer(2.0).timeout.connect(p.queue_free)
+	# respingos no chão para onde o jorro foi
+	var hd := Vector3(dir.x, 0, dir.z)
+	var nsp := clampi(amount / 8, 1, 4)
+	var tw := p.get_tree().create_timer(0.3)
+	tw.timeout.connect(func():
+		if not is_instance_valid(world):
+			return
+		for i in nsp:
+			var at: Vector3 = pos + hd.normalized() * randf_range(0.3, 1.6) + Vector3(randf_range(-0.5, 0.5), 0, randf_range(-0.5, 0.5))
+			var sm := splat(world, at, randf_range(0.35, 0.8))
+			if sm:
+				_capped("splat", sm, 40)
+				sm.get_tree().create_timer(45.0).timeout.connect(sm.queue_free))
+
+## manchas de sangue com textura (poça com bordas irregulares, gotas em volta e respingos em raio)
+## em vez do disco vermelho. 4 variações geradas uma vez.
+static var _splats: Array = []
+static var _splat_mats: Array = []
+static var _plane: PlaneMesh
+static func _make_splats() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	for v in 4:
+		var S := 128
+		var img := Image.create(S, S, false, Image.FORMAT_RGBA8)
+		var blobs := []
+		var nb := 5 + v * 2
+		for i in nb:
+			var r: float = rng.randf_range(10.0, 26.0) * (1.0 if i < 4 else 0.6)
+			var a := rng.randf() * TAU
+			var d: float = rng.randf_range(0.0, 18.0) * (0.4 if i < 3 else 1.0)
+			blobs.append([Vector2(64, 64) + Vector2(cos(a), sin(a)) * d, r])
+		# respingos: gotas e riscos que saem do centro numa direção principal
+		var drops := []
+		var main_a := rng.randf() * TAU
+		for i in 26:
+			var a2: float = main_a + rng.randf_range(-1.1, 1.1) if i < 18 else rng.randf() * TAU
+			var d2: float = rng.randf_range(30.0, 58.0)
+			drops.append([Vector2(64, 64) + Vector2(cos(a2), sin(a2)) * d2, rng.randf_range(1.2, 3.6), a2])
+		for y in S:
+			for x in S:
+				var p := Vector2(x, y)
+				var f := 0.0
+				for bl in blobs:
+					var q: float = 1.0 - p.distance_to(bl[0]) / bl[1]
+					f = maxf(f, q)
+				# borda ondulada
+				var ang := atan2(y - 64.0, x - 64.0)
+				f += sin(ang * 7.0 + v) * 0.05 + sin(ang * 13.0 + v * 2.0) * 0.03
+				var al := clampf(f * 6.0, 0.0, 1.0)
+				for dp in drops:
+					var dv: Vector2 = p - dp[0]
+					# risco alongado na direção do respingo
+					var dirv := Vector2(cos(dp[2]), sin(dp[2]))
+					var along := dv.dot(dirv)
+					var side := dv.dot(Vector2(-dirv.y, dirv.x))
+					var e: float = (along * along) / (dp[1] * dp[1] * 4.0) + (side * side) / (dp[1] * dp[1])
+					if e < 1.0:
+						al = maxf(al, clampf((1.0 - e) * 3.0, 0.0, 1.0))
+				var dark := clampf(f * 1.4, 0.0, 1.0)
+				var c := Color(0.36, 0.015, 0.02).lerp(Color(0.2, 0.0, 0.01), dark)
+				img.set_pixel(x, y, Color(c.r, c.g, c.b, al * 0.95))
+		img.generate_mipmaps()
+		var tex := ImageTexture.create_from_image(img)
+		_splats.append(tex)
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = tex
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.roughness = 0.12
+		m.metallic_specular = 0.8
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_splat_mats.append(m)
+	_plane = PlaneMesh.new()
+	_plane.size = Vector2(1, 1)
+
+static func _ground_y(world: Node, pos: Vector3) -> float:
+	var w3 = world.get_world_3d() if world is Node3D else null
+	if w3 == null:
+		return 0.16 if absf(pos.y - 0.15) < 0.4 else 0.01
+	var q := PhysicsRayQueryParameters3D.create(pos + Vector3(0, 0.8, 0), pos + Vector3(0, -6.0, 0), 1)
+	var r: Dictionary = w3.direct_space_state.intersect_ray(q)
+	if r.is_empty() or not (r.collider is StaticBody3D):
+		return 0.16 if absf(pos.y - 0.15) < 0.4 else 0.01
+	return r.position.y
+
+static func splat(world: Node, pos: Vector3, size: float, grow := 0.0) -> MeshInstance3D:
+	if not blood_on:
+		return null
+	if _splats.is_empty():
+		_make_splats()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _plane
+	mi.material_override = _splat_mats[randi() % _splat_mats.size()]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 60.0
+	world.add_child(mi)
+	tmp(mi)
+	mi.global_position = Vector3(pos.x, _ground_y(world, pos) + 0.012 + randf() * 0.004, pos.z)
+	mi.rotation.y = randf() * TAU
+	if grow > 0.0:
+		mi.scale = Vector3.ONE * size * 0.25
+		var tw := mi.create_tween()
+		tw.tween_property(mi, "scale", Vector3.ONE * size, grow).set_ease(Tween.EASE_OUT)
+	else:
+		mi.scale = Vector3.ONE * size
+	return mi
 
 static func blood_pool(world: Node, pos: Vector3) -> void:
-	if not blood_on:
+	var mi := splat(world, pos, randf_range(1.9, 2.6), 6.0)
+	if mi == null:
 		return
-	if _pool_mesh == null:
-		_pool_mesh = CylinderMesh.new()
-		_pool_mesh.top_radius = 0.5
-		_pool_mesh.bottom_radius = 0.5
-		_pool_mesh.height = 0.01
-		_pool_mesh.radial_segments = 20
-	var mi := MeshInstance3D.new()
-	mi.mesh = _pool_mesh
-	mi.material_override = blood_mat()
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	world.add_child(mi)
 	_capped("pool", mi, 30)
-	var ground := 0.16 if absf(pos.y - 0.15) < 0.4 else 0.01
-	mi.global_position = Vector3(pos.x, ground + 0.006, pos.z)
-	mi.scale = Vector3(0.1, 1, 0.1)
-	var tw := mi.create_tween()
-	tw.tween_property(mi, "scale", Vector3(1.6, 1, 1.3), 6.0).set_ease(Tween.EASE_OUT)
 	mi.get_tree().create_timer(60.0).timeout.connect(mi.queue_free)
+
+## sangue no veículo onde a pessoa foi atingida (decalque na lataria, anda com o carro)
+static func car_blood(car: Node3D, pos: Vector3, spd: float) -> void:
+	if not blood_on or car.get("body_size") == null:
+		return
+	if _splats.is_empty():
+		_make_splats()
+	var hs: Vector3 = car.body_size * 0.5
+	var lp: Vector3 = car.global_transform.affine_inverse() * pos
+	var n := Vector3.ZERO
+	var pt := lp
+	if absf(lp.x) / maxf(0.1, hs.x) > absf(lp.z) / maxf(0.1, hs.z):
+		n = Vector3(signf(lp.x), 0, 0)
+		pt.x = hs.x * n.x + n.x * 0.02
+		pt.z = clampf(lp.z, -hs.z * 0.9, hs.z * 0.9)
+	else:
+		n = Vector3(0, 0, signf(lp.z))
+		pt.z = hs.z * n.z + n.z * 0.02
+		pt.x = clampf(lp.x, -hs.x * 0.85, hs.x * 0.85)
+	pt.y = clampf(lp.y, 0.5, hs.y * 1.4)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _plane
+	mi.material_override = _splat_mats[randi() % _splat_mats.size()]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var par: Node3D = car.get("model_root") if car.get("model_root") != null else car
+	par.add_child(mi)
+	_capped("carblood", mi, 24)
+	# o plano (normal +Y) fica de frente para fora da lataria
+	var bz := Vector3.UP
+	mi.transform = Transform3D(Basis(n.cross(bz), n, bz), pt)
+	var sz := clampf(0.45 + spd * 0.035, 0.45, 1.3)
+	mi.scale = Vector3(sz, 1, sz)
+	mi.rotate_object_local(Vector3.UP, randf() * TAU)
+	# em batida forte também respinga no capô/para-brisa
+	if spd > 12.0 and n.z > 0.5:
+		var m2 := MeshInstance3D.new()
+		m2.mesh = _plane
+		m2.material_override = _splat_mats[randi() % _splat_mats.size()]
+		par.add_child(m2)
+		_capped("carblood", m2, 24)
+		m2.position = Vector3(clampf(lp.x, -hs.x * 0.6, hs.x * 0.6), hs.y * 1.05, hs.z * 0.55)
+		m2.rotation.y = randf() * TAU
+		m2.scale = Vector3.ONE * 0.8
 
 ## pequenas gotas saindo de um membro arrancado durante 2 s
 static func blood_trail(rb: Node3D) -> void:

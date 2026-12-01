@@ -18,11 +18,13 @@ var police := false
 var ai_target: Node3D = null
 var driver: Node = null
 var _lights: Array = []
+var beacon := false        # só o giroflex (equipe desceu: sem som)
 var siren_on := false      # sirene + giroflex (viaturas da polícia ligam; o jogador liga/desliga)
 var _t := 0.0
 var wheels: Array = []
 var body_size := Vector3(1.8, 1.4, 4.6)
 var seat := Vector3(0.38, 0.5, 0.0)
+var seat_floor := -9.0          # altura do assoalho (pernas de quem senta cabem nele)
 var _flip_t := 0.0
 var kind := "sedan"
 var spin: Array = []        # rodas visuais que giram sozinhas (moto)
@@ -197,6 +199,7 @@ func setup(kind: String, paint: Color) -> void:
 	add_child(cs2)
 	body_size = size
 	seat = built.seat
+	seat_floor = float(built.get("floor", -9.0))
 	add_child(built.root)
 	model_root = built.root
 	paint_c = built.get("paint", paint)
@@ -509,6 +512,25 @@ var hood_pop := 0.0           # capô levantado/dobrado
 var bent: Array = []          # rodas entortadas
 
 ## deforma a lataria de verdade: a peça atingida afunda, enruga, solta ou abre conforme a força
+## atropelou alguém: amassado pequeno no ponto do impacto (mais fundo quanto mais rápido); acima de
+## ~15 m/s o corpo bate no para-brisa e trinca o vidro
+func bump_dent(world_pos: Vector3, spd: float) -> void:
+	if model_root == null or kind in ["moto"]:
+		return
+	var lp: Vector3 = global_transform.affine_inverse() * world_pos
+	var ld := Vector3(lp.x, 0, lp.z)
+	if ld.length() < 0.01:
+		ld = Vector3(0, 0, 1)
+	ld = ld.normalized()
+	var hx: float = body_size.x * 0.5
+	var hz: float = body_size.z * 0.5
+	var k := 1.0 / maxf(absf(ld.x) / hx, absf(ld.z) / hz)
+	var pt := ld * k + Vector3(0, 0.75, 0)
+	var depth := clampf((spd - 6.0) * 0.009, 0.02, 0.13)
+	_deform(model_root, pt, ld, depth, 0.45 + depth, Vector3.ONE)
+	if spd > 15.0 and ld.z > 0.6 and _glass_hits == 0:
+		break_glass()          # o corpo bate no para-brisa: trinca
+
 func _impact_at(local_dir: Vector3, sev: float) -> void:
 	if model_root == null or sev < 7.0:
 		return
@@ -786,7 +808,7 @@ func _physics_process(dt: float) -> void:
 	_t += dt
 	if police:
 		for k in _lights.size():
-			_lights[k].visible = siren_on and int(_t * 6.0 + k) % 2 == 0
+			_lights[k].visible = (siren_on or beacon) and int(_t * 6.0 + k) % 2 == 0
 	# otimização: carro parado longe do jogador "dorme" (sem física) até alguém mexer nele
 	if freeze and (absf(throttle) > 0.01 or driver != null):
 		freeze = false

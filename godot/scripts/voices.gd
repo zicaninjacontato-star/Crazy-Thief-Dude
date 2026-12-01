@@ -47,10 +47,38 @@ var _radio_show := 0.0
 var _radio_p: AudioStreamPlayer
 var _rng := RandomNumberGenerator.new()
 var _panel: Control
+# voz falada de verdade: o TTS do aparelho (Android) em português; sem ele, a "embromation" sintetizada
+var tts_voice := ""
+var tts_fem := ""
+var use_tts := true
+var _tts_try := 0
+var _tts_wait := 3.0
+
+func _find_tts() -> void:
+	if not ProjectSettings.get_setting("audio/general/text_to_speech", false) or OS.get_environment("NOTTS") != "":
+		return
+	var vs: Array = DisplayServer.tts_get_voices()
+	var best := ""
+	var best_s := -1
+	for v in vs:
+		var lang: String = str(v.get("language", "")).to_lower().replace("-", "_")
+		if not lang.begins_with("pt"):
+			continue
+		var sc := 1 + (2 if lang.contains("br") else 0)
+		var nm: String = str(v.get("name", "")).to_lower()
+		if nm.contains("network") or nm.contains("online"):
+			sc -= 1          # voz de rede pode atrasar / não funcionar offline
+		if sc > best_s:
+			best_s = sc
+			best = str(v.get("id", ""))
+	tts_voice = best
+	if best != "" or _tts_try == 0:
+		print("TTS voices=", vs.size(), " pt=", best)
 
 func setup(m: Node3D) -> void:
 	main = m
 	_rng.randomize()
+	_find_tts()
 	# humor → [f0 base, sílabas, contorno]; 2 masculinas e 2 femininas de cada
 	var k := 0
 	for mood in ["angry", "scared", "chat"]:
@@ -80,6 +108,13 @@ func _process(dt: float) -> void:
 		WorkerThreadPool.add_task(func():
 			var w = babble(job)
 			call_deferred("_done", job.key, w), false, "vozes")
+	# no Android o TTS inicia aos poucos: tenta achar a voz em português por ~30 s
+	if tts_voice == "" and _tts_try < 10:
+		_tts_wait -= dt
+		if _tts_wait <= 0.0:
+			_tts_wait = 3.0
+			_tts_try += 1
+			_find_tts()
 	_bubble_tick(dt)
 	_comment_tick(dt)
 	_police_tick(dt)
@@ -107,7 +142,8 @@ func say(node: Node3D, kind: String, chance := 1.0) -> void:
 	node.set_meta("say_t", now)
 	var lines: Array = LINES.get(kind, LINES["angry"]) if not OUTFIT.has(kind) else OUTFIT[kind]
 	var text: String = lines[_rng.randi() % lines.size()]
-	_speak_audio(node.global_position + Vector3(0, 1.6, 0), _mood_of(kind))
+	if not _tts_say(text, _mood_of(kind), cam.global_position.distance_to(node.global_position), node.get_instance_id()):
+		_speak_audio(node.global_position + Vector3(0, 1.6, 0), _mood_of(kind))
 	var lb := Label3D.new()
 	lb.text = text
 	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -124,6 +160,23 @@ func say(node: Node3D, kind: String, chance := 1.0) -> void:
 	main.add_child(lb)
 	lb.global_position = node.global_position + Vector3(0, 2.3, 0)
 	_bubbles.append({"label": lb, "node": node, "t": 2.6 + text.length() * 0.03})
+
+## fala o texto com a voz do aparelho; volume cai com a distância, tom pela "pessoa" (id), ritmo pelo humor
+func _tts_say(text: String, mood: String, dist: float, who: int, radio := false) -> bool:
+	if tts_voice == "" or not use_tts:
+		return false
+	if not radio and DisplayServer.tts_is_speaking():
+		return true            # já tem alguém falando: só o balão
+	var clean := text.replace("!!", "!").replace("...", ",")
+	var pitch := 0.75 + float(who % 7) * 0.09         # 0,75..1,29 (graves e agudas)
+	var rate: float = {"angry": 1.18, "scared": 1.3, "chat": 1.05}.get(mood, 1.1)
+	var vol := int(clampf(100.0 * (1.0 - dist / 34.0), 15.0, 100.0))
+	if radio:
+		pitch = 0.9
+		rate = 1.22
+		vol = 85
+	DisplayServer.tts_speak(clean, tts_voice, vol, pitch, rate, 0, radio)
+	return true
 
 func _mood_of(kind: String) -> String:
 	if kind in ["angry", "getup", "brawl", "carjack", "crash"]:
@@ -300,6 +353,8 @@ func _radio(text: String) -> void:
 	_radio_msg = text
 	_radio_show = 5.5
 	var key := "police_%d" % (_rng.randi() % 5)
+	if _tts_say(text, "police", 0.0, 0, true):
+		return
 	if clips.has(key):
 		_radio_p.stream = clips[key]
 		_radio_p.volume_db = -3.0

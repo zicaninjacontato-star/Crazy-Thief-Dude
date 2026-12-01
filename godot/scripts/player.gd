@@ -106,6 +106,9 @@ func _physics_process(dt: float) -> void:
 	# nado: no mar, na altura da água (no píer, a 1,6 m, anda normal)
 	var wy: float = world2.WATER_Y if world2 else 0.9
 	var swim_now: bool = world2 != null and world2.is_swim(global_position.x, global_position.z) and global_position.y < wy - 0.15 + (0.6 if swimming else 0.0)
+	# com o pé no chão e a água abaixo do peito, anda (só nada com o corpo todo na água)
+	if swim_now and is_on_floor() and wy - global_position.y < 1.25:
+		swim_now = false
 	if swim_now and is_on_floor() and global_position.y > wy - 0.3:
 		swim_now = false      # pisando em algo acima da água (convés, píer, rampa)
 	if swim_now != swimming:
@@ -139,6 +142,7 @@ func _physics_process(dt: float) -> void:
 			velocity.y = clampf((surf - global_position.y) * 3.0, -2.5, 2.8)
 		underwater = global_position.y < surf - 0.5
 		body.dive = diving or underwater
+		body.swim_vy = velocity.y
 	elif not is_on_floor():
 		velocity.y -= gravity * dt
 	move_and_slide()
@@ -193,6 +197,21 @@ func _ride_tick(dt: float) -> void:
 	var lw: Vector3 = c.global_transform.basis.inverse() * want
 	lw.y = 0
 	ride_local += lw.limit_length(1.0) * walk_speed * 0.9 * dt
+	# altura = superfície do veículo embaixo do pé (teto da cabine, caçamba, capô...): antes ficava
+	# na altura onde pousou e andava "flutuando" sobre a caçamba
+	var top_w: Vector3 = c.global_transform * Vector3(ride_local.x, half.y * 2.0 + 1.5, ride_local.z)
+	var bot_w: Vector3 = c.global_transform * Vector3(ride_local.x, -0.3, ride_local.z)
+	var rq := PhysicsRayQueryParameters3D.create(top_w, bot_w, 1)
+	rq.exclude = [get_rid()]
+	var rh := get_world_3d().direct_space_state.intersect_ray(rq)
+	if not rh.is_empty() and rh.collider == c:
+		var ly: float = (c.global_transform.affine_inverse() * rh.position).y
+		ride_local.y = move_toward(ride_local.y, ly + 0.02, dt * 6.0) if ly < ride_local.y - 0.05 else ly + 0.02
+	elif rh.is_empty() or rh.collider != c:
+		# pisou fora do veículo: cai
+		ride = null
+		velocity = c.linear_velocity
+		return
 	global_position = c.global_transform * ride_local
 	velocity = c.linear_velocity
 	# a câmera gira junto com o carro

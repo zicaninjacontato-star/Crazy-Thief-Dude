@@ -297,10 +297,13 @@ func _visits_tick(dt: float) -> void:
 	for vs in visits.duplicate():
 		var car = vs.car
 		if not is_instance_valid(car) or car.dead:
-			for cr in vs.crew:
-				if is_instance_valid(cr):
-					cr.queue_free()
-			visits.erase(vs)
+			_visit_release(vs, true)
+			continue
+		# o jogador roubou a viatura/ambulância: a equipe fica a pé (assustada/brava) e a visita acaba
+		if car == player.vehicle:
+			_visit_release(vs, false)
+			if vs.kind == "police":
+				police.cop_attacked(car.global_position)
 			continue
 		vs.t += dt
 		match vs.state:
@@ -317,27 +320,127 @@ func _visits_tick(dt: float) -> void:
 					if car.linear_velocity.length() < 1.0:
 						_visit_arrive(vs)
 			"there":
-				for cr in vs.crew:
-					if not is_instance_valid(cr) or cr.down:
-						continue
-					if vs.kind == "ambulance":
-						var to: Vector3 = player.global_position - cr.global_position
-						to.y = 0
-						if to.length() > 1.6 and player.vehicle == null:
-							cr.global_position += to.normalized() * 2.4 * dt      # paramédico vai até você
-							cr.body.rotation.y = atan2(to.x, to.z)
-							cr.body.animate(2.4, dt)
-						elif player.vehicle == null and hp < 100.0 and not combat.dead:
-							hp = 100.0       # paramédico cuidou de você
-							audio.play("cash", null, -10.0)
-				if vs.t > 28.0:
-					_visit_leave(vs)
+				if vs.kind == "police":
+					_visit_police(vs, dt)
+				else:
+					_visit_medic(vs, dt)
 			"leaving":
-				missions.drive_to(car, vs.target, vs.target, 13.0)
-				if vs.t > 25.0 and car.global_position.distance_to(player.global_position) > 70.0:
+				var lp: PackedVector3Array = vs.path
+				if vs.i < lp.size():
+					missions.drive_to(car, lp[vs.i], lp[mini(vs.i + 1, lp.size() - 1)], 13.0)
+					if Vector2(car.global_position.x - lp[vs.i].x, car.global_position.z - lp[vs.i].z).length() < 7.0:
+						vs.i += 1
+				else:
+					car.throttle = 0.0
+					car.brake_in = 1.0
+				if (vs.t > 25.0 or vs.i >= lp.size()) and car.global_position.distance_to(player.global_position) > 70.0:
 					cars.erase(car)
 					car.queue_free()
 					visits.erase(vs)
+
+## polícia chamada (190): se há gangue atirando por perto, os policiais trocam tiro com ela e os gangsters
+## revidam neles; senão patrulham o local. Ficam enquanto houver tiroteio (até 3 min)
+func _visit_police(vs: Dictionary, dt: float) -> void:
+	vs.chk = vs.get("chk", 0.0) - dt
+	if vs.chk > 0.0:
+		return
+	vs.chk = 0.5
+	var gs: Array = incidents._gangsters_near(vs.target, 55.0) if incidents else []
+	var alive := 0
+	for cr in vs.crew:
+		if not is_instance_valid(cr) or cr.down:
+			continue
+		alive += 1
+		var t = incidents._nearest(cr.global_position, gs, 60.0) if not gs.is_empty() else null
+		if t != null:
+			cr.target = t
+			cr.searching = false
+			cr.cool = minf(cr.cool, 1.0)
+		elif wanted == 0:
+			cr.target = null
+	for q in gs:
+		if Time.get_ticks_msec() / 1000.0 < q.get_meta("alt_t", 0.0):
+			continue
+		q.set_meta("alt_t", Time.get_ticks_msec() / 1000.0 + rng.randf_range(2.0, 4.0))
+		var cp = incidents._nearest(q.global_position, vs.crew, 40.0)
+		q.alt_target = cp if (cp != null and rng.randf() < 0.7) else null
+	if not gs.is_empty() and alive > 0 and vs.t < 180.0:
+		vs.fight = true
+		return
+	if (vs.get("fight", false) and gs.is_empty()) or vs.t > 32.0 or alive == 0:
+		for q in incidents._gangsters_near(vs.target, 80.0) if incidents else []:
+			q.alt_target = null
+		_visit_leave(vs)
+
+## ambulância (192): os paramédicos vão até você, atendem (ajoelhados) e voltam para a van
+func _visit_medic(vs: Dictionary, dt: float) -> void:
+	var car = vs.car
+	var back := 0
+	for cr in vs.crew:
+		if not is_instance_valid(cr) or cr.down:
+			back += 1
+			continue
+		var st: String = cr.get_meta("vst", "go")
+		var goal: Vector3 = player.global_position
+		if st == "back":
+			goal = car.global_position + car.global_transform.basis.x * (car.body_size.x * 0.5 + 0.6) * float(cr.get_meta("side", 1.0))
+		var to: Vector3 = goal - cr.global_position
+		to.y = 0
+		var near_d: float = 1.3 if st != "back" else 0.7
+		if st == "treat":
+			cr.set_meta("tt", float(cr.get_meta("tt", 0.0)) + dt)
+			cr.body.arm_pose = "talk"
+			cr.body.rotation.y = atan2(to.x, to.z)
+			cr.body.animate(0.0, dt)
+			if float(cr.get_meta("tt")) > 3.0:
+				if hp < 100.0 and not combat.dead:
+					hp = 100.0
+					audio.play("cash", null, -10.0)
+					_msg("Paramédico: vida restaurada", true)
+				cr.body.arm_pose = ""
+				cr.set_meta("vst", "back")
+		elif to.length() > near_d and (st == "back" or player.vehicle == null):
+			cr.global_position += to.normalized() * 2.6 * dt
+			cr.global_position.y = ground_at(cr.global_position, [car.get_rid()], 1.0) + 0.02
+			cr.body.rotation.y = atan2(to.x, to.z)
+			cr.body.animate(2.6, dt)
+		elif st == "go":
+			cr.set_meta("vst", "treat")
+		elif st == "back":
+			cr.visible = false           # entrou na van
+			back += 1
+		else:
+			cr.body.animate(0.0, dt)
+	if back >= vs.crew.size() or vs.t > 45.0:
+		_visit_leave(vs)
+
+## a equipe sai do controle da visita (carro roubado/destruído)
+func _visit_release(vs: Dictionary, free_crew: bool) -> void:
+	for cr in vs.crew:
+		if not is_instance_valid(cr):
+			continue
+		if vs.kind == "police":
+			if free_crew and not cr.down:
+				cr.target = player if wanted > 0 else null
+			continue
+		if cr.down:
+			continue
+		# paramédico vira pedestre comum e foge
+		cr.visible = true
+		cr.mode = ""
+		var loop: Array = city.walk_loops[0]
+		for l in city.walk_loops:
+			if l[0].distance_to(cr.global_position) < loop[0].distance_to(cr.global_position):
+				loop = l
+		cr.loop = loop
+		cr.idx = 0
+		cr.speed = 1.3
+		cr.scare()
+		peds.append(cr)
+	if is_instance_valid(vs.car):
+		vs.car.siren_on = false
+		vs.car.remove_meta("visit")
+	visits.erase(vs)
 
 func _visit_arrive(vs: Dictionary) -> void:
 	vs.state = "there"
@@ -345,6 +448,8 @@ func _visit_arrive(vs: Dictionary) -> void:
 	var car = vs.car
 	if car.has_method("set_door"):
 		car.set_door(1.0)
+	car.siren_on = false
+	car.beacon = true
 	for k in 2:
 		var side: float = 1.0 if k == 0 else -1.0
 		var pos: Vector3 = car.global_position + car.global_transform.basis.x * (car.body_size.x * 0.5 + 0.8) * side + Vector3(0, 0.2, 0)
@@ -368,6 +473,8 @@ func _visit_arrive(vs: Dictionary) -> void:
 			cr.global_position = pos
 			cr.speed = 0.0
 			cr.mode = "clerk"
+			cr.set_meta("side", side)
+			cr.set_meta("vst", "go")
 		cr.add_to_group("tmp")
 		vs.crew.append(cr)
 
@@ -380,11 +487,16 @@ func _visit_leave(vs: Dictionary) -> void:
 	var car = vs.car
 	if car.has_method("set_door"):
 		car.set_door(0.0)
+	# vai embora pelas ruas até um ponto longe
 	var a := rng.randf() * TAU
-	vs.target = car.global_position + Vector3(cos(a), 0, sin(a)) * 200.0
+	var far: Vector3 = road_snap(car.global_position + Vector3(cos(a), 0, sin(a)) * 220.0)
+	vs.path = route_path(car.global_position, far)
+	vs.i = 1
+	vs.target = far
 	vs.state = "leaving"
 	vs.t = 0.0
 	car.siren_on = false
+	car.beacon = false
 
 ## 666: quase nunca atende. Quando atende: som de terror, a tela escurece, um demônio sobe do
 ## chão na sua frente e te mata (mesmo com vida infinita)
@@ -893,6 +1005,32 @@ func _on_vehicle_destroyed(c) -> void:
 		eject_player(Vector3.ZERO)
 		hp -= 60.0
 		combat.knockdown(vel + Vector3(randf_range(-3, 3), 8.0, randf_range(-3, 3)), 3.0)
+	elif c is VehicleBody3D and c.kind == "moto":
+		# piloto de moto: a explosão o arremessa (já queimado), não fica sentado na carcaça
+		var info: Dictionary = traffic_sys.release(c)
+		var h = info.get("drv", null)
+		if h == null and c.has_meta("drv_node"):
+			h = c.get_meta("drv_node")
+		if h != null and is_instance_valid(h):
+			var hp0: Vector3 = h.global_position + Vector3(0, 0.9, 0)
+			h.queue_free()
+			if c.has_meta("drv_node"):
+				c.remove_meta("drv_node")
+			var q := Ped.new()
+			add_child(q)
+			q.setup([hp0, hp0, hp0, hp0], 0, rng)
+			var burnt := Color(0.07, 0.06, 0.055)
+			q._cols = [burnt, burnt, Color(0.12, 0.09, 0.07), burnt]
+			q.body.queue_free()
+			q._make_body()
+			q.global_position = hp0
+			q.died.connect(_on_ped_died)
+			peds.append(q)
+			q.hit(null, c.linear_velocity + Vector3(randf_range(-4, 4), 11.0, randf_range(-4, 4)), false)
+			if q._rag.size() > 1 and is_instance_valid(q._rag[1]):
+				var fe: CPUParticles3D = FX.fire_emitter(q._rag[1], Vector3.ZERO)
+				fe.amount = 10
+				get_tree().create_timer(5.0).timeout.connect(func(): if is_instance_valid(fe): fe.emitting = false)
 
 # ---------------------------------------------------------------- lojas com interior
 const SHOP_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "LOJA DE ROUPAS"}
@@ -1068,6 +1206,16 @@ func _water_tick(dt: float) -> void:
 	else:
 		breath = minf(100.0, breath + dt * 30.0)
 	hud.breath = breath if (player.swimming and breath < 99.5) else -1.0
+	# sem ar: a tela escurece nas bordas e treme em espasmos (cada vez mais forte)
+	var suf := 0.0
+	if (player.underwater or in_sunk) and not combat.dead:
+		suf = clampf((35.0 - breath) / 35.0, 0.0, 1.0)
+	hud.suffocate = lerpf(hud.suffocate, suf, minf(1.0, dt * 3.0))
+	var tt := Time.get_ticks_msec() / 1000.0
+	var spasm: float = pow(maxf(0.0, sin(tt * 4.2)), 6.0)
+	var sk: float = hud.suffocate * (0.012 + spasm * 0.05)
+	cam.h_offset = sin(tt * 37.0) * sk
+	cam.v_offset = cos(tt * 29.0) * sk
 	var uw: bool = cam.global_position.y < world2.WATER_Y - 0.05 and world2.is_water(cam.global_position.x, cam.global_position.z)
 	if uw != _uw_fog:
 		_uw_fog = uw
@@ -2114,32 +2262,56 @@ func _car_vs_player() -> void:
 func _crimes(dt: float) -> void:
 	var vc = player.vehicle
 	if vc != null and vc.linear_velocity.length() > 3.0:
+		var inv: Transform3D = vc.global_transform.affine_inverse()
+		var hs: Vector3 = vc.body_size * 0.5
+		var air: bool = vc.kind in ["heli", "plane"]
+		# caixa do veículo (frente/traseira inclusive); antes era um raio de 2,2 m do centro e quem estava
+		# na frente do para-choque "escorregava" pelo carro sem ser atingido
+		var inside := func(pos: Vector3) -> bool:
+			var lp: Vector3 = inv * pos
+			if air:
+				return Vector2(lp.x, lp.z).length() < maxf(hs.x, hs.z) and lp.y > -1.9 - 0.9 and lp.y < 1.2
+			return absf(lp.x) < hs.x + 0.45 and absf(lp.z) < hs.z + 0.5 and lp.y > -1.9 and lp.y < hs.y * 2.0 + 0.3
 		for p in peds:
 			if not is_instance_valid(p) or p.down: continue
-			var d: Vector3 = p.global_position - vc.global_position
-			var dy: float = d.y
-			d.y = 0
-			# só atropela se encostar de verdade (helicóptero/avião no alto passava "por cima" e matava)
-			var reach: float = 2.2 if not (vc.kind in ["heli", "plane"]) else maxf(vc.body_size.x, vc.body_size.z) * 0.5
-			if d.length() < reach and dy > -1.9 and dy < 1.2:
+			if inside.call(p.global_position + Vector3(0, 0.9, 0)):
 				var spd: float = vc.linear_velocity.length()
 				if spd < 8.0:
 					p.knock(vc.linear_velocity * 1.1, 30.0)
 				else:
-					p.hit(vc, vc.linear_velocity, gore)
+					# nem todo atropelamento arranca membros: só batida muito forte, e nem sempre
+					p.hit(vc, vc.linear_velocity, gore and spd > 18.0 and randf() < 0.4)
+				run_over(vc, p.global_position, spd)
 				audio.play("hit", p.global_position, 4.0)
 				audio.play("scream", p.global_position, -2.0)
 				_add_wanted(1)
 				for q in peds:
 					if q != p and q.global_position.distance_to(p.global_position) < 18.0:
 						q.scare()
-	# policiais e capangas também podem ser atropelados
-	if vc != null and vc.linear_velocity.length() > 4.0:
-		for c in combat.cops + missions.hostiles():
-			if is_instance_valid(c) and not c.down and c.global_position.distance_to(vc.global_position) < vc.body_size.x * 0.5 + 1.0:
-				c.hit(vc, vc.linear_velocity, gore)
-				audio.play("hit", c.global_position, 4.0)
-				_add_wanted(2 if c in combat.cops else 0)
+		# policiais e capangas também (patrulha sem estrela inclusive): devagar derruba, rápido mata
+		if vc.linear_velocity.length() > 4.0:
+			for c in combat.cops + missions.hostiles():
+				if is_instance_valid(c) and not c.down and c.get("knocked") is float and c.knocked <= 0.0 and inside.call(c.global_position + Vector3(0, 0.9, 0)):
+					var spd2: float = vc.linear_velocity.length()
+					if spd2 < 9.0 and c.has_method("knock"):
+						c.knock(vc.linear_velocity * 1.1 + Vector3(0, 1.5, 0))
+					else:
+						c.hit(vc, vc.linear_velocity, gore and spd2 > 18.0 and randf() < 0.4)
+					run_over(vc, c.global_position, spd2)
+					audio.play("hit", c.global_position, 4.0)
+					_add_wanted(2 if c in combat.cops else 0)
+
+## atropelamento: o carro sente o impacto (amassa um pouco pela velocidade e fica com sangue onde bateu)
+func run_over(vc, pos: Vector3, spd: float) -> void:
+	if not is_instance_valid(vc):
+		return
+	if vc.has_method("bump_dent") and spd > 6.0:
+		vc.bump_dent(pos, spd)
+	if gore_blood_on() and vc is Node3D:
+		FX.car_blood(vc, pos + Vector3(0, 0.9, 0), spd)
+
+func gore_blood_on() -> bool:
+	return FX.blood_on
 
 ## crime: a polícia só vem se VIR o crime ou se uma testemunha ligar. Com testemunha, a polícia
 ## procura numa zona amarela em volta do local do crime até achar o jogador.
@@ -2452,7 +2624,8 @@ func _process(dt: float) -> void:
 	if own_siren:
 		audio.set_siren(true, 0.0)
 	else:
-		audio.set_siren(police_car != null, police_car.global_position.distance_to(player.global_position) if police_car else 999.0)
+		var sc_on: bool = police_car != null and police_car.get("siren_on") == true
+		audio.set_siren(sc_on, police_car.global_position.distance_to(player.global_position) if sc_on else 999.0)
 	# HUD
 	fps_acc += dt
 	fps_n += 1
@@ -2720,6 +2893,15 @@ func _test9(v: String) -> void:
 	if v == "fullmap":
 		if frames == 6:
 			hud.map_waypoint = Vector3(120.0, 0, -100.0)
+			if OS.get_environment("WP") != "":
+				var wp := OS.get_environment("WP").split(",")
+				hud.map_waypoint = Vector3(float(wp[0]), 0, float(wp[1]))
+			var t0 := Time.get_ticks_usec()
+			var rp := route_path(player.global_position, hud.map_waypoint)
+			print("RTE nodes=", _rg_pts.size(), " pts=", rp.size(), " us=", Time.get_ticks_usec() - t0, " ", rp)
+			t0 = Time.get_ticks_usec()
+			rp = route_path(player.global_position, hud.map_waypoint)
+			print("RTE again us=", Time.get_ticks_usec() - t0)
 		if frames == 10:
 			hud.open_map()
 			print("MAP paused_on_open=", get_tree().paused)
@@ -2851,9 +3033,9 @@ func _test9(v: String) -> void:
 			print("SIR ", frames, " veh=", player.vehicle != null, " avail=", hud.siren_avail, " on=", hud.siren_on, " tgt=", snappedf(audio.sir_target, 0.01), " btn=", hud.buttons.has("siren"))
 	if v == "coast2":
 		if frames > 3:
-			player.global_position = Vector3(-100.0, 0.5, 208.0)
-			cam_yaw = PI + 0.4
-			cam_pitch = 0.35
+			player.global_position = Vector3(float(OS.get_environment("CX")) if OS.get_environment("CX") != "" else 60.0, 1.4, world2.ISL_Z1 + 4.0)
+			cam_yaw = PI + 0.6
+			cam_pitch = 0.25
 	if v == "aimcar":
 		if frames == 4:
 			combat.weapon = "pistol"
@@ -3846,10 +4028,27 @@ func _test9(v: String) -> void:
 				cam_yaw = -PI * 0.5
 			elif wv == "car":
 				_spawn_car(road_snap(player.global_position) + Vector3(0, 0.6, -6.0), 0.0, Color(0.7, 0.1, 0.1), false, "sedan")
+			elif wv == "inside":
+				var dr: Vector3 = city.safehouse.door
+				player.global_position = dr + (city.safehouse.spawn - dr).normalized() * 2.5
+				player.global_position.y = city.safehouse.spawn.y
+			if OS.get_environment("CYAW") != "":
+				cam_yaw = float(OS.get_environment("CYAW"))
 		if frames > 2:
 			cam_pitch = -0.12
 		if frames == 40 and OS.get_environment("BOLT") != "":
 			weather._bolt_t = 0.0
+		if frames >= 150 and frames % 20 == 10 and OS.get_environment("NEARPED") != "":
+			var best = null
+			for q in peds:
+				if is_instance_valid(q) and q.mode == "" and q._umb != null and (best == null or q.global_position.distance_to(player.global_position) < best.global_position.distance_to(player.global_position)):
+					best = q
+			if best:
+				var bf: Vector3 = best.body.global_basis.z
+				player.global_position = best.global_position + bf * 4.0 + Vector3(0, 0.2, 0)
+				var to2: Vector3 = best.global_position - player.global_position
+				cam_yaw = atan2(to2.x, to2.z) + PI
+				print("UMB ", frames, " peds_umb=", peds.filter(func(q): return is_instance_valid(q) and q._umb != null).size())
 		if frames % 30 == 0:
 			print("WTH ", frames, " state=", weather.state, " cloud=", snappedf(weather.cloud, 0.01), " rain=", snappedf(weather.rain, 0.01), " wet=", snappedf(weather.wet, 0.01), " fog=", snappedf(world_env.fog_density, 0.0001), " sun=", snappedf(sun.light_energy, 0.01), " drops=", weather._rain_p.emitting, " wetmats=", weather._wet_mats.size(), " wave=", snappedf(world2.wave_k, 0.01), " indoor=", snappedf(_indoor, 0.01), " interior=", interior, " paused=", get_tree().paused)
 	if v == "radio":
@@ -4377,11 +4576,13 @@ func _test_views() -> void:
 		if frames == 4:
 			var rc = _spawn_car(Vector3(city._center(3), 0.7, -0.5 * city.CELL - 2.6), -PI * 0.5, Color.WHITE, false, "pickup")
 			rc.unlocked = false
-			player.global_position = rc.global_transform * Vector3(0, 2.0, -1.4)
+			player.global_position = rc.global_transform * (Vector3(0, 2.9, 0.0) if OS.get_environment("RWALK") != "" else Vector3(0, 2.0, -1.4))
 			set_meta("rc", rc)
 		var rcc = get_meta("rc", null)
-		if frames > 20 and rcc:
+		if frames > 20 and rcc and OS.get_environment("RWALK") == "":
 			rcc.throttle = 0.5
+		if OS.get_environment("RWALK") != "" and frames > 30 and frames < 80 and player.ride != null:
+			player.ride_local.z -= 0.06       # anda do teto da cabine para a caçamba
 		if frames % 6 == 0 and frames < 90 and rcc:
 			print("RIDE ", frames, " ride=", player.ride != null, " rel=", (rcc.global_transform.affine_inverse() * player.global_position).snapped(Vector3.ONE * 0.1), " carv=", snappedf(rcc.linear_velocity.length(), 0.1), " down=", snappedf(combat.down_t, 0.1))
 	if v == "crashreact":
@@ -5034,39 +5235,193 @@ func road_snap(p: Vector3) -> Vector3:
 			rz = r
 	return Vector3(rx, 0, q.z) if absf(q.x - rx) < absf(q.z - rz) else Vector3(q.x, 0, rz)
 
+## GPS: grafo das ruas (grade + estradas dos distritos, pontes, viaduto) com caminho mínimo (Dijkstra).
+## O rastro sai do jogador, entra na rua mais próxima, segue as ruas e só sai delas no fim
+## (destino fora da rua = último trecho reto). Antes era um "L" pela grade que cortava quarteirões.
+var _rg_pts: Array = []        # posições dos nós (Vector2)
+var _rg_adj: Array = []        # [[vizinho, distância], ...]
+var _rg_segs: Array = []       # [a, b, [[t, nó], ...] ordenado]
+func _rg_node(p: Vector2, keys: Dictionary) -> int:
+	var k := Vector2i(roundi(p.x * 0.5), roundi(p.y * 0.5))
+	if keys.has(k):
+		return keys[k]
+	keys[k] = _rg_pts.size()
+	_rg_pts.append(p)
+	_rg_adj.append([])
+	return _rg_pts.size() - 1
+
+func _rg_link(i: int, j: int) -> void:
+	if i == j:
+		return
+	var d: float = (_rg_pts[i] as Vector2).distance_to(_rg_pts[j])
+	for e in _rg_adj[i]:
+		if e[0] == j:
+			return
+	_rg_adj[i].append([j, d])
+	_rg_adj[j].append([i, d])
+
+func _rg_build() -> void:
+	_rg_pts.clear()
+	_rg_adj.clear()
+	_rg_segs.clear()
+	var ext: float = city.N * city.CELL * 0.5
+	var segs := []
+	for r in hud.map_roads:
+		segs.append([Vector2(r, -ext), Vector2(r, ext)])
+		segs.append([Vector2(-ext, r), Vector2(ext, r)])
+	for e in city.extra_roads:
+		var ea: Vector3 = e[0]
+		var eb: Vector3 = e[1]
+		if Vector2(ea.x, ea.z).distance_to(Vector2(eb.x, eb.z)) > 2.0:
+			segs.append([Vector2(ea.x, ea.z), Vector2(eb.x, eb.z)])
+	var ts := []
+	for s0 in segs:
+		ts.append([0.0, 1.0])
+	var joins := []   # [seg, t, outro seg, t do outro]
+	for i in segs.size():
+		var a1: Vector2 = segs[i][0]
+		var b1: Vector2 = segs[i][1]
+		for j in range(i + 1, segs.size()):
+			var a2: Vector2 = segs[j][0]
+			var b2: Vector2 = segs[j][1]
+			var ip = Geometry2D.segment_intersects_segment(a1, b1, a2, b2)
+			if ip != null:
+				var t1: float = (ip - a1).length() / maxf(0.001, (b1 - a1).length())
+				var t2: float = (ip - a2).length() / maxf(0.001, (b2 - a2).length())
+				ts[i].append(t1)
+				ts[j].append(t2)
+				joins.append([i, t1, j, t2])
+				continue
+			# pontas que quase encostam (estrada que termina na beira de outra rua)
+			for pair in [[i, j], [j, i]]:
+				var sa: Vector2 = segs[pair[0]][0]
+				var sb: Vector2 = segs[pair[0]][1]
+				for te in [0.0, 1.0]:
+					var ep: Vector2 = segs[pair[1]][0] if te == 0.0 else segs[pair[1]][1]
+					var cp := Geometry2D.get_closest_point_to_segment(ep, sa, sb)
+					if cp.distance_to(ep) < 12.0:
+						var tc: float = (cp - sa).length() / maxf(0.001, (sb - sa).length())
+						ts[pair[0]].append(tc)
+						joins.append([pair[0], tc, pair[1], te])
+	var keys := {}
+	for i in segs.size():
+		var a1: Vector2 = segs[i][0]
+		var b1: Vector2 = segs[i][1]
+		var lst: Array = ts[i]
+		lst.sort()
+		var nodes := []
+		var last := -1
+		for t in lst:
+			var n := _rg_node(a1.lerp(b1, t), keys)
+			if n == last:
+				continue
+			if last >= 0:
+				_rg_link(last, n)
+			nodes.append([t, n])
+			last = n
+		_rg_segs.append([a1, b1, nodes])
+	for jn in joins:
+		var p1: Vector2 = (segs[jn[0]][0] as Vector2).lerp(segs[jn[0]][1], jn[1])
+		var p2: Vector2 = (segs[jn[2]][0] as Vector2).lerp(segs[jn[2]][1], jn[3])
+		_rg_link(_rg_node(p1, keys), _rg_node(p2, keys))
+
+## ponto da rua mais próximo: [segmento, t, ponto, distância]
+func _rg_attach(p: Vector2) -> Array:
+	var best := [-1, 0.0, p, 1e9]
+	for i in _rg_segs.size():
+		var sa: Vector2 = _rg_segs[i][0]
+		var sb: Vector2 = _rg_segs[i][1]
+		var cp := Geometry2D.get_closest_point_to_segment(p, sa, sb)
+		var d := cp.distance_to(p)
+		if d < best[3]:
+			best = [i, (cp - sa).length() / maxf(0.001, (sb - sa).length()), cp, d]
+	return best
+
 func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 	var out := PackedVector3Array()
-	var ext: float = city.N * city.CELL * 0.5
-	var roads: Array = hud.map_roads
-	var near_r := func(v: float) -> float:
-		var best: float = roads[0]
-		for r in roads:
-			if absf(r - v) < absf(best - v):
-				best = r
-		return best
-	var ca := Vector3(clampf(a.x, -ext, ext), 0, clampf(a.z, -ext, ext))
-	var cb := Vector3(clampf(b.x, -ext, ext), 0, clampf(b.z, -ext, ext))
+	if _rg_pts.is_empty():
+		_rg_build()
+	var a2 := Vector2(a.x, a.z)
+	var b2 := Vector2(b.x, b.z)
+	var ta := _rg_attach(a2)
+	var tb := _rg_attach(b2)
 	out.append(a)
-	if ca.distance_to(a) > 1.0:
-		out.append(ca)
-	var rxa: float = near_r.call(ca.x)
-	var rza: float = near_r.call(ca.z)
-	var rxb: float = near_r.call(cb.x)
-	var rzb: float = near_r.call(cb.z)
-	var va := absf(ca.x - rxa) < absf(ca.z - rza)     # a está numa rua vertical (x fixo)
-	var vb := absf(cb.x - rxb) < absf(cb.z - rzb)
-	if va and vb:
-		var rzm: float = near_r.call((ca.z + cb.z) * 0.5)
-		out.append_array([Vector3(rxa, 0, ca.z), Vector3(rxa, 0, rzm), Vector3(rxb, 0, rzm), Vector3(rxb, 0, cb.z)])
-	elif va and not vb:
-		out.append_array([Vector3(rxa, 0, ca.z), Vector3(rxa, 0, rzb), Vector3(cb.x, 0, rzb)])
-	elif not va and vb:
-		out.append_array([Vector3(ca.x, 0, rza), Vector3(rxb, 0, rza), Vector3(rxb, 0, cb.z)])
-	else:
-		var rxm: float = near_r.call((ca.x + cb.x) * 0.5)
-		out.append_array([Vector3(ca.x, 0, rza), Vector3(rxm, 0, rza), Vector3(rxm, 0, rzb), Vector3(cb.x, 0, rzb)])
-	out.append(cb)
-	if cb.distance_to(b) > 1.0:
+	if ta[0] < 0 or tb[0] < 0:
+		out.append(b)
+		return out
+	var n := _rg_pts.size()
+	var NA := n
+	var NB := n + 1
+	var pts: Array = _rg_pts.duplicate()
+	pts.append(ta[2])
+	pts.append(tb[2])
+	var extra := {NA: [], NB: []}
+	for pr in [[NA, ta], [NB, tb]]:
+		var who: int = pr[0]
+		var at: Array = pr[1]
+		var nodes: Array = _rg_segs[at[0]][2]
+		var lo := -1
+		var hi := -1
+		for nd in nodes:
+			if nd[0] <= at[1]:
+				lo = nd[1]
+			elif hi < 0:
+				hi = nd[1]
+		for q in [lo, hi]:
+			if q >= 0:
+				var d: float = (pts[q] as Vector2).distance_to(at[2])
+				extra[who].append([q, d])
+				if not extra.has(q):
+					extra[q] = []
+				extra[q].append([who, d])
+	if ta[0] == tb[0]:
+		var dd: float = (ta[2] as Vector2).distance_to(tb[2])
+		extra[NA].append([NB, dd])
+		extra[NB].append([NA, dd])
+	# Dijkstra (conjunto aberto pequeno)
+	var dist := {NA: 0.0}
+	var prev := {}
+	var open := {NA: true}
+	var done := {}
+	while not open.is_empty():
+		var u := -1
+		var ud := 1e18
+		for k in open.keys():
+			if dist[k] < ud:
+				ud = dist[k]
+				u = k
+		open.erase(u)
+		done[u] = true
+		if u == NB:
+			break
+		var nb: Array = []
+		if u < n:
+			nb = _rg_adj[u]
+		if extra.has(u):
+			nb = nb + extra[u]
+		for e in nb:
+			var v: int = e[0]
+			if done.has(v):
+				continue
+			var nd2: float = ud + float(e[1])
+			if not dist.has(v) or nd2 < dist[v]:
+				dist[v] = nd2
+				prev[v] = u
+				open[v] = true
+	if not prev.has(NB) and NB != NA:
+		out.append(b)
+		return out
+	var chain: Array = []
+	var c := NB
+	while c != NA:
+		chain.push_front(c)
+		c = prev[c]
+	if float(ta[3]) > 1.0:
+		out.append(Vector3(ta[2].x, 0, ta[2].y))
+	for k in chain:
+		var pp: Vector2 = pts[k]
+		out.append(Vector3(pp.x, 0, pp.y))
+	if float(tb[3]) > 1.0:
 		out.append(b)
 	return out
 
@@ -5074,6 +5429,7 @@ func _toggle_siren() -> void:
 	var pv = player.vehicle
 	if pv and pv.get("police") == true:
 		pv.siren_on = not pv.siren_on
+		pv.beacon = false
 		audio.play("click", null, -4.0)
 
 ## piso sob o jogador (som dos passos)
@@ -5309,6 +5665,21 @@ func _spawn_places() -> void:
 		for k in rl.people.size():
 			_static_ped(rl.people[k][0], rl.people[k][1], [shirts[k % shirts.size()], Color(0.15, 0.17, 0.25), skin[k % 3], hair[k % 3]])
 		_static_ped(rl.giver + Vector3(0, 0, 1.6), PI, [Color(0.05, 0.05, 0.05), Color(0.05, 0.05, 0.05), skin[0], hair[0]])
+	_spawn_roof_party()
+	# viela das gangues: 2 gangsters passando serviço
+	for g in city.gang_hq.keys():
+		var hq: Dictionary = city.gang_hq[g]
+		if not hq.has("alley_men"):
+			continue
+		var gc: Color = Color(0.1, 0.62, 0.22) if g == "g" else Color(0.95, 0.32, 0.68)
+		for k in hq.alley_men.size():
+			var q := _static_ped(hq.alley_men[k] + Vector3(0, 0.2, 0), hq.alley_yaw + PI * (0.6 if k == 0 else 1.4), [gc, Color(0.08, 0.08, 0.1), skin[(k + 1) % 3], hair[0]])
+			q.set_meta("gang_giver", g)
+
+## festa nos terraços (some com chuva/tempestade e volta quando para: `weather._party_tick`)
+func _spawn_roof_party() -> void:
+	var skin := [Color(0.78, 0.56, 0.38), Color(0.45, 0.3, 0.2), Color(0.92, 0.75, 0.6)]
+	var hair := [Color(0.08, 0.06, 0.05), Color(0.35, 0.2, 0.1), Color(0.8, 0.7, 0.4)]
 	# festas nos terraços
 	var party_shirts := [Color(0.95, 0.3, 0.5), Color(0.2, 0.75, 0.9), Color(0.95, 0.85, 0.2), Color(0.95, 0.95, 0.95), Color(0.3, 0.85, 0.4), Color(0.9, 0.45, 0.1)]
 	for rt in city.rooftops:
@@ -5320,6 +5691,7 @@ func _spawn_places() -> void:
 			q._make_body()
 			q.body.rotation.y = pr[1]
 			q.start_party(rt.rect)
+			q.set_meta("party", true)
 			if k == rt.people.size() - 1:
 				q.party_acts = ["talk"]          # o do churrasco fica na grelha
 		# 2 nadando na piscina
@@ -5340,16 +5712,15 @@ func _spawn_places() -> void:
 			sw.swim_area = Rect2(pc.x - ps.x * 0.5 + 0.5, pc.z - ps.y * 0.5 + 0.5, ps.x - 1.0, ps.y - 1.0)
 			sw.position = Vector3(sl[k].x, sw.swim_y, sl[k].z)
 			sw.died.connect(_on_ped_died)
+			sw.set_meta("party", true)
 			peds.append(sw)
-	# viela das gangues: 2 gangsters passando serviço
-	for g in city.gang_hq.keys():
-		var hq: Dictionary = city.gang_hq[g]
-		if not hq.has("alley_men"):
-			continue
-		var gc: Color = Color(0.1, 0.62, 0.22) if g == "g" else Color(0.95, 0.32, 0.68)
-		for k in hq.alley_men.size():
-			var q := _static_ped(hq.alley_men[k] + Vector3(0, 0.2, 0), hq.alley_yaw + PI * (0.6 if k == 0 else 1.4), [gc, Color(0.08, 0.08, 0.1), skin[(k + 1) % 3], hair[0]])
-			q.set_meta("gang_giver", g)
+
+## tira quem ainda está curtindo a festa (calmo, vivo); quem fugiu/morreu fica
+func clear_roof_party() -> void:
+	for p in peds.duplicate():
+		if is_instance_valid(p) and p.has_meta("party") and not p.down and p.knocked <= 0.0 and p.flee <= 0.0 and p.hp > 0.0 and (p.mode == "party" or p.mode == "swim"):
+			peds.erase(p)
+			p.queue_free()
 
 func _spawn_vehicles2() -> void:
 	var road_x: float = city._center(2) - city.CELL * 0.5

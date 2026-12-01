@@ -502,7 +502,8 @@ func _physics_process(dt: float) -> void:
 		if _air_y < -1e8:
 			_air_y = global_position.y
 		# caindo de verdade (beirada, telhado): vira ragdoll e a queda dá dano ao levantar
-		if velocity.y < -8.5 and not swimming:
+		# (só com queda alta: escorregando num carro capotado/rampa ele ficava caindo e levantando)
+		if velocity.y < -8.5 and not swimming and _air_y - global_position.y > 2.2:
 			_fall_y = _air_y
 			_air_y = -1e9
 			knock(Vector3(velocity.x, velocity.y, velocity.z))

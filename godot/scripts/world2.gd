@@ -239,7 +239,9 @@ func _beach() -> void:
 	# ilha: praia larga a leste e faixas de areia com rampa até o leito nos outros 3 lados
 	var east := [[BEACH_X0, 0.0], [BEACH_X0 + 22.0, 1.1], [SHORE_X - 6.0, 1.1], [SHORE_X + 8.0, 0.0], [SHORE_X + 70.0, SEA_FLOOR], [SHORE_X + 110.0, SEA_FLOOR]]
 	# costão rochoso nos outros lados: paredão de rocha que cai direto no mar (sem pedrinhas no chão)
-	var rim := [[0.0, 0.0], [3.0, 0.4], [9.0, -1.5], [22.0, SEA_FLOOR], [60.0, SEA_FLOOR]]
+	# a borda sobe numa duna baixa acima do nível do mar e depois desce: a água encosta na areia
+	# (antes a rampa ficava toda abaixo da água e a superfície só começava 6 m depois = "buraco")
+	var rim := [[0.0, 0.0], [2.0, 0.55], [4.5, 1.05], [7.0, 0.6], [11.0, -1.5], [24.0, SEA_FLOOR], [60.0, SEA_FLOOR]]
 	_strip("x", 1.0, 0.0, east, ISL_Z0 - 120.0, ISL_Z1 + 120.0)
 	for re in rim_edges():
 		var pa: Vector3 = re[0]
@@ -697,9 +699,10 @@ static func fish_defs() -> Array:
 func _water_mesh() -> void:
 	var holes := []
 	for r in land_rects():
-		var x0: float = r.position.x - RIM_W + 1.0
-		var x1: float = SHORE_X - 4.0 if beach_rect(r) else r.end.x + RIM_W - 1.0
-		holes.append(Rect2(x0, r.position.y - RIM_W + 1.0, x1 - x0, r.size.y + 2.0 * RIM_W - 2.0))
+		var g := 5.0          # a água começa onde a duna da borda ainda está acima dela
+		var x0: float = r.position.x - g
+		var x1: float = SHORE_X - 4.0 if beach_rect(r) else r.end.x + g
+		holes.append(Rect2(x0, r.position.y - g, x1 - x0, r.size.y + 2.0 * g))
 	var X0 := -3200.0
 	var X1 := 3200.0
 	var zs := [-3200.0, 3200.0]

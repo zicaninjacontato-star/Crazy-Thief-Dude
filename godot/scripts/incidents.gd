@@ -80,6 +80,7 @@ func _crew(c, n: int) -> Array:
 	main.audio.play("door", c.global_position)
 	if "siren_on" in c:
 		c.siren_on = false
+		c.beacon = true     # desceram: o som para, o giroflex continua piscando
 	for i in n:
 		var side: float = 1.0 if i % 2 == 0 else -1.0
 		var cp := Cop.new()

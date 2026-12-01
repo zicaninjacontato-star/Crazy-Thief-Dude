@@ -174,6 +174,7 @@ var beach := Rect2(236.0, -464.0, 64.0, 928.0)
 var map_roadw := 14.0
 const R := 70.0
 var _vig: TextureRect
+var suffocate := 0.0          # 0..1: falta de ar (vinheta escura)
 var rating_icon := ""        # avaliação do Uber no canto: star / smile / confused / angry
 var rating_t := 0.0
 
@@ -759,9 +760,10 @@ func _process(_dt: float) -> void:
 	var s := root.get_viewport_rect().size
 	# morte/prisão: some o HUD inteiro, fica só a vinheta, o texto e o botão de renascer
 	var dying := wasted != ""
-	_vig.visible = dying
+	_vig.visible = dying or suffocate > 0.02
+	_vig.modulate.a = 1.0 if dying else clampf(suffocate * 1.1, 0.0, 1.0)
 	for ch in root.get_children():
-		ch.visible = not map_full and (not dying or ch == big or ch == _vig) and (ch != _vig or dying)
+		ch.visible = not map_full and (not dying or ch == big or ch == _vig) and (ch != _vig or dying or suffocate > 0.02)
 	if dying:
 		big.text = wasted
 		big.position = Vector2(s.x * 0.5 - 500, s.y * 0.38)
@@ -930,8 +932,11 @@ func _draw_minimap() -> void:
 		_pin(wp, 1.0)
 	for bl in map_blips:
 		var bp: Vector2 = tr.call(bl.pos)
-		if bl.get("near", false) and bp.distance_to(C) > R - 7:
-			continue          # polícia/exército só aparece quando está perto (dentro do minimapa)
+		# lugares fixos (lojas, missões, hospital...) e polícia só aparecem quando estão dentro do minimapa;
+		# na borda (apontando a direção) só o objetivo atual: alvo, passageiro, ponto da corrida
+		var edge: bool = (not bl.has("icon") or bl.icon == "cp") and not bl.get("near", false)
+		if not edge and bp.distance_to(C) > R - 7:
+			continue
 		if bp.distance_to(C) > R - 7:
 			bp = C + (bp - C).normalized() * (R - 7)
 		if bl.has("next"):

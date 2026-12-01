@@ -68,6 +68,13 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 - Mais **falas de NPCs** (xingar, pedir socorro, comentar a roupa) e **rádio da polícia** ("suspeito indo para o norte").
 - **Música dinâmica**: tensão em perseguição, calma na praia.
 
+## Lote 25 (correções e pedidos do teste do Build 91)
+- **25a FEITO**: natação submersa, chuva vista de dentro, festa some na chuva, guarda-chuva, vozes faladas (TTS), praia sem buraco, táxi sem listra, pés no assoalho, GPS pelas ruas, minimapa limpo, sirene ao descer, ragdoll de policial, atropelamento (caixa, amassado, sangue no carro), sangue realista, moto explodida, falta de ar, 190/192, carona em cima.
+- 25b: aeronaves (asa quebra em prédio, destroço com física), cerca do aeroporto cai, semáforos realistas/quebráveis, casas/cercas.
+- 25c: polícia vem da delegacia/unidades reais, emboscadas e cercos, caça destrutível que volta, tanques e carros-fortes; soco com mira/esquiva/nocaute.
+- 25d: AMMU★NATION personalizar armas.
+- 25e: mapa maior com ponte-avenida, túneis, montanhas com rios/trilhas, ilhotas refeitas.
+
 ## 3. Variedade de gente
 
 - Tipos de corpo diferentes, mulheres e homens com modelos próprios, idosos, crianças.
