@@ -77,9 +77,7 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 
 ## 3. Variedade de gente
 
-- Tipos de corpo diferentes, mulheres e homens com modelos próprios, idosos, crianças.
-- Roupas de trabalho (médico, gari, segurança etc.).
-- Cachorros na rua.
+- **FEITO (Lote 26)**: tipos de corpo (homem, mulher, forte, magro, mulher forte), penteados (curto, comprido, coque, rabo de cavalo, careca), idosos (grisalhos, curvados, mais lentos, alguns de bengala), roupas de trabalho (médico, enfermeira, gari com vassoura, segurança, operário de capacete e colete) e cachorros (com dono na coleira e de rua; latem, fogem de tiros/explosões). **Sem crianças** (pedido do usuário).
 
 ## 4. O que fazer com o dinheiro
 

@@ -333,6 +333,8 @@ func shoot() -> void:
 		W.tracer(main, tip, end)
 	# tiros assustam quem está perto (com silenciador quase ninguém ouve: só quem está do lado)
 	var hear: float = 6.0 if silenced() else 28.0
+	if main.dogs:
+		main.dogs.scare(p.global_position, hear * 1.2)
 	for q in main.peds:
 		if is_instance_valid(q) and q.global_position.distance_to(p.global_position) < hear:
 			q.scare()

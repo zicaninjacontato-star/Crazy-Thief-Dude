@@ -91,6 +91,11 @@ func _ready() -> void:
 	_pending.append(["jet", _jet])
 	_pending.append(["jet_loop", _jet_loop])
 	_pending.append(["horror", _horror])
+	sounds["bark"] = []
+	for k in 3:
+		_pending.append(["bark", _bark.bind(k)])
+	sounds["whine"] = []
+	_pending.append(["whine", _bark.bind(9)])
 	sounds["beep"] = _tone([[0.0, 0.09, 1209.0, 697.0]], 0.12)
 	sounds["ring"] = _tone([[0.0, 1.0, 440.0, 480.0], [3.0, 4.0, 440.0, 480.0]], 4.2)
 	sounds["busy"] = _tone([[0.0, 0.25, 480.0, 620.0], [0.5, 0.75, 480.0, 620.0], [1.0, 1.25, 480.0, 620.0]], 1.3)
@@ -313,6 +318,44 @@ func _horn() -> AudioStreamWAV:
 			s += sin(TAU * f * t) + 0.45 * sin(TAU * f * 2.0 * t) + 0.2 * sin(TAU * f * 3.0 * t)
 		s = tanh(s * 0.9) * 0.6
 		out[i] = s * minf(1.0, t / 0.015) * minf(1.0, (dur - t) / 0.05) * 0.5
+	return _wav(out)
+
+## latido: 1–2 "au" (pulso glotal grave com formantes de cachorro e ruído áspero); seed 9 = ganido
+func _bark(seed: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4400 + seed
+	var whine := seed == 9
+	var n_b := 1 if whine else 1 + rng.randi() % 2
+	var bl := 0.5 if whine else 0.16
+	var dur := n_b * (bl + 0.11) + 0.05
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var f0 := rng.randf_range(260.0, 420.0) * (2.2 if whine else 1.0)
+	var ph := 0.0
+	var y := 0.0
+	var b1 := 0.0
+	var b2 := 0.0
+	for i in n:
+		var t := i / RATE
+		var k := int(t / (bl + 0.11))
+		var lt := t - k * (bl + 0.11)
+		if k >= n_b or lt > bl:
+			out[i] = 0.0
+			continue
+		var env := minf(1.0, lt / 0.008) * pow(1.0 - lt / bl, 1.6)
+		var f := f0 * (1.0 + 0.5 * exp(-lt * 30.0)) * (1.0 - 0.25 * lt / bl)
+		if whine:
+			f = f0 * (1.0 + 0.25 * sin(lt * 9.0)) * (1.0 - 0.3 * lt / bl)
+		ph += f / RATE
+		var g := pow(fmod(ph, 1.0), 3.0) * 2.0 - 0.5      # pulso glotal
+		y += 0.35 * ((rng.randf() * 2.0 - 1.0) - y)
+		var src := g + y * (0.15 if whine else 0.55)
+		# 2 formantes ressonantes simples (~700 Hz e ~1500 Hz)
+		b1 += (src - b1) * 0.22
+		b2 += (b1 - b2) * 0.5
+		var s := (b1 * 1.2 + (src - b1) * 0.45 + b2 * 0.3) * env
+		out[i] = clampf(tanh(s * 1.6) * 0.7, -1.0, 1.0)
 	return _wav(out)
 
 func _chime() -> AudioStreamWAV:

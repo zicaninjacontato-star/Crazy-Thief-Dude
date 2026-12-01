@@ -84,8 +84,50 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 	if SKIN_ALL:
 		skinned = true
 	skin_c = skin
+	# roupas de trabalho: trocam cores/peças antes de montar o corpo
+	var work: String = str(ex.get("work", ""))
+	if work != "":
+		ex = ex.duplicate()
+		match work:
+			"doctor":
+				shirt = Color(0.55, 0.72, 0.85)
+				pants = Color(0.92, 0.93, 0.95)
+				ex["jacket"] = Color(0.96, 0.97, 0.98)
+				ex["jk"] = 0
+				ex["shoes"] = 3
+				ex["shoe_c"] = Color(0.9, 0.9, 0.92)
+			"nurse":
+				shirt = Color(0.45, 0.68, 0.78)
+				pants = shirt
+				ex["shoes"] = 0
+				ex["shoe_c"] = Color(0.93, 0.93, 0.95)
+			"gari":
+				shirt = Color(0.95, 0.45, 0.08)
+				pants = Color(0.9, 0.42, 0.08)
+				ex["hat"] = 1
+				ex["hat_c"] = Color(0.95, 0.45, 0.08)
+				ex["shoes"] = 1
+				ex["shoe_c"] = Color(0.12, 0.12, 0.13)
+			"guard":
+				shirt = Color(0.08, 0.09, 0.11)
+				pants = Color(0.07, 0.07, 0.09)
+				ex["hat"] = 1
+				ex["hat_c"] = Color(0.06, 0.06, 0.08)
+				ex["shoes"] = 1
+			"worker":
+				shirt = Color(0.3, 0.38, 0.55)
+				pants = Color(0.25, 0.28, 0.33)
+				ex["jacket"] = Color(0.85, 0.95, 0.15)
+				ex["jk"] = 1
+				ex["hat"] = 5
+				ex["hat_c"] = Color(0.98, 0.82, 0.1)
+				ex["shoes"] = 1
+				ex["shoe_c"] = Color(0.35, 0.22, 0.12)
 	_pc = [shirt if not ex.get("beach", false) else skin, pants, skin]
 	var shoe: Color = ex.get("shoe_c", Color(0.07, 0.07, 0.08))
+	var body_t: int = int(ex.get("body", 0))      # 0 homem · 1 mulher · 2 homem forte · 3 magro · 4 mulher forte
+	var hair_st: int = int(ex.get("hair_style", 0))   # 0 curto · 1 comprido · 2 coque · 3 careca · 4 rabo de cavalo
+	stoop = 0.32 if ex.get("old", false) else 0.0
 	var shoes: int = int(ex.get("shoes", 0))        # 0 tênis · 1 bota · 2 chinelo · 3 sapato
 	var top: int = int(ex.get("top", 0))            # 0 camiseta · 1 regata · 2 blusa · 3 moletom · 4 polo
 	var shorts: bool = int(ex.get("legs", 0)) == 1
@@ -147,6 +189,24 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 				chest_items.append([_box(Vector3(0.2, 0.1, 0.02)), Transform3D(Basis(), Vector3(0, 0.12, 0.135)), shirt.darkened(0.15)])
 			4:  # polo: gola
 				chest_items.append([_box(Vector3(0.26, 0.05, 0.2)), Transform3D(Basis(), Vector3(0, 0.53, -0.005)), shirt.lightened(0.25)])
+	var fz := 0.145 if body_t in [2, 4] else 0.125      # frente do peito
+	match work:
+		"doctor":     # estetoscópio no pescoço e crachá
+			chest_items.append([_cap(0.012, 0.4), Transform3D(Basis(Vector3.FORWARD, 0.15), Vector3(-0.07, 0.4, fz)), Color(0.1, 0.1, 0.12)])
+			chest_items.append([_cap(0.012, 0.4), Transform3D(Basis(Vector3.FORWARD, -0.15), Vector3(0.07, 0.4, fz)), Color(0.1, 0.1, 0.12)])
+			chest_items.append([_sph(0.025), Transform3D(Basis(), Vector3(0.0, 0.2, fz + 0.01)), Color(0.75, 0.76, 0.8)])
+			chest_items.append([_box(Vector3(0.06, 0.08, 0.01)), Transform3D(Basis(), Vector3(0.1, 0.36, fz + 0.02)), Color(0.95, 0.95, 0.95)])
+		"gari":       # faixas refletivas no peito e nas costas
+			for zz in [fz + 0.005, -fz + 0.01]:
+				chest_items.append([_box(Vector3(0.33, 0.035, 0.01)), Transform3D(Basis(), Vector3(0, 0.22, zz)), Color(0.85, 0.88, 0.85)])
+				chest_items.append([_box(Vector3(0.33, 0.035, 0.01)), Transform3D(Basis(), Vector3(0, 0.33, zz)), Color(0.85, 0.88, 0.85)])
+		"guard":      # distintivo e rádio no ombro
+			chest_items.append([_box(Vector3(0.05, 0.06, 0.01)), Transform3D(Basis(), Vector3(-0.09, 0.38, fz + 0.01)), Color(0.85, 0.7, 0.2)])
+			chest_items.append([_box(Vector3(0.04, 0.08, 0.025)), Transform3D(Basis(), Vector3(0.13, 0.46, fz - 0.02)), Color(0.05, 0.05, 0.05)])
+			chest_items.append([_box(Vector3(0.3, 0.04, 0.01)), Transform3D(Basis(), Vector3(0, 0.44, -fz + 0.01)), Color(0.9, 0.9, 0.9)])
+		"worker":     # faixas refletivas no colete
+			chest_items.append([_box(Vector3(0.3, 0.035, 0.01)), Transform3D(Basis(), Vector3(0, 0.25, fz + 0.03)), Color(0.85, 0.88, 0.85)])
+			chest_items.append([_box(Vector3(0.3, 0.035, 0.01)), Transform3D(Basis(), Vector3(0, 0.25, -fz - 0.02)), Color(0.85, 0.88, 0.85)])
 	if dive:
 		chest_items.append([_box(Vector3(0.05, 0.5, 0.02)), Transform3D(Basis(), Vector3(0.1, 0.26, 0.135)), Color(0.1, 0.5, 0.9)])
 		chest_items.append([_box(Vector3(0.05, 0.5, 0.02)), Transform3D(Basis(), Vector3(-0.1, 0.26, 0.135)), Color(0.1, 0.5, 0.9)])
@@ -162,9 +222,23 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 		head_items.append([_sph(0.018), Transform3D(Basis(), Vector3(-0.04, 0.13, 0.103)), Color(0.04, 0.04, 0.04)])
 		head_items.append([_sph(0.018), Transform3D(Basis(), Vector3(0.04, 0.13, 0.103)), Color(0.04, 0.04, 0.04)])
 		head_items.append([_sph(0.022), Transform3D(Basis().scaled(Vector3(1, 1.2, 1)), Vector3(0, 0.1, 0.113)), skin])
+		if body_t == 1 or body_t == 4:
+			head_items.append([_sph(0.02), Transform3D(Basis().scaled(Vector3(1.3, 0.45, 0.6)), Vector3(0, 0.055, 0.105)), Color(0.62, 0.22, 0.25)])
 	# cabelo: com chapéu só aparece a nuca (antes a "bola" do cabelo atravessava o boné/touca)
-	if hat == 0 and mask != 1:
+	if hat == 0 and mask != 1 and hair_st != 3:
 		head_items.append([_sph(0.12), Transform3D(Basis().scaled(Vector3(0.96, 0.82, 1.02)), Vector3(0, 0.17, -0.015)), hair])
+		match hair_st:
+			1:   # comprido até os ombros
+				head_items.append([_sph(0.12), Transform3D(Basis().scaled(Vector3(1.02, 1.45, 0.75)), Vector3(0, 0.03, -0.055)), hair])
+				for sx in [-1.0, 1.0]:
+					head_items.append([_sph(0.05), Transform3D(Basis().scaled(Vector3(0.6, 2.0, 0.9)), Vector3(sx * 0.095, 0.06, 0.0)), hair])
+			2:   # coque
+				head_items.append([_sph(0.06), Transform3D(Basis(), Vector3(0, 0.25, -0.1)), hair])
+			4:   # rabo de cavalo
+				head_items.append([_cap(0.035, 0.24), Transform3D(Basis(Vector3.RIGHT, 0.35), Vector3(0, 0.08, -0.14)), hair])
+	elif hat == 0 and hair_st == 3:
+		# careca: só uma faixa de cabelo em volta da nuca
+		head_items.append([_sph(0.118), Transform3D(Basis().scaled(Vector3(1.0, 0.45, 0.95)), Vector3(0, 0.08, -0.02)), hair])
 	elif mask != 1:
 		head_items.append([_sph(0.1), Transform3D(Basis().scaled(Vector3(1.0, 0.6, 0.8)), Vector3(0, 0.11, -0.05)), hair])
 	match hat:
@@ -175,6 +249,10 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 		2:      # touca
 			head_items.append([_sph(0.133), Transform3D(Basis().scaled(Vector3(0.97, 0.8, 1.0)), Vector3(0, 0.205, -0.012)), hat_c])
 			head_items.append([_sph(0.035), Transform3D(Basis(), Vector3(0, 0.33, -0.015)), hat_c.lightened(0.2)])
+		5:      # capacete de obra
+			head_items.append([_sph(0.135), Transform3D(Basis().scaled(Vector3(1.0, 0.78, 1.04)), Vector3(0, 0.21, -0.005)), hat_c])
+			head_items.append([_cap(0.16, 0.32), Transform3D(Basis().scaled(Vector3(1, 0.04, 1.1)), Vector3(0, 0.17, 0.0)), hat_c.darkened(0.08)])
+			head_items.append([_box(Vector3(0.03, 0.03, 0.26)), Transform3D(Basis(), Vector3(0, 0.31, 0.0)), hat_c.darkened(0.12)])
 		4:      # chapéu de aba
 			head_items.append([_sph(0.13), Transform3D(Basis().scaled(Vector3(0.95, 0.75, 0.98)), Vector3(0, 0.22, -0.01)), hat_c])
 			head_items.append([_cap(0.21, 0.42), Transform3D(Basis().scaled(Vector3(1, 0.05, 1)), Vector3(0, 0.2, -0.01)), hat_c.darkened(0.12)])
@@ -257,7 +335,11 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 		if dive:
 			fore_cc = shirt
 		_skin_body({"shirt": shirt, "pants": pants, "shin": shin_c, "skin": skin, "shoe": shoe, "shoes": (9 if dive else shoes),
-			"jacket": jacket if has_j else Color(0, 0, 0, 0), "jk": jk, "arm": arm_cc, "fore": fore_cc, "hand": skin if not dive else Color(0.05, 0.05, 0.06), "shorts": shorts})
+			"jacket": jacket if has_j else Color(0, 0, 0, 0), "jk": jk, "arm": arm_cc, "fore": fore_cc, "hand": skin if not dive else Color(0.05, 0.05, 0.06), "shorts": shorts, "body": body_t})
+	# objeto na mão (vassoura do gari, bengala do idoso)
+	var prop: String = str(ex.get("prop", ""))
+	if prop != "":
+		_hand_prop(prop)
 	spec = {"hips": {"len": 0.3, "rad": 0.16, "mass": 12.0}, "chest": {"len": 0.55, "rad": 0.17, "mass": 22.0},
 		"head": {"len": 0.24, "rad": 0.12, "mass": 5.0}}
 	for sd in ["L", "R"]:
@@ -323,6 +405,50 @@ func _skin_body(c: Dictionary) -> void:
 		[1.585, 0.075, 0.065, -0.008, [["chest", 1.0]], top_c],
 		[1.6, 0.058, 0.055, 0.0, [["chest", 0.6], ["head", 0.4]], c.skin],
 		[1.7, 0.052, 0.052, 0.01, [["head", 1.0]], c.skin]]
+	# tipos de corpo: mulher (quadril largo, cintura fina, busto, ombros estreitos), forte (barriga),
+	# magro — a mesma "receita" de anéis com outras larguras
+	var bt: int = int(c.get("body", 0))
+	var fem := bt == 1 or bt == 4
+	var heavy := bt == 2 or bt == 4
+	if bt != 0:
+		for ri in torso.size():
+			var rg: Array = torso[ri]
+			var y: float = rg[0]
+			if fem:
+				if y > 0.88 and y < 0.92:
+					rg[1] *= 1.1
+				elif y > 0.95 and y < 1.0:
+					rg[1] *= 1.2
+					rg[2] *= 1.08
+				elif y > 1.04 and y < 1.06:
+					rg[1] *= 1.08
+				elif y > 1.1 and y < 1.16:
+					rg[1] *= 0.84
+					rg[2] *= 0.9
+				elif y > 1.2 and y < 1.3:
+					rg[2] *= 1.12
+					rg[3] += 0.012
+				elif y > 1.3 and y < 1.4 and not heavy:
+					rg[2] *= 1.22
+					rg[3] += 0.025
+				elif y > 1.42 and y < 1.53:
+					rg[1] *= 0.88
+			if heavy:
+				if y > 1.0 and y < 1.4:
+					rg[1] *= 1.32
+					rg[2] *= 1.6
+					rg[3] += 0.05 if y < 1.3 else 0.03
+				elif y > 1.42 and y < 1.53:
+					rg[1] *= 1.12
+					rg[2] *= 1.2
+				elif y < 1.0:
+					rg[1] *= 1.15
+					rg[2] *= 1.2
+			if bt == 3 and y < 1.55:
+				rg[1] *= 0.85
+				rg[2] *= 0.88
+	var lw: float = 0.88 if fem and not heavy else (1.2 if heavy else (0.86 if bt == 3 else 1.0))
+	var ax := 0.235 + (0.03 if heavy else (-0.012 if fem or bt == 3 else 0.0))      # braço mais para fora no forte
 	_tube(st, torso, Vector3.ZERO, 16, true, jack.a > 0.5 and int(c.jk) == 0, shirt, true)
 	for s in [-1.0, 1.0]:
 		var sd := "L" if s < 0 else "R"
@@ -340,12 +466,16 @@ func _skin_body(c: Dictionary) -> void:
 			[1.18, 0.052, 0.05, 0.0, [[fo, 1.0]], c.fore],
 			[1.05, 0.043, 0.04, 0.0, [[fo, 1.0]], c.fore],
 			[0.95, 0.036, 0.032, 0.0, [[fo, 1.0]], c.hand]]
-		_tube(st, arm, Vector3(0.235 * s, 0, 0), 10, false, false, shirt)
+		if lw != 1.0:
+			for rg in arm:
+				rg[1] *= lw
+				rg[2] *= lw
+		_tube(st, arm, Vector3(ax * s, 0, 0), 10, false, false, shirt)
 		# ombro (deltoide): fecha o topo do braço — o tubo é aberto em cima e de cima dava para ver
 		# através do ombro (o tronco afina para o pescoço antes de chegar no braço)
-		_blob(st, Vector3(0.222 * s, 1.527, -0.004), Vector3(0.07, 0.048, 0.064), up, c.arm)
-		_blob(st, Vector3(0.235 * s, 0.885, 0.005), Vector3(0.042, 0.07, 0.03), fo, c.hand)        # mão
-		_blob(st, Vector3(0.235 * s - 0.02 * s, 0.9, 0.03), Vector3(0.015, 0.03, 0.015), fo, c.hand)   # polegar
+		_blob(st, Vector3((ax - 0.013) * s, 1.527, -0.004), Vector3(0.07, 0.048, 0.064) * (lw if heavy else 1.0), up, c.arm)
+		_blob(st, Vector3(ax * s, 0.885, 0.005), Vector3(0.042, 0.07, 0.03), fo, c.hand)        # mão
+		_blob(st, Vector3(ax * s - 0.02 * s, 0.9, 0.03), Vector3(0.015, 0.03, 0.015), fo, c.hand)   # polegar
 		# perna: da virilha (dentro do quadril) até o tornozelo, joelho com peso misto
 		var low_c: Color = c.shin
 		var boot: bool = int(c.shoes) == 1
@@ -361,6 +491,12 @@ func _skin_body(c: Dictionary) -> void:
 			[0.06, 0.04, 0.042, 0.0, [[sh, 1.0]], low_c if not boot else c.shoe]]
 		if c.shorts:
 			leg[3][5] = c.pants
+		if lw != 1.0 or fem:
+			var lwl: float = lw * (1.06 if fem else 1.0)
+			for li in leg.size():
+				if li < 4:
+					leg[li][1] *= lwl
+					leg[li][2] *= lwl
 		_tube(st, leg, Vector3(0.1 * s, 0, 0), 10, false, false, shirt)
 		# pé / calçado
 		match int(c.shoes):
@@ -679,7 +815,43 @@ func start_water_recover(face_down: bool) -> void:
 func _io() -> float:
 	return float(get_instance_id() % 997) * 0.731
 
+var stoop := 0.0          # idoso: costas curvadas (somado por cima da animação)
+var _stoop_on := 0.0
 func animate(speed: float, dt: float) -> void:
+	if stoop > 0.0 and bones.has("chest"):
+		bones.chest.rotation.x -= _stoop_on
+		bones.head.rotation.x += _stoop_on * 0.55
+	_animate_core(speed, dt)
+	if stoop > 0.0 and bones.has("chest") and not ragdolled:
+		_stoop_on = stoop
+		bones.chest.rotation.x += _stoop_on
+		bones.head.rotation.x -= _stoop_on * 0.55
+
+var _prop_n: Node3D = null
+func _hand_prop(kind: String) -> void:
+	var n := Node3D.new()
+	var wood := Color(0.45, 0.3, 0.16)
+	var items: Array = []
+	if kind == "broom":
+		items = [[_box(Vector3(0.03, 1.3, 0.03)), Transform3D(Basis(), Vector3(0, -0.35, 0.02)), wood],
+			[_box(Vector3(0.32, 0.12, 0.06)), Transform3D(Basis(), Vector3(0, -1.02, 0.02)), Color(0.2, 0.55, 0.2)]]
+	elif kind == "cane":
+		items = [[_box(Vector3(0.025, 0.85, 0.025)), Transform3D(Basis(), Vector3(0, -0.6, 0.03)), Color(0.25, 0.16, 0.1)],
+			[_box(Vector3(0.025, 0.025, 0.12)), Transform3D(Basis(), Vector3(0, -0.18, 0.06)), Color(0.25, 0.16, 0.1)]]
+	for it in items:
+		var mi := MeshInstance3D.new()
+		var mm := ArrayMesh.new()
+		mm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, (it[0] as Array)[1])
+		mi.mesh = mm
+		mi.transform = it[1]
+		mi.material_override = M.plain(it[2], 0.8)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		n.add_child(mi)
+	bones.foreR.add_child(n)
+	n.position = Vector3(0, -0.28, 0.03)
+	_prop_n = n
+
+func _animate_core(speed: float, dt: float) -> void:
 	if ragdolled:
 		return
 	# longe da câmera: só o boneco simples aparece, não precisa mexer os ossos

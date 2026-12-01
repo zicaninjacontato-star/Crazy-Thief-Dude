@@ -84,6 +84,7 @@ var tod := 10.0          # hora do dia (0-24)
 var quality := 1
 var daynight: Node
 var weather: Node3D
+var dogs: Node3D
 var music: Node
 var voices: Node
 var police: Node
@@ -936,6 +937,8 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 		FX.splash(self, Vector3(pos.x, world2.WATER_Y, pos.z), 2.4)     # granada/foguete na água
 	audio.play("explosion", pos, 6.0)
 	gangs.on_explosion(pos)
+	if dogs:
+		dogs.scare(pos, radius * 4.0)
 	if airport and airport.main:
 		airport.explosion(pos, radius)
 	for q in peds.duplicate():
@@ -3980,6 +3983,74 @@ func _test9(v: String) -> void:
 			cam_yaw = 0.0
 			cam_pitch = -0.08
 			player.visible = false
+	if v == "dogwalk":
+		# cachorros na cidade: câmera atrás de um cachorro com dono (DOGI=n escolhe)
+		if frames == 6:
+			var i := int(OS.get_environment("DOGI")) if OS.get_environment("DOGI") != "" else 0
+			var d: Dictionary = dogs.dogs[mini(i, dogs.dogs.size() - 1)]
+			set_meta("dog", d)
+			var vc := {}
+			for q in peds:
+				if is_instance_valid(q):
+					var k := str(q.vex.get("work", "")) + ("/old" if q.vex.has("old") else "") + "/b%d" % int(q.vex.get("body", 0))
+					vc[k] = vc.get(k, 0) + 1
+			print("DOG n=%d owned=%d  PEDS %s" % [dogs.dogs.size(), dogs.dogs.filter(func(x): return x.owner != null).size(), str(vc)])
+		if frames > 6 and has_meta("dog"):
+			var d: Dictionary = get_meta("dog")
+			if is_instance_valid(d.n):
+				var dp: Vector3 = d.n.global_position
+				player.global_position = dp + Vector3(3.5, 0, 0)
+				player.velocity = Vector3.ZERO
+				player.visible = false
+				cam_yaw = PI * 0.5
+				cam_pitch = -0.2
+				if frames % 60 == 0:
+					print("DOGP f=%d pos=%s owner=%s flee=%.1f" % [frames, str(dp.snapped(Vector3(0.1, 0.1, 0.1))), str(d.owner != null), d.flee])
+			if frames == int(OS.get_environment("SHOOT")) and OS.get_environment("SHOOT") != "":
+				dogs.scare(d.n.global_position + Vector3(4, 0, 0), 20.0)
+	if v == "people":
+		# variedade de gente (item 3): tipos de corpo, idosos, penteados, roupas de trabalho e cachorros
+		if frames == 4:
+			cam_mode = 0
+			var base: Vector3 = road_snap(player.global_position) + Vector3(0, 0.05, 0)
+			var pxo := float(OS.get_environment("PX")) if OS.get_environment("PX") != "" else 0.0
+			player.global_position = base + Vector3(pxo, 0, float(OS.get_environment("PZ")) if OS.get_environment("PZ") != "" else 9.0)
+			var row := [
+				[{"body": 0}, Color(0.2, 0.35, 0.65)], [{"body": 1, "hair_style": 1}, Color(0.7, 0.2, 0.3)],
+				[{"body": 2}, Color(0.85, 0.75, 0.3)], [{"body": 3, "hair_style": 3}, Color(0.45, 0.6, 0.35)],
+				[{"body": 4, "hair_style": 2}, Color(0.55, 0.35, 0.6)], [{"body": 1, "hair_style": 4}, Color(0.9, 0.9, 0.88)],
+				[{"body": 0, "old": true, "prop": "cane"}, Color(0.5, 0.45, 0.4)], [{"body": 1, "old": true, "hair_style": 2}, Color(0.6, 0.5, 0.7)],
+				[{"work": "doctor"}, Color.WHITE], [{"work": "nurse", "body": 1, "hair_style": 2}, Color.WHITE],
+				[{"work": "gari", "prop": "broom"}, Color.WHITE], [{"work": "guard"}, Color.WHITE], [{"work": "worker", "body": 2}, Color.WHITE]]
+			var by := float(OS.get_environment("BYAW")) if OS.get_environment("BYAW") != "" else 0.0
+			for i in row.size():
+				var h := Humanoid.new()
+				var ex: Dictionary = row[i][0]
+				var hair := Color(0.8, 0.8, 0.78) if ex.has("old") else Color(0.12, 0.08, 0.05)
+				h.build(row[i][1], Color(0.18, 0.2, 0.28), [Color(0.92, 0.75, 0.6), Color(0.55, 0.36, 0.22), Color(0.78, 0.56, 0.38)][i % 3], hair, ex)
+				add_child(h)
+				h.add_to_group("tmp")
+				h.global_position = base + Vector3(-7.8 + i * 1.3, 0, 3.0)
+				h.rotation.y = by
+				h.animate(0.0, 0.016)
+			# cachorros: 5 raças paradas em fila + 1 com dono
+			var pl: Array = []
+			for i in 5:
+				pl.append([base + Vector3(-3.0 + i * 1.5, 0, 5.5), base + Vector3(-3.0 + i * 1.5, 0, 5.6)])
+			dogs.clear()
+			dogs._rng.seed = 3
+			for i in 5:
+				var d: Dictionary = dogs._make(dogs.BREEDS[i])
+				d.n.global_position = pl[i][0]
+				d.n.rotation.y = 1.2
+				d.loop = pl[i]
+				d.pause = 99.0
+				d.sit = i == 2
+				dogs.dogs.append(d)
+		if frames > 4:
+			cam_yaw = 0.0
+			cam_pitch = -0.1
+			player.visible = false
 	if v == "anim1c":
 		# 5 bonecos lado a lado no mesmo movimento, cada um num instante diferente (ANIM=walk|run|
 		# idle|fall|land|crawl|tread|wrec|turn)
@@ -5600,6 +5671,13 @@ func _spawn_population(first := true) -> void:
 	_lprof("  pop: pedestres")
 	_spawn_places()
 	_lprof("  pop: lugares (hospital, festas, racha)")
+	if dogs == null:
+		dogs = preload("res://scripts/dogs.gd").new()
+		add_child(dogs)
+		dogs.setup(self)
+	if dogs:
+		dogs.spawn(peds, city.walk_loops, 6, 7, 0 if first else randi())
+	_lprof("  pop: cachorros")
 	_spawn_vehicles2()
 	_lprof("  pop: veiculos/transito")
 	_spawn_bridge_traffic()
@@ -5669,12 +5747,16 @@ func _route_traffic_tick() -> void:
 			c.brake_in = 1.0
 
 ## pessoa parada (atendente/conversa/doente): Ped em modo "clerk" (olha para o jogador de perto)
-func _static_ped(pos: Vector3, yaw: float, cols: Array) -> Ped:
+func _static_ped(pos: Vector3, yaw: float, cols: Array, work := "") -> Ped:
 	var q := Ped.new()
 	add_child(q)
 	q.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng)
 	for k in mini(cols.size(), 4):
 		q._cols[k] = cols[k]
+	if work != "":
+		q.vex["work"] = work
+		q.vex.erase("old")
+		q.vex.erase("prop")
 	q.body.queue_free()
 	q._make_body()
 	q.global_position = pos
@@ -5699,8 +5781,8 @@ func _spawn_places() -> void:
 	if not hs.is_empty():
 		for k in hs.staff.size():
 			var wc := Color(0.95, 0.96, 0.97) if k % 2 == 0 else Color(0.35, 0.65, 0.7)
-			_static_ped(hs.staff[k], rng.randf() * TAU, [wc, wc, skin[k % 3], hair[k % 3]])
-		_static_ped(hs.reception, PI, [Color(0.35, 0.65, 0.7), Color(0.2, 0.25, 0.35), skin[1], hair[0]])
+			_static_ped(hs.staff[k], rng.randf() * TAU, [wc, wc, skin[k % 3], hair[k % 3]], "doctor" if k % 2 == 0 else "nurse")
+		_static_ped(hs.reception, PI, [Color(0.35, 0.65, 0.7), Color(0.2, 0.25, 0.35), skin[1], hair[0]], "nurse")
 		# feridos deitados nas macas (alguns com curativo vermelho)
 		for k in hs.beds.size():
 			if k % 3 == 2:
@@ -5750,6 +5832,17 @@ func _spawn_places() -> void:
 			var v = _spawn_car(a[0], a[1], Color(0.97, 0.97, 0.97), false, "van")
 			v.parked = true
 			v.set_meta("amb", true)
+	# trabalhadores: operários/segurança na obra, seguranças na porta das lojas (sorteio próprio: o mapa não muda)
+	var wr := RandomNumberGenerator.new()
+	wr.seed = 913
+	for ws in city.work_spots:
+		var g := _static_ped(ws[0], ws[1], [Color.WHITE, Color.WHITE, skin[wr.randi() % 3], hair[wr.randi() % 3]], ws[2])
+		g.set_meta("work", ws[2])
+	for t in city._store_info:
+		var si: Dictionary = city._store_info[t]
+		if wr.randf() < 0.55:
+			var g := _static_ped(si.door + Vector3(2.0, 0, -0.6), PI, [Color.WHITE, Color.WHITE, skin[wr.randi() % 3], hair[wr.randi() % 3]], "guard")
+			g.set_meta("work", "guard")
 	# racha: carros modificados e rodinhas de conversa
 	var rl: Dictionary = city.race_lot
 	if not rl.is_empty():

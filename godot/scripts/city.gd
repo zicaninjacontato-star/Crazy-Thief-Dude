@@ -1654,8 +1654,12 @@ func _house(base: Transform3D, L: float, pool: bool) -> void:
 var _house_spots: Array = []      # vagas ao lado das casas (o main estaciona carros/bikes ali)
 
 # ---------------------------------------------------------------- obras
+var work_spots: Array = []     # [posição, yaw, roupa] — operários da obra
 func _construction(cx: float, cz: float, inner: float) -> void:
 	var h := inner * 0.5
+	work_spots.append([Vector3(cx + 6.0, 0.25, cz - h + 3.0), 0.4, "worker"])
+	work_spots.append([Vector3(cx - 8.0, 0.25, cz - h + 5.0), 2.6, "worker"])
+	work_spots.append([Vector3(cx + 2.0, 0.25, cz - h - 1.5), PI, "guard"])
 	var dirt := M.plain(Color(0.45, 0.36, 0.26), 0.95)
 	var conc := M.concrete(Color(0.68, 0.68, 0.66))
 	var steel := M.plain(Color(0.85, 0.6, 0.1), 0.5, 0.6)

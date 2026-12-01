@@ -51,14 +51,57 @@ func setup(path: Array, start: int, rng: RandomNumberGenerator) -> void:
 	_cols = [shirts[rng.randi() % shirts.size()], Color(0.15, 0.16, 0.2).lightened(float(rng.randi() % 4) * 0.1), skins[rng.randi() % skins.size()], Color(0.1, 0.07, 0.05).lightened(float(rng.randi() % 5) * 0.1)]
 	if beach:
 		_cols[1] = Color.from_hsv(float(rng.randi() % 10) / 10.0, 0.65, 0.75)
+	_variety()
 	_make_body()
+
+## variedade (sorteio próprio do pedestre: não muda o mapa nem o trânsito): mulher/homem, corpo
+## forte ou magro, idoso (cabelo grisalho, costas curvadas, devagar, às vezes de bengala), penteados
+var vex := {}
+func _variety() -> void:
+	var r := _rng
+	var fem := r.randf() < 0.48
+	var bt := 1 if fem else 0
+	var k := r.randf()
+	if k < 0.18:
+		bt = 4 if fem else 2
+	elif k < 0.32 and not fem:
+		bt = 3
+	vex = {"body": bt, "hair_style": (r.randi() % 3 + (1 if r.randf() < 0.5 else 0)) if fem else ([0, 0, 0, 3][r.randi() % 4])}
+	if fem and int(vex.hair_style) == 3:
+		vex.hair_style = 1
+	if not beach and r.randf() < 0.13:
+		vex["old"] = true
+		_cols[3] = Color(0.78, 0.78, 0.76) if r.randf() < 0.7 else Color(0.9, 0.9, 0.9)
+		speed *= 0.62
+		if r.randf() < 0.45:
+			vex["prop"] = "cane"
+	if not beach and not vex.has("old") and r.randf() < 0.05:
+		vex["work"] = "gari"
+		vex["prop"] = "broom"
+		speed *= 0.7
+	if fem and not beach and r.randf() < 0.35:
+		_cols[1] = [Color(0.55, 0.2, 0.35), Color(0.75, 0.68, 0.55), Color(0.2, 0.3, 0.55), Color(0.12, 0.12, 0.14)][r.randi() % 4]
+
+## roupa de trabalho (gari, médico, segurança...) — chamado por quem cria o pedestre
+func set_work(w: String, prop := "") -> void:
+	vex["work"] = w
+	vex.erase("old")
+	if prop != "":
+		vex["prop"] = prop
+	else:
+		vex.erase("prop")
+	if body:
+		body.queue_free()
+		_make_body()
 
 var beach := false
 var swim_y := 0.0           # altura no mar (modo "swim")
 var swim_area := Rect2()    # piscina: nunca sai dela (antes fugia nadando no ar, fora do prédio)
 func _make_body() -> void:
 	body = Humanoid.new()
-	body.build(_cols[0], _cols[1], _cols[2], _cols[3], {"beach": beach})
+	var ex := vex.duplicate()
+	ex["beach"] = beach
+	body.build(_cols[0], _cols[1], _cols[2], _cols[3], ex)
 	add_child(body)
 	body.set_far(55.0)
 
