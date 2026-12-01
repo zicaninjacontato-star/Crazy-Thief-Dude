@@ -3882,7 +3882,8 @@ func _test9(v: String) -> void:
 		if frames == 8 and OS.get_environment("MOOD") == "":
 			_toggle_car()
 		if frames == 70 and OS.get_environment("MOOD") == "":
-			music.next_station()
+			for q in maxi(1, int(OS.get_environment("RSTEP")) if OS.get_environment("RSTEP") != "" else 1):
+				music.next_station()
 		if frames % 20 == 0:
 			print("RAD ", frames, " veh=", player.vehicle != null, " st=", music.station, " cur=", music._cur_key, " tracks=", music.tracks.keys(), " btn=", hud.buttons.has("radio"), " playing=", music._pa.playing)
 	if v == "walkanim":

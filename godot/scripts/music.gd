@@ -45,21 +45,24 @@ var _mood := ""
 var _mood_t := 0.0
 var _in_car := false
 var _msg := ""
+var _instant := false
 
 func setup(m: Node3D) -> void:
 	main = m
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	_pa = _player()
 	_pb = _player()
-	# ordem de geração: tensão e praia primeiro (aparecem a pé), depois uma faixa de cada estação
-	_queue.append({"key": "chase_0", "style": "chase", "bpm": 150.0, "seed": 11})
-	_queue.append({"key": "beach_0", "style": "beach", "bpm": 96.0, "seed": 21})
-	for t in 2:
-		for i in STATIONS.size():
-			var st: Dictionary = STATIONS[i]
-			_queue.append({"key": "%s_%d" % [st.style, t], "style": st.style, "bpm": st.bpm * (1.0 if t == 0 else 1.04), "seed": 100 + i * 17 + t * 5})
+	# ordem de geração: 1ª faixa e locutor de cada estação primeiro (o locutor era o último da fila
+	# e no celular demorava minutos = "não falava"), depois a tensão e as 2ªs faixas
 	for i in STATIONS.size():
-		_queue.append({"key": "dj_" + STATIONS[i].style, "style": "dj", "seed": 400 + i, "st": STATIONS[i].style})
+		var st0: Dictionary = STATIONS[i]
+		_queue.append({"key": "%s_0" % st0.style, "style": st0.style, "bpm": st0.bpm, "seed": 100 + i * 17})
+		_queue.append({"key": "dj_" + st0.style, "style": "dj", "seed": 400 + i, "st": st0.style, "si": i})
+	_queue.append({"key": "chase_0", "style": "chase", "bpm": 150.0, "seed": 11})
+	for i in STATIONS.size():
+		var st1: Dictionary = STATIONS[i]
+		_queue.append({"key": "%s_1" % st1.style, "style": st1.style, "bpm": st1.bpm * 1.04, "seed": 100 + i * 17 + 5})
+	_make_panel()
 	if OS.get_environment("MUSIC_SYNC") != "":
 		# testes: gera na hora
 		while not _queue.is_empty():
@@ -75,6 +78,7 @@ func _player() -> AudioStreamPlayer:
 func _process(dt: float) -> void:
 	if main == null:
 		return
+	_panel_tick(dt)
 	if not _busy and not _queue.is_empty():
 		_busy = true
 		var job: Dictionary = _queue.pop_front()
@@ -89,10 +93,12 @@ func _process(dt: float) -> void:
 		if in_car:
 			# viatura/ambulância: rádio desligado; carro comum lembra a última estação
 			station = -1 if (car.get("police") == true) else last_station
+			_instant = true
 			if station >= 0:
 				_announce()
 		else:
 			station = -1
+			_instant = true
 	var want := ""
 	if in_car and station >= 0:
 		var stv: Dictionary = STATIONS[station]
@@ -105,9 +111,10 @@ func _process(dt: float) -> void:
 		if want != "" and _cur_key == want and _plays > _len(want) * 2.0 - 0.5:
 			_plays = 0.0
 			_track_i = (_track_i + 1) % 2
-			if randf() < 0.55 and djs.has(stv.style):
+			if randf() < 0.7 and djs.has(stv.style):
 				_dj(stv.style)
-	elif enabled:
+	elif enabled and in_car:
+		# a pé não tem música (pedido do usuário); no carro com o rádio desligado só a tensão da perseguição
 		want = _mood_tick(dt)
 	_mix(want, dt)
 
@@ -120,12 +127,9 @@ func _mood_tick(dt: float) -> String:
 	_mood_t -= dt
 	if _mood_t <= 0.0:
 		_mood_t = 1.0
-		var pp: Vector3 = main.player.global_position
 		var m := ""
 		if main.wanted >= 2 and main.police.knows:
 			m = "chase_0"
-		elif main.wanted == 0 and main.world2 and main.world2.sea_dist(pp.x, pp.z) > -45.0 and pp.y < 8.0:
-			m = "beach_0"
 		_mood = m if tracks.has(m) else ""
 	return _mood
 
@@ -133,6 +137,17 @@ func _mix(want: String, dt: float) -> void:
 	var vol_target: float = radio_vol if _in_car else 0.55
 	if _in_car:
 		vol_target *= 0.75          # o motor também toca
+	if want != _cur_key and _instant:
+		# troca de estação / entrar no carro: corte na hora (sem fade)
+		_pb.stop()
+		_pa.stop()
+		_cur_key = want
+		_plays = 0.0
+		_fade = 1.0
+		if want != "":
+			_pa.stream = tracks[want]
+			_pa.play()
+	_instant = false
 	if want != _cur_key:
 		# troca: o que toca vai para B e some; a nova entra em A
 		var tmp := _pb
@@ -150,7 +165,7 @@ func _mix(want: String, dt: float) -> void:
 			_pa.stop()
 	_fade = minf(1.0, _fade + dt / 2.5)
 	if _cur_key != "":
-		var duck := 0.35 if _dj_t > 0.0 else 1.0
+		var duck := 0.2 if _dj_t > 0.0 else 1.0
 		_pa.volume_db = linear_to_db(maxf(0.0005, vol_target * _fade * duck))
 	var out := 1.0 - _fade
 	if _pb.playing:
@@ -160,7 +175,7 @@ func _mix(want: String, dt: float) -> void:
 	if _dj_t > 0.0:
 		_dj_t -= dt
 
-## vinheta + locutor por cima da música (abaixa a música) e a legenda na tela
+## vinheta + locutor por cima da música (abaixa a música); a frase aparece pequena no painel do rádio
 var _djp: AudioStreamPlayer
 func _dj(style: String) -> void:
 	if _djp == null:
@@ -168,17 +183,19 @@ func _dj(style: String) -> void:
 		add_child(_djp)
 	var pair: Array = djs[style]
 	_djp.stream = pair[1]
-	_djp.volume_db = linear_to_db(maxf(0.0005, radio_vol))
+	_djp.volume_db = linear_to_db(maxf(0.0005, radio_vol)) + 5.0
 	_djp.play()
 	_dj_t = (pair[1] as AudioStreamWAV).data.size() / 2.0 / SR + 0.3
 	var lines: Array = DJ_LINES[style]
 	_msg = "“" + lines[randi() % lines.size()] + "”"
-	main.hud.banner(_msg, Color(1.0, 0.85, 0.4), minf(_dj_t + 1.0, 6.0))
+	_sub_t = _dj_t + 1.5
+	_panel_t = maxf(_panel_t, _sub_t)
 
+## logo da estação ao lado do minimapa por alguns segundos
 func _announce() -> void:
-	var nm: String = STATIONS[station].name if station >= 0 else "RÁDIO DESLIGADO"
-	var ready: bool = station < 0 or tracks.has(STATIONS[station].style + "_0")
-	main.hud.banner(("RÁDIO: " if station >= 0 else "") + nm + ("" if ready else "  (sintonizando...)"), Color(0.6, 0.9, 1.0), 2.2)
+	_panel_t = 4.0
+	if station >= 0 and djs.has(STATIONS[station].style):
+		_dj(STATIONS[station].style)
 
 ## botão do HUD: próxima estação → ... → desligado → primeira
 func next_station() -> void:
@@ -191,9 +208,12 @@ func next_station() -> void:
 		last_station = station
 	_track_i = 0
 	_plays = 0.0
+	_instant = true
+	if _djp:
+		_djp.stop()
+	_dj_t = 0.0
+	_sub_t = 0.0
 	_announce()
-	if station >= 0 and djs.has(STATIONS[station].style) and randf() < 0.5:
-		_dj(STATIONS[station].style)
 
 func _done(job: Dictionary, w) -> void:
 	_busy = false
@@ -207,7 +227,7 @@ func _done(job: Dictionary, w) -> void:
 # ================================================================ síntese (roda em thread)
 func _render_job(job: Dictionary):
 	if job.style == "dj":
-		return [null, _dj_voice(job.seed)]
+		return [null, _dj_voice(job.seed, int(job.get("si", 0)))]
 	return _wav(render(job))
 
 static func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
@@ -536,7 +556,7 @@ static func _accordion(out: PackedFloat32Array, t0: float, dur: float, fs: Array
 # ---------------------------------------------------------------- locutor ("embromation")
 ## sílabas com pulso glotal + 3 formantes (vogais) e consoantes em ruído, entonação de locutor
 ## animado (sobe no começo de cada frase, desce no fim); 2,5–3,5 s
-static func _dj_voice(seed: int) -> AudioStreamWAV:
+static func _dj_voice(seed: int, station_i := 0) -> AudioStreamWAV:
 	var V := [[800.0, 1200.0, 2700.0], [480.0, 850.0, 2600.0], [340.0, 750.0, 2500.0], [520.0, 1750.0, 2600.0], [310.0, 2250.0, 3000.0]]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
@@ -598,6 +618,113 @@ static func _dj_voice(seed: int) -> AudioStreamWAV:
 		mx = maxf(mx, absf(out[i]))
 	for i in n:
 		out[i] = tanh(out[i] / mx * 1.6) * 0.8
+	# vinheta: 3 notas (sino) próprias de cada rádio antes da voz
+	var jg: Array = [[72, 76, 79], [76, 79, 84], [64, 67, 71], [69, 72, 76], [67, 71, 74]][station_i % 5]
+	var jn := int(0.75 * SR)
+	var jout := PackedFloat32Array()
+	jout.resize(jn)
+	for q in 3:
+		var f0 := _hz(float(jg[q]))
+		var i0 := int(q * 0.16 * SR)
+		for k in jn - i0:
+			var tt := k / SR
+			jout[i0 + k] += (sin(tt * TAU * f0) + 0.35 * sin(tt * TAU * f0 * 2.0) * exp(-tt * 6.0)) * exp(-tt * 4.5) * 0.3
+	jout.append_array(out)
+	out = jout
 	var w := _wav(out)
 	w.loop_mode = AudioStreamWAV.LOOP_DISABLED
 	return w
+
+
+# ---------------------------------------------------------------- painel do rádio (ao lado do minimapa)
+var _panel: Control
+var _panel_t := 0.0
+var _sub_t := 0.0
+const LOGO_W := 132.0
+const LOGO_H := 62.0
+
+func _make_panel() -> void:
+	_panel = Control.new()
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_panel.draw.connect(_draw_panel)
+	main.hud.add_child(_panel)
+
+func _panel_tick(dt: float) -> void:
+	_panel_t = maxf(0.0, _panel_t - dt)
+	_sub_t = maxf(0.0, _sub_t - dt)
+	if not _in_car:
+		_panel_t = 0.0
+		_sub_t = 0.0
+	_panel.visible = _panel_t > 0.0
+	if _panel.visible:
+		_panel.queue_redraw()
+
+func _draw_panel() -> void:
+	var hud = main.hud
+	var c: Vector2 = hud.mm_center()
+	var r: float = hud.mm_radius()
+	var o := Vector2(c.x + r + 14.0, c.y - r * 0.15)
+	var a := clampf(_panel_t / 0.4, 0.0, 1.0)
+	_logo(o, station, a)
+	if _sub_t > 0.0 and _msg != "":
+		var f := ThemeDB.fallback_font
+		var fs := 17
+		var full := f.get_string_size(_msg, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var w := minf(full + 16.0, 440.0)
+		var lines := 1 if full + 16.0 <= 440.0 else 2
+		var box := Rect2(o + Vector2(0, LOGO_H + 6.0), Vector2(w, 10.0 + 23.0 * lines))
+		_panel.draw_rect(box, Color(0, 0, 0, 0.55 * a))
+		_panel.draw_multiline_string(f, box.position + Vector2(8, 19), _msg, HORIZONTAL_ALIGNMENT_LEFT, w - 16.0, fs, 2, Color(1.0, 0.92, 0.6, a))
+
+## logos desenhados (sem imagem): cada estação com cor, símbolo e letreiro próprios
+func _logo(o: Vector2, st: int, a: float) -> void:
+	var p := _panel
+	var f := ThemeDB.fallback_font
+	var rr := Rect2(o, Vector2(LOGO_W, LOGO_H))
+	if st < 0:
+		p.draw_rect(rr, Color(0.08, 0.08, 0.09, 0.8 * a))
+		p.draw_rect(rr, Color(0.5, 0.5, 0.5, a), false, 2.0)
+		p.draw_string(f, o + Vector2(14, 38), "RÁDIO OFF", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.7, 0.7, 0.7, a))
+		return
+	var ctr := o + Vector2(31, LOGO_H * 0.5)
+	match st:
+		0:   # BAILE: alto-falante pulsando, magenta e amarelo
+			p.draw_rect(rr, Color(0.35, 0.02, 0.3, 0.9 * a))
+			p.draw_circle(ctr, 23, Color(1.0, 0.2, 0.75, a))
+			p.draw_circle(ctr, 15, Color(0.15, 0.0, 0.12, a))
+			p.draw_circle(ctr, 7, Color(1.0, 0.85, 0.1, a))
+			p.draw_string(f, o + Vector2(60, 30), "BAILE", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.1, a))
+			p.draw_string(f, o + Vector2(62, 52), "103.3", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, a))
+		1:   # POP: estrela rosa e azul
+			p.draw_rect(rr, Color(0.1, 0.3, 0.75, 0.9 * a))
+			var pts := PackedVector2Array()
+			for i in 10:
+				var ang := -PI * 0.5 + i * PI / 5.0
+				pts.append(ctr + Vector2(cos(ang), sin(ang)) * (24.0 if i % 2 == 0 else 10.0))
+			p.draw_colored_polygon(pts, Color(1.0, 0.45, 0.75, a))
+			p.draw_string(f, o + Vector2(60, 34), "POP", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1, 1, 1, a))
+			p.draw_string(f, o + Vector2(62, 54), "98.7 FM", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.8, 0.9, a))
+		2:   # ROCK: raio vermelho no preto
+			p.draw_rect(rr, Color(0.04, 0.04, 0.04, 0.92 * a))
+			p.draw_rect(rr, Color(0.85, 0.1, 0.05, a), false, 3.0)
+			var bolt := PackedVector2Array([ctr + Vector2(4, -26), ctr + Vector2(-12, 3), ctr + Vector2(-1, 3), ctr + Vector2(-6, 26), ctr + Vector2(12, -5), ctr + Vector2(1, -5), ctr + Vector2(8, -26)])
+			p.draw_colored_polygon(bolt, Color(1.0, 0.2, 0.08, a))
+			p.draw_string(f, o + Vector2(58, 32), "ROCK", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(1, 1, 1, a))
+			p.draw_string(f, o + Vector2(60, 52), "PESADO 91.1", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.5, 0.4, a))
+		3:   # LO-FI: lua e estrelinhas no roxo
+			p.draw_rect(rr, Color(0.16, 0.1, 0.3, 0.9 * a))
+			p.draw_circle(ctr, 19, Color(1.0, 0.92, 0.7, a))
+			p.draw_circle(ctr + Vector2(8, -6), 16, Color(0.16, 0.1, 0.3, a))
+			for q in 3:
+				p.draw_circle(ctr + Vector2(-18 + q * 16, 22 - q * 9), 1.6, Color(1, 1, 1, a))
+			p.draw_string(f, o + Vector2(58, 32), "lo-fi", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(0.85, 0.8, 1.0, a))
+			p.draw_string(f, o + Vector2(60, 52), "88.5 madrugada", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.7, 0.95, a))
+		4:   # FORRÓ & BREGA: sanfona laranja
+			p.draw_rect(rr, Color(0.6, 0.25, 0.02, 0.9 * a))
+			for q in 5:
+				var x := ctr.x - 20 + q * 10
+				p.draw_rect(Rect2(x, ctr.y - 16 + (q % 2) * 4, 8, 32 - (q % 2) * 8), Color(0.95, 0.85, 0.3, a) if q % 2 == 0 else Color(0.5, 0.1, 0.05, a))
+			p.draw_string(f, o + Vector2(58, 30), "FORRÓ", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.95, 0.7, a))
+			p.draw_string(f, o + Vector2(60, 52), "& BREGA 105.9", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, a))
+	p.draw_rect(rr, Color(1, 1, 1, 0.25 * a), false, 1.5)
