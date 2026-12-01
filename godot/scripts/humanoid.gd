@@ -1577,7 +1577,7 @@ var _imp_t := 0.0
 var _imp_n := 0
 var _imp_prev := Vector3.ZERO
 func _impact_tick() -> void:
-	_imp_t -= 1.0 / 40.0
+	_imp_t -= 1.0 / float(Engine.physics_ticks_per_second)
 	if _imp_t <= 0.0 or _imp_rb == null or not is_instance_valid(_imp_rb) or _imp_n >= 2:
 		if get_tree() and get_tree().physics_frame.is_connected(_impact_tick):
 			get_tree().physics_frame.disconnect(_impact_tick)

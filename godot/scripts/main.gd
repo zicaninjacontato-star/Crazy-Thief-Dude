@@ -1971,7 +1971,7 @@ func _physics_process(dt: float) -> void:
 		player.sprint = hud.sprint or Input.is_action_pressed("sprint")
 	elif passenger_ride:
 		pass       # passageiro do Uber: quem dirige é o motorista
-	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props"]:
+	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props"]:
 		var c = player.vehicle
 		var g := 1.0 if hud.gas else 0.0
 		var b := 1.0 if hud.brk else 0.0
@@ -3250,6 +3250,56 @@ func _test9(v: String) -> void:
 			if k != "n":
 				print("PHY2 ", k, " us=", pr2[k] / pr2.n)
 		print("PHY2 ticks=", pr2.n, " physics_ms=", snappedf(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, 0.01))
+	if v == "prof2":
+		# perfil de CPU dirigindo: a cada 120 quadros desliga mais um sistema (rodar com --headless --fixed-fps 40)
+		if frames == 4:
+			var pc = _spawn_car(Vector3(-230.0, 0.8, -332.6), PI * 0.5, Color.RED, false, "sedan")
+			player.global_position = pc.global_position
+			vehanim.cancel()
+			finish_enter(pc)
+		if player.vehicle and frames > 6:
+			var vv: float = player.vehicle.linear_velocity.length()
+			player.vehicle.throttle = 0.6 if vv < 11.0 else 0.0
+			player.vehicle.steer_in = 0.0
+		var st4 := ["base", "-dogs", "-weather", "-voices", "-music", "-daynight", "-hud", "-islets_airport_base", "-incidents_gangs", "-police", "-peds", "-traffic", "-humanoids", "-cars"]
+		var w4 := 120
+		var i4: int = (frames - 200) / w4
+		if frames >= 200 and i4 < st4.size():
+			var f4: int = (frames - 200) % w4
+			if f4 >= 10:
+				var a6: Array = get_meta("p4", [0.0, 0])
+				var now2 := Time.get_ticks_usec()
+				a6[0] += (now2 - int(get_meta("lt4", now2))) / 1000.0
+				a6[1] += 1
+				set_meta("p4", a6)
+			set_meta("lt4", Time.get_ticks_usec())
+			if f4 == w4 - 1:
+				var a7: Array = get_meta("p4")
+				print("PRF ", st4[i4], " frame_ms=", snappedf(a7[0] / a7[1], 0.01), " nodes=", get_tree().get_node_count(), " peds=", peds.size(), " cars=", cars.size())
+				set_meta("p4", [0.0, 0])
+				var nx2: String = st4[i4 + 1] if i4 + 1 < st4.size() else ""
+				var off := func(n): if n != null and is_instance_valid(n): n.process_mode = Node.PROCESS_MODE_DISABLED
+				match nx2:
+					"-dogs": off.call(dogs)
+					"-weather": off.call(weather)
+					"-voices": off.call(voices)
+					"-music": off.call(music)
+					"-daynight": off.call(daynight)
+					"-hud": off.call(hud)
+					"-islets_airport_base":
+						off.call(islets); off.call(airport); off.call(armybase)
+					"-incidents_gangs":
+						off.call(incidents); off.call(gangs)
+					"-police": off.call(police)
+					"-peds":
+						for q in peds: off.call(q)
+					"-traffic": off.call(traffic_sys)
+					"-humanoids":
+						for h in find_children("*", "Node3D", true, false):
+							if h.has_method("ragdoll") and h != player.body: off.call(h)
+					"-cars":
+						for c in cars:
+							if c != player.vehicle: off.call(c)
 	if v == "physprof":
 		var st3 := ["base", "-gang", "-cops", "-peds", "-traffic_ai", "-parked_cars", "-all_cars", "-player", "-sea", "-mainphys", "-ragdolls"]
 		var w3 := 120
@@ -6267,7 +6317,33 @@ func reset_world() -> void:
 
 ## manutenção (a cada 2 s): tira referências mortas, apaga o fogo e depois a carcaça dos veículos
 ## destruídos (longe e fora da tela) e repõe trânsito e pedestres que sumiram, sempre fora da vista
+## OTIMIZAÇÃO: pedestres longe "dormem" (sem script, sem corpo, invisíveis); quem está parado
+## (atendente, festa, pescador, banhista) dorme mais cedo. Acordam ao chegar perto de novo.
+var _sleep_t := 0.0
+const SLEEP_D := 130.0
+const SLEEP_STATIC_D := 75.0
+func _sleep_tick(dt: float) -> void:
+	_sleep_t -= dt
+	if _sleep_t > 0.0:
+		return
+	_sleep_t = 0.4
+	var cp: Vector3 = cam.global_position if cam else player.global_position
+	for q in peds:
+		if not is_instance_valid(q):
+			continue
+		var asleep: bool = q.process_mode == Node.PROCESS_MODE_DISABLED
+		var calm: bool = not q.down and q.knocked == 0.0 and q.flee <= 0.0 and q.mode in ["", "clerk", "party", "fish", "swim"] and q.talk_t <= 0.0
+		var lim: float = SLEEP_STATIC_D if q.mode in ["clerk", "party", "fish"] else SLEEP_D
+		var d2: float = q.global_position.distance_squared_to(cp)
+		if not asleep and calm and d2 > lim * lim:
+			q.process_mode = Node.PROCESS_MODE_DISABLED
+			q.visible = q.mode in ["clerk", "party"] and d2 < SLEEP_D * SLEEP_D     # parado e meio perto: continua à vista
+		elif asleep and (d2 < (lim - 12.0) * (lim - 12.0) or not calm):
+			q.process_mode = Node.PROCESS_MODE_INHERIT
+			q.visible = true
+
 func _upkeep(dt: float) -> void:
+	_sleep_tick(dt)
 	_upkeep_t -= dt
 	if _upkeep_t > 0.0:
 		return

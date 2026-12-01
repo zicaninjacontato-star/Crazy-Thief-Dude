@@ -326,6 +326,7 @@ func release(car) -> Dictionary:
 	for a in agents.duplicate():
 		if a.car == car:
 			agents.erase(a)
+			car.hold_far = false
 			car.throttle = 0.0
 			car.brake_in = 1.0
 			return {"drv": a.drv, "cols": a.cols, "dead": false}
@@ -452,6 +453,7 @@ func _physics_process(dt: float) -> void:
 		dc.brake_in = 0.0 if d.t < 4.0 else 0.4
 	# otimização: cada motorista decide a cada 2 quadros de física (metade num, metade no outro)
 	_tick += 1
+	_pp = main.player.vehicle.global_position if main.player.vehicle else main.player.global_position
 	var i := 0
 	for a in agents.duplicate():
 		i += 1
@@ -462,9 +464,27 @@ func _physics_process(dt: float) -> void:
 		if c == main.player.vehicle:
 			continue
 		var fast: bool = a.get("mode", "") in ["ram", "chase", "flee"]
-		if (i + _tick) % 2 == 0 or fast:
-			_drive(a, dt if fast else dt * 2.0)
+		# OTIMIZAÇÃO: longe (>220 m) e fora da vista o carro congela (sem física/IA); volta a andar a <200 m
+		var dh: float = c.global_position.distance_squared_to(_pp)
+		if (i + _tick) % 20 == 0:
+			if not c.hold_far and not fast and dh > 220.0 * 220.0 and main.police.hidden_from_player(c.global_position):
+				c.hold_far = true
+			elif c.hold_far and (dh < 200.0 * 200.0 or fast):
+				c.hold_far = false
+				c.freeze = false
+		if c.hold_far:
+			continue
+		# longe do jogador decide com menos frequência (o carro segue com o último volante/acelerador)
+		var dv := 2
+		var d2: float = c.global_position.distance_squared_to(_pp)
+		if d2 > 250.0 * 250.0:
+			dv = 8
+		elif d2 > 120.0 * 120.0:
+			dv = 4
+		if (i + _tick) % dv == 0 or fast:
+			_drive(a, dt if fast else dt * float(dv))
 
+var _pp := Vector3.ZERO
 func _drive(a: Dictionary, dt: float) -> void:
 	var c = a.car
 	var pos: Vector3 = c.global_position

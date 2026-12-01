@@ -57,7 +57,6 @@ func setup(m: Node3D) -> void:
 	for i in STATIONS.size():
 		var st0: Dictionary = STATIONS[i]
 		_queue.append({"key": "%s_0" % st0.style, "style": st0.style, "bpm": st0.bpm, "seed": 100 + i * 17})
-		_queue.append({"key": "dj_" + st0.style, "style": "dj", "seed": 400 + i, "st": st0.style, "si": i})
 	_queue.append({"key": "chase_0", "style": "chase", "bpm": 150.0, "seed": 11})
 	for i in STATIONS.size():
 		var st1: Dictionary = STATIONS[i]
@@ -177,26 +176,10 @@ func _mix(want: String, dt: float) -> void:
 
 ## vinheta + locutor por cima da música (abaixa a música); a frase aparece pequena no painel do rádio
 var _djp: AudioStreamPlayer
-func _dj(style: String) -> void:
-	if _djp == null:
-		_djp = AudioStreamPlayer.new()
-		add_child(_djp)
-	var lines: Array = DJ_LINES[style]
-	var line: String = lines[randi() % lines.size()]
-	# voz de verdade (TTS do aparelho, locutor homem) falando a frase; a "embromation" só sem TTS
-	if _tts() and main.voices.speak_line(line, false, 1.12, int(clampf(radio_vol * 100.0, 20.0, 100.0))):
-		_dj_t = 0.6 + line.length() * 0.075
-	elif djs.has(style):
-		var pair: Array = djs[style]
-		_djp.stream = pair[1]
-		_djp.volume_db = linear_to_db(maxf(0.0005, radio_vol)) + 5.0
-		_djp.play()
-		_dj_t = (pair[1] as AudioStreamWAV).data.size() / 2.0 / SR + 0.3
-	else:
-		return
-	_msg = "“" + line + "”"
-	_sub_t = _dj_t + 1.5
-	_panel_t = maxf(_panel_t, _sub_t)
+func _dj(_style: String) -> void:
+	# locutor removido a pedido do usuário (sem voz e sem gerar os clipes em segundo plano);
+	# a troca de estação continua mostrando só o logo ao lado do minimapa
+	return
 
 ## logo da estação ao lado do minimapa por alguns segundos
 func _announce() -> void:

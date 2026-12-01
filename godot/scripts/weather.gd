@@ -284,7 +284,7 @@ func _cover_tick() -> void:
 	var q := PhysicsRayQueryParameters3D.new()
 	q.collision_mask = 1
 	var cnt := 0
-	while cnt < 24 and _cov_i < COV_N * COV_N:
+	while cnt < 10 and _cov_i < COV_N * COV_N:          # otimização: 10 raios por quadro (grade completa em ~0,5 s)
 		var cx := _cov_i % COV_N
 		var cz := _cov_i / COV_N
 		var x := _cov_next_org.x + (cx + 0.5) * COV_CELL

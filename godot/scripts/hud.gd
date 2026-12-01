@@ -346,6 +346,8 @@ func banner(text: String, col: Color, secs := 3.5) -> void:
 	_banner_t = secs
 
 func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch or e is InputEventScreenDrag or e is InputEventMouseButton:
+		_root_t = 0.0          # resposta imediata ao toque
 	if edit_mode:
 		_edit_input(e)
 		return
@@ -784,6 +786,7 @@ func _draw_rating() -> void:
 					root.draw_line(c + Vector2(sx * r * 0.55, -r * 0.45), c + Vector2(sx * r * 0.15, -r * 0.3), dark, 4.0)
 	root.draw_string(ThemeDB.fallback_font, c + Vector2(-60, r + 26), {"star": "Excelente!", "smile": "Boa corrida", "confused": "Corrida ruim", "angry": "Péssima!"}.get(rating_icon, ""), HORIZONTAL_ALIGNMENT_CENTER, 120, 20, Color(1, 1, 1, a))
 
+var _root_t := 0.0
 func _process(_dt: float) -> void:
 	_apply_alpha()
 	if mm_ctrl and mm_ctrl.size != root.get_viewport_rect().size:
@@ -835,7 +838,11 @@ func _process(_dt: float) -> void:
 	_banner_t -= _dt
 	_banner.visible = _banner_t > 0.0
 	stars.modulate.a = (0.25 if int(Time.get_ticks_msec() / 300) % 2 == 0 else 1.0) if stars_blink else 1.0
-	root.queue_redraw()
+	# OTIMIZAÇÃO: os botões/ícones vetoriais são redesenhados a 20 Hz (e na hora em cada toque)
+	_root_t -= _dt
+	if _root_t <= 0.0:
+		_root_t = 0.05
+		root.queue_redraw()
 
 func take_cam_drag() -> Vector2:
 	var d := cam_drag

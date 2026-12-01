@@ -804,8 +804,16 @@ func forward_speed() -> float:
 	return linear_velocity.dot(global_transform.basis.z)
 
 var _idle_chk := 0.0
+var hold_far := false       # OTIMIZAÇÃO: trânsito longe e fora da vista fica congelado (sem física) até chegar perto
 func _physics_process(dt: float) -> void:
 	_t += dt
+	if hold_far and (dead or hp < 100.0 or get_tree().current_scene.player.vehicle == self):
+		hold_far = false
+		freeze = false
+	if hold_far:
+		if not freeze:
+			freeze = true
+		return
 	if police:
 		for k in _lights.size():
 			_lights[k].visible = (siren_on or beacon) and int(_t * 6.0 + k) % 2 == 0
@@ -816,7 +824,7 @@ func _physics_process(dt: float) -> void:
 	if _idle_chk <= 0.0:
 		_idle_chk = 0.5
 		var pl = get_tree().current_scene.get("player")
-		var far: bool = pl != null and global_position.distance_squared_to(pl.global_position) > 60.0 * 60.0
+		var far: bool = pl != null and global_position.distance_squared_to(pl.global_position) > 35.0 * 35.0
 		if freeze and not far:
 			freeze = false
 		# a suspensão deixa um tremor de poucos cm/s: antes nenhum carro estacionado chegava a "dormir"
