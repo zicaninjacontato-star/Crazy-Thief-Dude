@@ -160,6 +160,13 @@ func _physics_process(dt: float) -> void:
 	body.airborne = in_air
 	body.air_vy = velocity.y
 	body.animate(hv.length(), dt)
+	if body.dodge_t > 0.0:
+		# esquiva: agacha e inclina o corpo para o lado do pulo
+		body.dodge_t -= dt
+		var dk := sin(PI * clampf(1.0 - body.dodge_t / 0.45, 0.0, 1.0))
+		body.bones.hips.position.y -= 0.32 * dk
+		body.bones.hips.rotation.z += body.dodge_side * 0.55 * dk
+		body.bones.chest.rotation.x += 0.35 * dk
 	# parkour: correndo contra um obstáculo baixo (pula por cima) ou um muro/beirada até 2,6 m (escala)
 	if is_on_floor() and not swimming and hv.length() > 3.2 and mag > 0.6:
 		_try_parkour(hv.normalized())

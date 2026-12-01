@@ -216,6 +216,7 @@ func _ready() -> void:
 	add_child(phone)
 	hud.phone_pressed.connect(func(): phone.open_home())
 	hud.reload_pressed.connect(func(): combat.reload())
+	hud.dodge_pressed.connect(func(): combat.dodge())
 	voices = preload("res://scripts/voices.gd").new()
 	add_child(voices)
 	voices.setup(self)
@@ -270,13 +271,13 @@ var visits: Array = []      # {car, kind, path, i, state, t, crew, target}
 func call_service(kind: String) -> void:
 	var pp: Vector3 = player.global_position
 	var path: PackedVector3Array = PackedVector3Array()
-	for k in 14:
-		var a := rng.randf() * TAU
-		var cand := pp + Vector3(cos(a), 0, sin(a)) * rng.randf_range(110.0, 170.0)
-		if not world2.is_water(cand.x, cand.z):
-			path = route_path(road_snap(cand), road_snap(pp))
-			if path.size() > 1 and path[0].distance_to(pp) > 70.0:
-				break
+	# polícia sai da delegacia (ou de longe, fora da vista); ambulância sai do hospital
+	var origin: Vector3 = police.dispatch_point(pp)[0]
+	if kind == "ambulance" and not city.hospital.is_empty() and city.hospital.get("ambulances", []).size() > 0:
+		origin = city.hospital.ambulances[0][0]
+	if not police.hidden_from_player(origin) and origin.distance_to(pp) < 60.0:
+		origin = police._spawn_point(pp, 90.0)[0]
+	path = route_path(road_snap(origin), road_snap(pp))
 	if path.size() < 2:
 		path = route_path(road_snap(pp + Vector3(120, 0, 0)), road_snap(pp))
 	if path.size() < 2:
@@ -2976,8 +2977,10 @@ func _test9(v: String) -> void:
 				cam_pitch = -0.1
 				if frames % 6 == 0 and frames > 20:
 					combat.shoot()
+				if frames == 60 and OS.get_environment("DODGE") != "":
+					combat.dodge()
 				if frames % 5 == 0:
-					print("BRW ", frames, " mode=", q.mode, " qhp=", snappedf(q.hp, 1), " down=", q.down, " knocked=", snappedf(q.knocked, 0.1), " php=", snappedf(hp, 1), " combo=", combat.combo)
+					print("BRW ", frames, " lock=", combat.lock == q, " ko=", q.ko, " flash=", snappedf(hud.flash, 0.01), " col=", hud.flash_col, " dodge_btn=", hud.buttons.has("dodge"), " mode=", q.mode, " qhp=", snappedf(q.hp, 1), " down=", q.down, " knocked=", snappedf(q.knocked, 0.1), " php=", snappedf(hp, 1), " combo=", combat.combo)
 	if v == "carjump":
 		if frames == 4:
 			player.global_position = my_car.door_world()
@@ -2997,7 +3000,11 @@ func _test9(v: String) -> void:
 		if frames % 15 == 0:
 			var tk = police.army.filter(func(a): return is_instance_valid(a) and a.kind == "tank")
 			var jt = police.army.filter(func(a): return is_instance_valid(a) and a.kind == "jet")
-			print("ARM ", frames, " tanks=", tk.size(), " jets=", jt.size(), " units=", police.units.size(), " kinds=", police.units.map(func(u): return u.kind), " cops=", police.cops.size(), " heavy=", police.cops.filter(func(c): return is_instance_valid(c) and c.hp > 200).size(), " heli_spd=", police.heli.ai_speed if police.heli and is_instance_valid(police.heli) else -1, " td=", snappedf(tk[0].global_position.distance_to(player.global_position), 1) if tk.size() > 0 else -1)
+			print("ARM ", frames, " tanks=", tk.size(), " jets=", jt.size(), " jet_dead=", jt.map(func(j): return j.dead), " jet_cd=", snappedf(police.jet_cd, 0.1), " units=", police.units.size(), " kinds=", police.units.map(func(u): return u.kind), " cops=", police.cops.size(), " heavy=", police.cops.filter(func(c): return is_instance_valid(c) and c.hp > 200).size(), " heli_spd=", police.heli.ai_speed if police.heli and is_instance_valid(police.heli) else -1, " td=", snappedf(tk[0].global_position.distance_to(player.global_position), 1) if tk.size() > 0 else -1)
+		if frames == 120:
+			for a in police.army:
+				if is_instance_valid(a) and a.kind == "jet":
+					a.take_damage(9999.0)        # abate o caça (outro decola ~15 s depois)
 		if frames == 200:
 			var tk2 = police.army.filter(func(a): return is_instance_valid(a) and a.kind == "tank")
 			if tk2.size() > 0:
@@ -4176,6 +4183,30 @@ func _test_views() -> void:
 				c.stick = Vector2(0.0, 0.6 if frames > 120 else 0.0)
 		if frames % 30 == 0:
 			print("FLY ", frames, " veh=", player.vehicle.kind if player.vehicle else "-", " anim=", vehanim.state, " pos=", (player.vehicle.global_position if player.vehicle else player.global_position).snapped(Vector3.ONE), " v=", snappedf(player.vehicle.v, 0.1) if player.vehicle else 0.0, " dead=", player.vehicle.dead if player.vehicle else false)
+	if v == "roadblock":
+		# 3★ fugindo de carro por uma avenida: a polícia monta um bloqueio à frente, fora da vista
+		if frames == 4:
+			god = true
+			var rc = _spawn_car(Vector3(city._center(1) - city.CELL * 0.5 + 2.6, 0.8, -city.extent() + 30.0), 0.0, Color.RED, false, "sport")
+			player.global_position = rc.global_position
+			vehanim.cancel()
+			finish_enter(rc)
+			wanted = 3
+			police.knows = true
+			police.seen = true
+			police.rb_cd = 2.0
+		if frames == 12:
+			police._place_roadblock(player.vehicle.global_position, Vector3(0, 0, 1))
+			print("RBK placed=", police.roadblocks.size())
+		if frames == 40 and police.roadblocks.size() > 0:
+			# vai até perto do bloqueio para ver (câmera olhando para ele)
+			var rb0: Vector3 = police.roadblocks[0].pos
+			player.vehicle.global_position = rb0 + Vector3(0, 0.8, -26.0)
+			player.vehicle.linear_velocity = Vector3.ZERO
+			cam_yaw = PI
+			cam_pitch = 0.15
+		if frames % 30 == 0:
+			print("RBK ", frames, " n=", police.roadblocks.size(), " at=", police.roadblocks.map(func(r): return [r.pos.snapped(Vector3.ONE), r.cars.size(), r.cops.size()]), " p=", (player.vehicle.global_position if player.vehicle else player.global_position).snapped(Vector3.ONE), " v=", snappedf(player.vehicle.linear_velocity.length(), 0.1) if player.vehicle else 0.0, " hp=", hp)
 	if v == "wingbreak":
 		# avião voando baixo de lado contra um prédio: a asa bate, quebra e cai; depois explode e a carcaça cai
 		if frames == 4:

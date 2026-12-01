@@ -1,4 +1,5 @@
 extends Node
+const Traffic := preload("res://scripts/traffic.gd")
 ## Nível de procurado e resposta da polícia por estrela (como na versão antiga):
 ## 1★ 1 viatura, policiais tentam prender (só atiram se você estiver armado/atirando)
 ## 2★ 2 viaturas, atiram
@@ -64,6 +65,13 @@ func clear() -> void:
 			main.cars.erase(u.car)
 			u.car.queue_free()
 	units.clear()
+	for rbk in roadblocks:
+		for c in rbk.cars:
+			if is_instance_valid(c) and c != main.player.vehicle:
+				main.cars.erase(c)
+				c.queue_free()
+	roadblocks.clear()
+	perim_t = 0.0
 	if heli and is_instance_valid(heli):
 		main.cars.erase(heli)
 		heli.queue_free()
@@ -79,6 +87,100 @@ func clear() -> void:
 	unseen = 0.0
 	knows = true
 	main.police_car = null
+
+# ---------------------------------------------------------------- emboscadas
+## bloqueio: com 3★+ e o jogador fugindo de carro, a polícia fecha a rua mais à frente com viaturas
+## atravessadas e policiais atrás delas (montado longe e fora da vista)
+var roadblocks: Array = []     # {cars, cops, pos, t}
+var rb_cd := 18.0
+var perim_t := 0.0
+var _perim_said := false
+func _roadblock_tick(dt: float, s: int, p: Node3D) -> void:
+	var pv: Vector3 = main.player.vehicle.linear_velocity if main.player.vehicle else Vector3.ZERO
+	pv.y = 0.0
+	rb_cd -= dt
+	if s >= 3 and knows and main.player.vehicle != null and pv.length() > 9.0 and rb_cd <= 0.0 and roadblocks.size() < 2:
+		rb_cd = rng.randf_range(22.0, 34.0)
+		_place_roadblock(p.global_position, pv.normalized())
+	# desmonta: sem estrelas, ficou muito para trás ou velho — sempre longe dos olhos
+	for rbk in roadblocks.duplicate():
+		rbk.t += dt
+		var d: float = rbk.pos.distance_to(p.global_position)
+		if (s == 0 or d > 230.0 or rbk.t > 150.0) and hidden_from_player(rbk.pos) and d > 60.0:
+			for c in rbk.cars:
+				if is_instance_valid(c) and c != main.player.vehicle:
+					main.cars.erase(c)
+					c.queue_free()
+			for cp in rbk.cops:
+				if is_instance_valid(cp) and not cp.down and d > 80.0:
+					cops.erase(cp)
+					cp.queue_free()
+			roadblocks.erase(rbk)
+	# cerco: jogador escondido dentro de um prédio/telhado — metade fica cercando o lugar de longe
+	var hiding: bool = main.player.vehicle == null and (main._indoor > 0.5 or main.player.global_position.y > 4.0) and knows and s >= 2
+	perim_t = perim_t + dt if hiding else 0.0
+	if perim_t > 5.0:
+		if not _perim_said and main.voices:
+			main.voices._radio("Central: suspeito dentro do prédio. Cerquem a área, ninguém sai!")
+			_perim_said = true
+		var k := 0
+		for cp in cops:
+			if not is_instance_valid(cp) or cp.down:
+				continue
+			k += 1
+			if k % 2 == 0:
+				cp.pref = 16.0          # segurando a saída a distância
+	else:
+		_perim_said = false
+
+func _place_roadblock(pp: Vector3, dir: Vector3) -> void:
+	var city = main.city
+	var ext: float = city.extent()
+	var axis_x: bool = absf(dir.x) > absf(dir.z)
+	var fwd := Vector3(signf(dir.x), 0, 0) if axis_x else Vector3(0, 0, signf(dir.z))
+	for dist in [150.0, 185.0, 120.0, 220.0]:
+		var ahead: Vector3 = pp + fwd * dist
+		var n: Vector2i = Traffic.node_at(ahead)
+		var cpos := Vector3((n.x - city.N * 0.5) * city.CELL, 0, (n.y - city.N * 0.5) * city.CELL)
+		if absf(cpos.x) > ext or absf(cpos.z) > ext:
+			continue
+		# a barreira fica antes do cruzamento, na rua por onde o jogador vem
+		var bpos: Vector3 = cpos - fwd * 16.0
+		# o jogador precisa estar na mesma rua (eixo) que a barreira
+		var lateral: float = absf((pp - bpos).dot(Vector3(-fwd.z, 0, fwd.x)))
+		if lateral > 9.0 or (bpos - pp).dot(fwd) < 80.0:
+			continue
+		# fora da vista, ou bem longe (numa reta não há onde esconder: monta a ≥140 m, no fim da avenida)
+		if not hidden_from_player(bpos + Vector3(0, 1, 0)) and bpos.distance_to(main.cam.global_position) < 140.0:
+			continue
+		var perp := Vector3(-fwd.z, 0, fwd.x)
+		var rbk := {"cars": [], "cops": [], "pos": bpos, "t": 0.0}
+		for k in 3:
+			var cp0: Vector3 = bpos + perp * (k - 1) * 4.7 + Vector3(0, 0.8, 0)
+			var c = main._spawn_car(cp0, atan2(perp.x, perp.z) + (0.25 if k == 1 else -0.2), Color(0.92, 0.92, 0.93), true)
+			if main.wanted >= 3 and k != 1:
+				c.paint_black()
+			c.parked = true
+			c.beacon = true
+			c.siren_on = false
+			c.unlocked = false
+			c.set_meta("roadblock", true)
+			rbk.cars.append(c)
+		for k in 2 + mini(2, main.wanted - 3):
+			var cp := Cop.new()
+			main.add_child(cp)
+			cp.setup(rng.randi(), "swat" if main.wanted >= 4 and k == 0 else "cop")
+			cp.global_position = bpos + fwd * 3.5 + perp * (k - 0.5) * 3.0 + Vector3(0, 0.3, 0)
+			cp.target = main.player
+			cp.pref = 14.0
+			cp.shot_player.connect(main.combat._on_cop_shot)
+			cp.died.connect(_on_cop_down)
+			cops.append(cp)
+			rbk.cops.append(cp)
+		roadblocks.append(rbk)
+		if main.voices:
+			main.voices._radio("Central: bloqueio montado à frente do suspeito. Fechem a rua!")
+		return
 
 func on_crime() -> void:
 	unseen = 0.0
@@ -124,7 +226,7 @@ func is_unit_car(c) -> bool:
 	return c == heli
 
 func tick(dt: float) -> void:
-	if main.wanted == 0 and units.is_empty() and cops.is_empty() and heli == null and army.is_empty():
+	if main.wanted == 0 and units.is_empty() and cops.is_empty() and heli == null and army.is_empty() and roadblocks.is_empty():
 		main.police_car = null
 		return            # sem polícia em campo: nada a fazer
 	cops = cops.filter(func(c): return is_instance_valid(c))
@@ -163,6 +265,7 @@ func tick(dt: float) -> void:
 			nd = d
 			near = u.car
 	main.police_car = near
+	_roadblock_tick(dt, s, real_p)
 	if s == 0:
 		_retreat(pp)
 		return
@@ -220,33 +323,50 @@ func tick(dt: float) -> void:
 	if knows:
 		_bust(dt, s, real_p.global_position)
 
-## ponto numa rua da grade a ~80 m do jogador, de preferência fora da tela
-func _spawn_point(pp: Vector3) -> Array:
+## o ponto está fora da vista do jogador? (atrás da câmera, fora do quadro ou escondido atrás de prédio)
+func hidden_from_player(p: Vector3) -> bool:
+	var cam: Camera3D = main.cam
+	if cam.is_position_behind(p) or not cam.is_position_in_frustum(p):
+		return true
+	var q := PhysicsRayQueryParameters3D.create(cam.global_position, p + Vector3(0, 1.2, 0), 1)
+	var r := main.get_world_3d().direct_space_state.intersect_ray(q)
+	return not r.is_empty() and r.collider is StaticBody3D
+
+## ponto numa rua da grade longe do jogador e SEMPRE fora da vista (nada nasce na frente dele)
+func _spawn_point(pp: Vector3, min_d := 90.0) -> Array:
 	var city = main.city
 	var ext: float = city.extent() - 6.0
 	var best := []
 	var best_score := -1e9
-	var cam_f: Vector3 = -main.cam.global_transform.basis.z
-	for k in 12:
+	for k in 24:
 		var road: float = (rng.randi_range(0, city.N) - city.N * 0.5) * city.CELL
-		var along := clampf((pp.z if k % 2 == 0 else pp.x) + rng.randf_range(-90.0, 90.0), -ext, ext)
+		var along := clampf((pp.z if k % 2 == 0 else pp.x) + rng.randf_range(-160.0, 160.0), -ext, ext)
 		var pos := Vector3(road, 0.8, along) if k % 2 == 0 else Vector3(along, 0.8, road)
 		var d := Vector2(pos.x - pp.x, pos.z - pp.z).length()
-		var score := -absf(d - 80.0)
-		if (pos - pp).normalized().dot(cam_f) > 0.3 and d < 120.0:
-			score -= 40.0
+		var score := -absf(d - (min_d + 30.0))
+		if d < min_d:
+			score -= 200.0
+		if not hidden_from_player(pos):
+			score -= 400.0
 		if score > best_score:
 			best_score = score
 			best = [pos, atan2(pp.x - pos.x, pp.z - pos.z)]
 	return best
 
-func _spawn_unit(kind: String, s: int, pp: Vector3) -> void:
-	# reforços saem da garagem da delegacia (se ela existir), um atrás do outro
-	var sp := _spawn_point(pp)
+## de onde sai o reforço: a garagem da delegacia (o normal); se a delegacia está muito longe, uma
+## viatura "que já estava na rua" aparece longe e fora da vista
+func dispatch_point(pp: Vector3) -> Array:
 	var st: Dictionary = main.city.station
 	if not st.is_empty():
-		_out_i += 1
-		sp = [st.garage_out + Vector3(((_out_i % 3) - 1) * 4.0, 0, 0), 0.0]
+		var g: Vector3 = st.garage_out
+		if Vector2(g.x - pp.x, g.z - pp.z).length() < 320.0:
+			_out_i += 1
+			return [g + Vector3(((_out_i % 3) - 1) * 4.0, 0, 0), 0.0]
+	return _spawn_point(pp, 130.0)
+
+func _spawn_unit(kind: String, s: int, pp: Vector3) -> void:
+	# reforços saem da garagem da delegacia, um atrás do outro (nunca do nada perto do jogador)
+	var sp := dispatch_point(pp)
 	var c
 	if kind == "swat":
 		c = main._spawn_car(sp[0], sp[1], Color(0.06, 0.06, 0.07), false, "suv")
@@ -412,7 +532,7 @@ func _crew_out(u: Dictionary, s: int) -> void:
 				return
 			var cp := Cop.new()
 			main.add_child(cp)
-			cp.setup(rng.randi(), {"swat": "swat", "armored": "heavy"}.get(u.kind, "cop"))
+			cp.setup(rng.randi(), {"swat": "swat", "armored": "heavy", "army": "soldier"}.get(u.kind, "cop"))
 			cp.global_position = pos
 			cp.body.rotation.y = atan2(c.global_transform.basis.x.x * side, c.global_transform.basis.x.z * side)
 			cp.unit = c
@@ -640,15 +760,22 @@ func _army_tick(dt: float, s: int, pp: Vector3) -> void:
 		return
 	var tanks := army.filter(func(a): return a.kind == "tank" and not a.dead).size()
 	tank_cd -= dt
+	# carros-fortes do exército (verde-oliva, 4 soldados): saem da base ou chegam pela cidade
+	arm_cd -= dt
+	var n_army := units.filter(func(u): return u.kind == "army").size()
+	if n_army < 2 and arm_cd <= 0.0:
+		arm_cd = 9.0
+		_spawn_army_truck(pp)
 	if tanks < 2 and tank_cd <= 0.0:
-		var sp := _spawn_point(pp)
+		var sp := _spawn_point(pp, 140.0)
 		var t := Tank.new()
 		main.add_child(t)
 		t.setup(main)
 		t.global_position = sp[0] + Vector3(0, 0.6, 0)
 		t.rotation.y = sp[1]
 		var ts: Array = main.world2.tank_spots
-		if not ts.is_empty():
+		# base longe: o tanque já vem "pela cidade" (rua longe e fora da vista); perto: sai da garagem
+		if not ts.is_empty() and Vector2(ts[0][0].x - pp.x, ts[0][0].z - pp.z).length() < 320.0:
 			# sai da garagem da base do exército
 			var spot: Array = ts[army.filter(func(a): return a.kind == "tank").size() % ts.size()]
 			t.global_position = spot[0] + Vector3(0, 0.3, 0)
@@ -658,7 +785,13 @@ func _army_tick(dt: float, s: int, pp: Vector3) -> void:
 		if tanks == 0:
 			main.hud.banner("O EXÉRCITO CHEGOU!", Color(1, 0.3, 0.2))
 	jet_cd -= dt
-	var jets := army.filter(func(a): return a.kind == "jet").size()
+	# caça abatido: outro decola ~15 s depois
+	for a in army:
+		if a.kind == "jet" and a.dead and not a.has_meta("counted"):
+			a.set_meta("counted", true)
+			jet_cd = 15.0
+			main.hud.banner("CAÇA ABATIDO!", Color(1, 0.8, 0.2))
+	var jets := army.filter(func(a): return a.kind == "jet" and not a.dead).size()
 	if jets == 0 and jet_cd <= 0.0:
 		var j := Jet.new()
 		main.add_child(j)
@@ -667,9 +800,27 @@ func _army_tick(dt: float, s: int, pp: Vector3) -> void:
 		if not main.world2.jet_spots.is_empty():
 			j.start_from(main.world2.jet_spots[0][0])
 		army.append(j)
-		jet_cd = 20.0
+		jet_cd = 15.0
 
 ## com estrela: as viaturas e a moto que patrulhavam e os policiais a pé passam a perseguir
+var arm_cd := 0.0
+func _spawn_army_truck(pp: Vector3) -> void:
+	var gate: Vector3 = main.world2.base_gate
+	var sp: Array
+	if gate != Vector3.ZERO and Vector2(gate.x - pp.x, gate.z - pp.z).length() < 320.0:
+		sp = [gate + Vector3(0, 0.8, -6.0), PI]
+	else:
+		sp = _spawn_point(pp, 130.0)
+	var c = main._spawn_car(sp[0], sp[1], Color(0.24, 0.29, 0.17), false, "offroad")
+	c.police = true            # sem giroflex: é do exército
+	c.siren_on = false
+	c.max_engine = 8600.0
+	c.mass = 2900.0
+	c.hp = 380.0
+	c.set_meta("military", true)
+	units.append({"car": c, "kind": "army", "out": false, "crew": 4})
+	main.traffic_sys._driver({"car": c})
+
 func _activate_patrols(pp: Vector3) -> void:
 	for a in main.traffic_sys.agents.duplicate():
 		var c = a.car

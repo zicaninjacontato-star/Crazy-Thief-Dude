@@ -92,6 +92,9 @@ var sprint := false
 var fire := false
 var fire_tap := false
 var flash := 0.0
+var flash_col := Color(0.8, 0, 0)     # cor do clarão (amarelo = nocaute, vermelho = dano/morte)
+var dodge_avail := false
+signal dodge_pressed
 var wasted := ""
 var weapon_text := ""
 var big: Label
@@ -282,6 +285,8 @@ func _layout() -> void:
 				buttons["aim"] = Rect2(s.x - b * 3.3 - 64, s.y - b * 2.2 - 46, b, b)     # mira do arpão debaixo d'água
 		else:
 			buttons["aim"] = Rect2(s.x - b * 2.2 - 44, s.y - b * 2.2 - 46, b, b)
+		if dodge_avail and not swim_mode:
+			buttons["dodge"] = Rect2(s.x - b * 3.3 - 64, s.y - b - 30, b, b)
 		if rob_avail or hostage_on:
 			buttons["hostage"] = Rect2(s.x - b * 2.2 - 44, s.y * 0.38, b, b)
 		if rob_avail and not hostage_on:
@@ -418,6 +423,8 @@ func _press(k: String, on: bool) -> void:
 			if on: mask_pressed.emit()
 		"reload":
 			if on: reload_pressed.emit()
+		"dodge":
+			if on: dodge_pressed.emit()
 		"siren":
 			if on: siren_pressed.emit()
 		"radio":
@@ -443,7 +450,7 @@ func _draw_controls() -> void:
 	root.draw_arc(c, jr, 0, TAU, 48, Color(1, 1, 1, 0.5), 3.0)
 	root.draw_circle(c + joy * jr, 32.0 * jr / R, Color(1, 1, 1, 0.75))
 	if flash > 0.0:
-		root.draw_rect(Rect2(Vector2.ZERO, s), Color(0.8, 0, 0, flash))
+		root.draw_rect(Rect2(Vector2.ZERO, s), Color(flash_col.r, flash_col.g, flash_col.b, flash))
 	_draw_bars(s)
 	# caveiras da gangue (embaixo das estrelas), na cor da gangue que está atrás de você
 	if skulls > 0:
@@ -525,6 +532,15 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 			root.draw_line(c + Vector2(-0.3, 0.55) * r, c + Vector2(0.3, 0.55) * r, Color(0.5, 0.35, 0.1), w)
 		"car":
 			_car_icon(c, r, col, false)
+		"dodge":
+			# esquiva: boneco inclinado com traços de movimento
+			root.draw_circle(c + Vector2(0.25, -0.55) * r, r * 0.16, col)
+			root.draw_line(c + Vector2(0.18, -0.38) * r, c + Vector2(-0.12, 0.2) * r, col, 3.0)
+			root.draw_line(c + Vector2(-0.12, 0.2) * r, c + Vector2(0.2, 0.7) * r, col, 3.0)
+			root.draw_line(c + Vector2(-0.12, 0.2) * r, c + Vector2(-0.45, 0.65) * r, col, 3.0)
+			root.draw_line(c + Vector2(0.05, -0.2) * r, c + Vector2(0.45, -0.1) * r, col, 3.0)
+			for k in 3:
+				root.draw_line(c + Vector2(-0.75, -0.35 + k * 0.25) * r, c + Vector2(-0.4, -0.35 + k * 0.25) * r, col, 2.0)
 		"reload":
 			# recarregar: seta circular
 			root.draw_arc(c, r * 0.55, 0.4, TAU - 0.5, 20, col, 3.0)
@@ -774,6 +790,8 @@ func _process(_dt: float) -> void:
 		root.queue_redraw()
 		return
 	flash = maxf(0.0, flash - _dt)
+	if flash <= 0.0:
+		flash_col = Color(0.8, 0, 0)
 	big.text = wasted
 	big.position = Vector2(s.x * 0.5 - 500, s.y * 0.38)
 	money.position = Vector2(s.x - 300, 46)

@@ -52,7 +52,7 @@ func _now() -> float:
 
 # ---------------------------------------------------------------- utilidades
 func _spawn_unit(pp: Vector3, tow := false):
-	var sp: Array = main.police._spawn_point(pp)
+	var sp: Array = main.police._spawn_point(pp) if tow else main.police.dispatch_point(pp)
 	var c
 	if tow:
 		c = main._spawn_car(sp[0], sp[1], Color(0.95, 0.72, 0.1), false, "truck")

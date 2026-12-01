@@ -30,6 +30,8 @@ var moto_pose := false
 var pedal := -1.0        # bicicleta: fase do pedal (<0 = não pedala)
 var guard := false       # guarda alta (modo luta)
 var hide_gun := false     # celular na mão (câmera do celular): arma guardada
+var dodge_t := 0.0       # esquiva (jogador): agacha e inclina para o lado do pulo
+var dodge_side := 1.0
 var arm_pose := ""       # só os braços: "handsup" (rendido), "phone" (ligando para a polícia)
 var hurt_t := 0.0        # reação a um soco (cabeça e tronco jogados para trás)
 var hurt_side := 1.0

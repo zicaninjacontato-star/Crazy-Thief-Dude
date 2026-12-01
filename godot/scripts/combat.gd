@@ -123,6 +123,7 @@ func _process(dt: float) -> void:
 	_cash_tick()
 	_projectiles(dt)
 	_threat_tick(dt)
+	_lock_tick(dt)
 	if dead:
 		# morte em câmera lenta; depois de 1,4 s (tempo real) aparece RENASCER (sozinho após 12 s)
 		var real := (Time.get_ticks_msec() - _dead_ms) / 1000.0
@@ -469,6 +470,24 @@ func _punch(fwd: Vector3) -> void:
 	p.body.punch_kind = kind
 	p.body.punch_t = 0.3
 	var t = _target(fwd, 2.8, 1.2)
+	if lock != null and is_instance_valid(lock) and not lock.down and _tpos(lock).distance_to(p.global_position) < 3.4:
+		t = lock          # alvo travado: o soco vai nele (o personagem vira para ele)
+	# caído/nocauteado no chão: chute/pisão; apanhar muito no chão mata (tela vermelha)
+	if t and t.get("knocked") is float and t.knocked > 0.0 and t.has_method("hit"):
+		var tp0: Vector3 = _tpos(t)
+		_face(tp0)
+		if Vector2(tp0.x - p.global_position.x, tp0.z - p.global_position.z).length() < 2.4:
+			p.body.punch_kind = 2
+			main.audio.play("kick", tp0, 2.0)
+			t.hp -= 13.0
+			FX.blood_burst(main, tp0 + Vector3(0, 0.3, 0), Vector3.UP, 8)
+			if t.hp <= 0.0:
+				t.hit(p, (tp0 - p.global_position).normalized() * 2.0, false)
+				main.hud.flash_col = Color(0.85, 0.0, 0.0)
+				main.hud.flash = 0.45
+				main._add_wanted(2 if t in cops else 1)
+				lock = null
+			return
 	if t:
 		_face(t.global_position)
 		var to: Vector3 = t.global_position - p.global_position
@@ -487,6 +506,17 @@ func _punch(fwd: Vector3) -> void:
 			main.audio.play("kick" if kind == 2 else "punch", t.global_position, 2.0 if kind >= 2 else 0.0)
 			var dir: Vector3 = to.normalized()
 			var finisher := kind == 2 or kind == 3
+			# pedestre: apanhou até quase o fim (ou golpe final) → NOCAUTE (cai desacordado, tela amarela)
+			if t.has_method("knockout") and not t.get("ko") and (t.hp - dmg <= 25.0):
+				t.hp = 50.0          # desacordado: precisa de vários chutes para morrer
+				t.knockout(dir * (5.0 if finisher else 3.0) + Vector3(0, 1.5, 0))
+				main.audio.play("kick" if kind == 2 else "punch", t.global_position, 4.0)
+				main.hud.flash_col = Color(1.0, 0.85, 0.1)
+				main.hud.flash = 0.4
+				main.hud.banner("NOCAUTE!", Color(1, 0.85, 0.2), 1.6)
+				if main.wanted == 0 and t.get("mode") != "brawl":
+					main._add_wanted(1)
+				return
 			if t.has_method("hit") and finisher and t.hp - dmg <= 0.0:
 				t.hit(p, dir * 7.0 + Vector3(0, 2.5 if kind == 3 else 1.5, 0), false)
 				main._add_wanted(2 if t in cops else 1)
@@ -508,10 +538,94 @@ func _punch(fwd: Vector3) -> void:
 			return
 	main.audio.play("swoosh", p.global_position, -6.0)
 
+## posição real do alvo (no chão o corpo é o ragdoll, não o nó)
+func _tpos(t) -> Vector3:
+	if t.get("body") and t.body.ragdolled and t.body.parts.size() > 0 and is_instance_valid(t.body.parts[0]):
+		return t.body.parts[0].global_position
+	return t.global_position
+
+# ---------------------------------------------------------------- mira no soco e esquiva
+var lock = null              # NPC travado (desarmado: o soco sempre vai nele)
+var _lock_mark: MeshInstance3D
+var dodge_t := 0.0           # esquivando: socos e chutes não acertam o jogador
+func _lock_tick(dt: float) -> void:
+	dodge_t -= dt
+	var p = main.player
+	var on: bool = weapon == "fist" and p.vehicle == null and not dead and down_t <= 0.0 and not p.swimming
+	if on:
+		var ok: bool = lock != null and is_instance_valid(lock) and not lock.down and _tpos(lock).distance_to(p.global_position) < 9.0
+		if not ok:
+			lock = null
+			var f := -Vector3(sin(p.cam_yaw), 0, cos(p.cam_yaw))     # para onde a câmera olha
+			# prioridade: quem está brigando com você / hostil; senão o mais perto à frente
+			var best = null
+			var bs := 1e9
+			for c in main.peds + cops + main.missions.hostiles():
+				if not is_instance_valid(c) or c.down or c.get("is_animal") == true:
+					continue
+				var to: Vector3 = _tpos(c) - p.global_position
+				to.y = 0
+				var d := to.length()
+				if d > 6.0 or d < 0.1:
+					continue
+				var sc := d * (1.0 + f.angle_to(to / d))
+				if c.get("mode") == "brawl" or c in cops or c in main.missions.hostiles():
+					sc *= 0.4
+				if sc < bs:
+					bs = sc
+					best = c
+			lock = best
+	else:
+		lock = null
+	main.hud.dodge_avail = on and lock != null
+	if _lock_mark == null:
+		_lock_mark = MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.16
+		cm.bottom_radius = 0.0
+		cm.height = 0.26
+		cm.radial_segments = 4
+		_lock_mark.mesh = cm
+		_lock_mark.material_override = M.emissive(Color(1.0, 0.25, 0.15), 2.5)
+		_lock_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		main.add_child(_lock_mark)
+	_lock_mark.visible = lock != null
+	if lock != null:
+		var tp: Vector3 = _tpos(lock)
+		var ko: bool = lock.get("knocked") is float and lock.knocked > 0.0
+		_lock_mark.global_position = tp + Vector3(0, 0.9 if ko else 2.25 + sin(Time.get_ticks_msec() * 0.006) * 0.05, 0)
+		_lock_mark.rotate_y(dt * 3.0)
+		_lock_mark.material_override = M.emissive(Color(1.0, 0.85, 0.1) if ko else Color(1.0, 0.25, 0.15), 2.5)
+
+## botão ESQUIVA: pulo rápido para o lado (ou para trás) longe do golpe
+func dodge() -> void:
+	var p = main.player
+	if dodge_t > -0.25 or p.vehicle != null or dead or down_t > 0.0:
+		return
+	dodge_t = 0.45
+	var away := Vector3(sin(p.cam_yaw), 0, cos(p.cam_yaw))      # para trás (em relação à câmera)
+	if lock != null and is_instance_valid(lock):
+		var to: Vector3 = p.global_position - _tpos(lock)
+		to.y = 0
+		var side := Vector3(-to.z, 0, to.x).normalized() * (1.0 if rng.randf() < 0.5 else -1.0)
+		away = (to.normalized() * 0.5 + side).normalized()
+	var mv: Vector2 = p.move_input
+	if mv.length() > 0.3:
+		var f2 := Vector3(sin(p.cam_yaw), 0, cos(p.cam_yaw))
+		var r2 := Vector3(-f2.z, 0, f2.x)
+		away = (f2 * mv.y + r2 * mv.x).normalized()
+	p.velocity += away * 9.0
+	p.body.dodge_t = 0.45
+	p.body.dodge_side = signf(p.body.global_transform.basis.x.dot(away))
+	main.audio.play("swoosh", p.global_position, -2.0)
+
 ## NPC brigando acerta o jogador
 func melee_hit_player(dmg: float, from: Vector3) -> void:
 	if dead or down_t > 0.0 or main.player.vehicle != null:
 		return
+	if dodge_t > 0.0:
+		main.audio.play("swoosh", main.player.global_position, -4.0)
+		return          # esquivou
 	var p = main.player
 	main.hp -= dmg
 	main.hud.flash = 0.2

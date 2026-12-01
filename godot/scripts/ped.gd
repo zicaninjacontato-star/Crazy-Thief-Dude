@@ -106,7 +106,23 @@ func knock(vel: Vector3, dmg: float) -> void:
 	body.ragdoll(vel + Vector3(0, 1.5, 0), null, false)
 	_rag = body.parts
 
+## nocaute: cai desacordado (corpo mole) por ~12 s; apanhando no chão pode morrer
+var ko := false
+func knockout(vel: Vector3) -> void:
+	if down:
+		return
+	ko = true
+	_end_mode()
+	knocked = 12.0
+	flee = 0.0
+	_fall_y = global_position.y
+	body.rag_alive = false
+	if not body.ragdolled:
+		body.ragdoll(vel, null, false)
+	_rag = body.parts
+
 func _get_up() -> void:
+	ko = false
 	var hips := global_position
 	if body.parts.size() > 0 and is_instance_valid(body.parts[0]):
 		hips = body.parts[0].global_position
