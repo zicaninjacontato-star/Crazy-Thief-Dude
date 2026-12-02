@@ -7,6 +7,7 @@ var body: Node3D
 var move_input := Vector2.ZERO   # x = lado, y = frente (-1..1)
 var cam_yaw := 0.0
 var sprint := false
+var force_anim := 0.0      # academia: corre no lugar (esteira)
 var walk_speed := 2.2
 var run_speed := 6.5
 var accel := 9.0
@@ -176,7 +177,7 @@ func _physics_process(dt: float) -> void:
 		in_air = false
 	body.airborne = in_air
 	body.air_vy = velocity.y
-	body.animate(hv.length(), dt)
+	body.animate(force_anim if force_anim > 0.0 else hv.length(), dt)
 	if body.dodge_t > 0.0:
 		# esquiva: agacha e inclina o corpo para o lado do pulo
 		body.dodge_t -= dt

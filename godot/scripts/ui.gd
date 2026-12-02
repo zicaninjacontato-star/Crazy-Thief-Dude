@@ -950,6 +950,7 @@ func save_game() -> void:
 	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
 		"estate": main.estate.to_dict() if main.estate else {},
 		"coll": main.collect.to_dict() if main.collect else {},
+		"fit": main.places.to_dict() if main.places else {},
 		"saved_at": Time.get_unix_time_from_system(), "play_s": main.play_s}
 	var f := FileAccess.open(slot_path(slot), FileAccess.WRITE)
 	if f:

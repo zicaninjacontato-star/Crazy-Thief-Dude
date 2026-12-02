@@ -59,6 +59,7 @@ func build(step: Callable = Callable()) -> void:
 	if step.is_valid():
 		await step.call(0.55, "Bairros, morros e ponte")
 	_districts()
+	_rail()
 	if step.is_valid():
 		await step.call(0.62, "Juntando a cidade")
 	_flush()
@@ -834,9 +835,341 @@ func _club(cx: float, cz: float, inner: float) -> void:
 	_store_info["club"] = {"door": Vector3(cx, 0.3, z0 - 1.2), "counter": Vector3(bx, 0.3, z0 + 12.0), "clerk": Vector3(bx - 0.9, 0.3, z0 + 12.0), "center": Vector3(cx, 0.3, (z0 + z1) * 0.5),
 		"x0": x0, "x1": x1, "z0": z0, "z1": z1, "safe": safe + Vector3(-1.1, 0.1, 0)}
 
+# ---------------------------------------------------------------- Lote 29b: posto, centro esportivo e trem
+## POSTO (quadra 0,0): cobertura com 4 bombas (cada uma é um corpo próprio: explodem), loja de
+## conveniência com caixa (assaltável), placa alta de preços. `gas` = {pumps: [{node, pos}], ...}
+var gas := {}
+func _gas_station(cx: float, cz: float, inner: float) -> void:
+	var h := inner * 0.5
+	_box(Vector3(inner, 0.06, inner), Vector3(cx, 0.18, cz), M.concrete(Color(0.5, 0.5, 0.5)), false)
+	var white := M.plain(Color(0.93, 0.93, 0.94), 0.5)
+	var red := M.plain(Color(0.8, 0.08, 0.06), 0.5)
+	# cobertura
+	var ccz := cz - h + 13.0
+	_box(Vector3(24.0, 0.7, 14.0), Vector3(cx, 5.6, ccz), white, true)
+	_box(Vector3(24.2, 0.5, 14.2), Vector3(cx, 5.1, ccz), red, false)
+	for k in 6:
+		_box(Vector3(0.5, 0.05, 2.4), Vector3(cx - 8.0 + (k % 3) * 8.0, 5.23, ccz - 3.0 + (k / 3) * 6.0), M.emissive(Color(1.0, 0.97, 0.9), 2.2), false)
+	for px in [-10.0, 10.0]:
+		for pz in [-5.5, 5.5]:
+			_box(Vector3(0.5, 5.3, 0.5), Vector3(cx + px, 2.8, ccz + pz), white, true)
+	# ilhas e bombas
+	var pumps: Array = []
+	for ix in [-5.0, 5.0]:
+		_box(Vector3(1.4, 0.25, 8.0), Vector3(cx + ix, 0.3, ccz), M.concrete(Color(0.75, 0.75, 0.73)), true)
+		for iz in [-2.2, 2.2]:
+			var pos := Vector3(cx + ix, 0.42, ccz + iz)
+			var b := StaticBody3D.new()
+			b.position = pos
+			var cs := CollisionShape3D.new()
+			var bx := BoxShape3D.new()
+			bx.size = Vector3(0.8, 1.9, 0.6)
+			cs.shape = bx
+			cs.position = Vector3(0, 0.95, 0)
+			b.add_child(cs)
+			for part in [[Vector3(0.8, 1.9, 0.6), Vector3(0, 0.95, 0), red], [Vector3(0.82, 0.5, 0.62), Vector3(0, 1.55, 0), white],
+					[Vector3(0.5, 0.3, 0.05), Vector3(0, 1.3, 0.32), M.emissive(Color(0.3, 0.9, 0.5), 1.2)], [Vector3(0.5, 0.3, 0.05), Vector3(0, 1.3, -0.32), M.emissive(Color(0.3, 0.9, 0.5), 1.2)],
+					[Vector3(0.12, 0.7, 0.12), Vector3(0.46, 0.9, 0), M.plain(Color(0.08, 0.08, 0.08), 0.6)]]:
+				var mi := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = part[0]
+				mi.mesh = bm
+				mi.position = part[1]
+				mi.material_override = part[2]
+				b.add_child(mi)
+			b.set_meta("pump", pumps.size())
+			add_child(b)
+			pumps.append({"node": b, "pos": pos})
+	# loja de conveniência (fundos), frente para as bombas
+	var zf := cz + 1.0
+	var zb := zf + 13.0
+	var x0 := cx - 10.0
+	var x1 := cx + 10.0
+	var ext := M.facade(4)
+	_box(Vector3(20.0, 4.6, 0.3), Vector3(cx, 2.45, zb), ext)
+	_box(Vector3(0.3, 4.6, 13.0), Vector3(x0, 2.45, (zf + zb) * 0.5), ext)
+	_box(Vector3(0.3, 4.6, 13.0), Vector3(x1, 2.45, (zf + zb) * 0.5), ext)
+	_box(Vector3(20.6, 0.5, 13.6), Vector3(cx, 4.95, (zf + zb) * 0.5), M.concrete(Color(0.4, 0.4, 0.42)))
+	_box(Vector3(20.6, 0.9, 0.3), Vector3(cx, 4.4, zf - 0.1), red, false)
+	var g2 := M.plain(Color(0.55, 0.72, 0.82), 0.05, 0.3)
+	g2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	g2.albedo_color = Color(0.55, 0.72, 0.82, 0.25)
+	_box(Vector3(8.6, 3.4, 0.06), Vector3(cx - 5.7, 1.9, zf), g2)
+	_box(Vector3(8.6, 3.4, 0.06), Vector3(cx + 5.7, 1.9, zf), g2)
+	_box(Vector3(2.8, 1.0, 0.3), Vector3(cx, 3.7, zf), M.plain(Color(0.1, 0.1, 0.11), 0.4, 0.6))
+	_box(Vector3(19.4, 0.06, 12.4), Vector3(cx, 0.24, (zf + zb) * 0.5), M.plain(Color(0.85, 0.85, 0.82), 0.3), false)
+	for k in 3:
+		_box(Vector3(2.4, 0.06, 0.5), Vector3(cx - 5.0 + k * 5.0, 4.62, (zf + zb) * 0.5), M.emissive(Color(1, 0.97, 0.9), 2.5), false)
+	for k in 3:
+		var sx := cx - 6.0 + k * 3.0
+		_box(Vector3(0.6, 1.8, 6.0), Vector3(sx, 1.1, zb - 5.0), M.plain(Color(0.75, 0.75, 0.78), 0.4, 0.5), true)
+		for r in 3:
+			_box(Vector3(0.65, 0.25, 5.6), Vector3(sx, 0.6 + r * 0.55, zb - 5.0), M.plain(Color.from_hsv(float(k * 3 + r) / 9.0, 0.6, 0.8), 0.6), false)
+	_box(Vector3(1.2, 1.9, 0.8), Vector3(x1 - 1.0, 1.15, zb - 1.0), M.plain(Color(0.2, 0.5, 0.85), 0.3), true)      # geladeira
+	var cnt := Vector3(cx + 6.0, 0.3, zf + 3.0)
+	_box(Vector3(3.0, 1.05, 0.8), cnt + Vector3(0, 0.35, 0), M.wood(), true)
+	_box(Vector3(0.4, 0.3, 0.35), cnt + Vector3(0.6, 1.05, 0), M.plain(Color(0.12, 0.12, 0.13), 0.4), false)
+	var nm := Label3D.new()
+	nm.text = "POSTO MAUÁ · CONVENIÊNCIA"
+	nm.font_size = 70
+	nm.pixel_size = 0.008
+	nm.modulate = Color(1.0, 0.9, 0.3)
+	nm.outline_size = 10
+	nm.shaded = false
+	nm.double_sided = false
+	nm.rotation.y = PI
+	nm.position = Vector3(cx, 4.4, zf - 0.3)
+	add_child(nm)
+	# placa alta de preços na esquina
+	var pole := Vector3(cx - h + 2.0, 0.2, cz - h + 2.0)
+	_box(Vector3(0.5, 9.0, 0.5), pole + Vector3(0, 4.5, 0), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
+	_box(Vector3(3.6, 3.0, 0.4), pole + Vector3(0, 8.0, 0), red, false)
+	var pr := Label3D.new()
+	pr.text = "POSTO\nGASOLINA 5,99\nETANOL 3,89"
+	pr.font_size = 64
+	pr.pixel_size = 0.009
+	pr.modulate = Color(1, 1, 1)
+	pr.outline_size = 8
+	pr.shaded = false
+	pr.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	pr.position = pole + Vector3(0, 8.0, 0)
+	add_child(pr)
+	gas = {"pumps": pumps, "canopy": Vector3(cx, 0.3, ccz), "center": Vector3(cx, 0.3, cz)}
+	_store_info["gas"] = {"door": Vector3(cx, 0.3, zf - 1.2), "counter": cnt, "clerk": cnt + Vector3(0, 0, 1.0), "center": Vector3(cx, 0.3, (zf + zb) * 0.5),
+		"x0": x0, "x1": x1, "z0": zf, "z1": zb}
+	map_houses.append(PackedVector2Array([Vector2(x0, zf), Vector2(x1, zf), Vector2(x1, zb), Vector2(x0, zb)]))
+
+## CENTRO ESPORTIVO (quadra 4,0): academia (esteiras, saco de pancada, halteres, supino) e quadra
+## de basquete cercada com tabela. `sports` = {stations: [{kind, pos, yaw}], hoop, spot, court, gym_door}
+var sports := {}
+func _sports(cx: float, cz: float, inner: float) -> void:
+	var h := inner * 0.5
+	_box(Vector3(inner, 0.06, inner), Vector3(cx, 0.18, cz), M.concrete(Color(0.48, 0.48, 0.5)), false)
+	# ---- academia (lado oeste)
+	var x0 := cx - h + 1.0
+	var x1 := x0 + 20.0
+	var z0 := cz - h + 1.5      # frente (rua ao sul)
+	var z1 := z0 + 17.0
+	var H := 5.0
+	var wall := M.plain(Color(0.22, 0.24, 0.3), 0.7)
+	var inn := M.plain(Color(0.92, 0.92, 0.9), 0.8)
+	_wall_x(x0, x1, z0, 0.2, H, [[x0 + 10.0, 2.6]], wall, 0.3)
+	_wall_x(x0, x1, z1, 0.2, H, [], wall, 0.3)
+	_wall_z(z0, z1, x0, 0.2, H, [], wall, 0.3)
+	_wall_z(z0, z1, x1, 0.2, H, [], wall, 0.3)
+	_box(Vector3(20.6, 0.4, 17.6), Vector3((x0 + x1) * 0.5, H + 0.4, (z0 + z1) * 0.5), M.concrete(Color(0.35, 0.35, 0.37)))
+	_box(Vector3(19.4, 0.05, 16.4), Vector3((x0 + x1) * 0.5, 0.24, (z0 + z1) * 0.5), M.plain(Color(0.12, 0.12, 0.14), 0.9), false)
+	_box(Vector3(19.4, 0.08, 16.4), Vector3((x0 + x1) * 0.5, H + 0.15, (z0 + z1) * 0.5), inn, false)
+	_box(Vector3(19.0, 2.4, 0.05), Vector3((x0 + x1) * 0.5, 1.8, z1 - 0.2), M.plain(Color(0.7, 0.8, 0.85), 0.02, 0.9), false)   # espelho
+	for k in 3:
+		_box(Vector3(2.4, 0.06, 0.5), Vector3(x0 + 4.0 + k * 6.0, H + 0.08, (z0 + z1) * 0.5), M.emissive(Color(1, 0.97, 0.9), 2.5), false)
+	var li := OmniLight3D.new()
+	li.omni_range = 16.0
+	li.light_energy = 1.3
+	li.position = Vector3((x0 + x1) * 0.5, H - 0.6, (z0 + z1) * 0.5)
+	add_child(li)
+	var stations: Array = []
+	var dark := M.plain(Color(0.08, 0.08, 0.09), 0.5, 0.4)
+	var steel := M.plain(Color(0.7, 0.72, 0.75), 0.3, 0.9)
+	# esteiras (olham para o espelho do fundo)
+	for k in 3:
+		var tp := Vector3(x0 + 3.0 + k * 2.4, 0.25, z1 - 3.5)
+		_box(Vector3(0.9, 0.25, 2.1), tp + Vector3(0, 0.12, 0), dark, true)
+		_box(Vector3(0.08, 1.2, 0.08), tp + Vector3(-0.42, 0.75, 0.9), steel, false)
+		_box(Vector3(0.08, 1.2, 0.08), tp + Vector3(0.42, 0.75, 0.9), steel, false)
+		_box(Vector3(0.9, 0.35, 0.2), tp + Vector3(0, 1.4, 0.95), dark, false)
+		stations.append({"kind": "tread", "pos": tp + Vector3(0, 0.27, 0), "yaw": 0.0})
+	# sacos de pancada pendurados
+	for k in 2:
+		var bp := Vector3(x0 + 12.0 + k * 3.0, 0.25, z1 - 4.0)
+		_box(Vector3(0.1, 1.6, 0.1), bp + Vector3(0, 4.0, 0), M.plain(Color(0.2, 0.2, 0.2), 0.5, 0.6), false)
+		_box(Vector3(0.6, 1.3, 0.6), bp + Vector3(0, 2.2, 0), M.plain(Color(0.6, 0.08, 0.06), 0.6), false)
+		stations.append({"kind": "bag", "pos": bp + Vector3(0, 0, -1.0), "yaw": 0.0})
+	# halteres (suporte + espelho) e supino
+	var dr := Vector3(x1 - 2.5, 0.25, z0 + 6.0)
+	_box(Vector3(0.8, 1.0, 3.0), dr + Vector3(0, 0.5, 0), dark, true)
+	for k in 5:
+		_box(Vector3(0.3, 0.14, 0.14), dr + Vector3(0, 0.95, -1.2 + k * 0.6), steel, false)
+	stations.append({"kind": "curl", "pos": dr + Vector3(-1.3, 0, 0), "yaw": -PI * 0.5})
+	var bn := Vector3(x1 - 6.0, 0.25, z0 + 10.5)
+	_box(Vector3(0.5, 0.45, 1.8), bn + Vector3(0, 0.22, 0), M.plain(Color(0.1, 0.1, 0.12), 0.6), true)
+	_box(Vector3(1.9, 0.05, 0.05), bn + Vector3(0, 1.1, -0.7), steel, false)
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.08, 1.1, 0.08), bn + Vector3(sx * 0.6, 0.55, -0.7), steel, false)
+		_box(Vector3(0.08, 0.4, 0.4), bn + Vector3(sx * 0.95, 1.1, -0.7), dark, false)
+	stations.append({"kind": "curl", "pos": bn + Vector3(0, 0, 1.4), "yaw": PI})
+	# recepção
+	_box(Vector3(2.6, 1.05, 0.8), Vector3(x0 + 3.0, 0.75, z0 + 3.0), M.wood(), true)
+	var nm := Label3D.new()
+	nm.text = "ACADEMIA FORÇA TOTAL"
+	nm.font_size = 80
+	nm.pixel_size = 0.008
+	nm.modulate = Color(0.95, 0.85, 0.2)
+	nm.outline_size = 10
+	nm.shaded = false
+	nm.double_sided = false
+	nm.rotation.y = PI
+	nm.position = Vector3(x0 + 10.0, H - 0.8, z0 - 0.25)
+	add_child(nm)
+	# ---- quadra de basquete (lado leste), cercada
+	var qx0 := x1 + 2.0
+	var qx1 := cx + h - 1.0
+	var qz0 := cz - h + 1.5
+	var qz1 := cz + h - 1.5
+	var qcx := (qx0 + qx1) * 0.5
+	_box(Vector3(qx1 - qx0, 0.05, qz1 - qz0), Vector3(qcx, 0.23, (qz0 + qz1) * 0.5), M.plain(Color(0.75, 0.38, 0.18), 0.8), false)
+	_box(Vector3(qx1 - qx0 - 4.0, 0.06, qz1 - qz0 - 6.0), Vector3(qcx, 0.24, (qz0 + qz1) * 0.5), M.plain(Color(0.2, 0.35, 0.6), 0.8), false)
+	_box(Vector3(qx1 - qx0 - 4.0, 0.07, 0.12), Vector3(qcx, 0.25, (qz0 + qz1) * 0.5), M.plain(Color(1, 1, 1), 0.8), false)
+	_box(Vector3(4.9, 0.07, 5.8), Vector3(qcx, 0.255, qz1 - 3.0 - 2.9), M.plain(Color(0.6, 0.15, 0.1), 0.8), false)
+	_box(Vector3(3.6, 0.075, 0.1), Vector3(qcx, 0.26, qz1 - 3.0 - 5.8), M.plain(Color(1, 1, 1), 0.8), false)
+	# alambrado: tela semitransparente (dá para ver a quadra de fora)
+	var fence := M.plain(Color(0.25, 0.3, 0.28), 0.5, 0.6)
+	fence.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fence.albedo_color = Color(0.3, 0.36, 0.33, 0.35)
+	fence.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var fh := 3.2
+	_wall_x(qx0, qx1, qz0, 0.2, fh, [[qcx, 2.2]], fence, 0.08)
+	_wall_x(qx0, qx1, qz1, 0.2, fh, [], fence, 0.08)
+	_wall_z(qz0, qz1, qx0, 0.2, fh, [], fence, 0.08)
+	_wall_z(qz0, qz1, qx1, 0.2, fh, [], fence, 0.08)
+	# tabela no fundo (norte): poste, tabela, aro (colisão de verdade para a bola bater)
+	var board_z := qz1 - 1.2
+	var hoop := Vector3(qcx, 3.05, board_z - 0.4)
+	_box(Vector3(0.2, 3.9, 0.2), Vector3(qcx, 2.15, qz1 - 0.3), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
+	_box(Vector3(0.12, 0.12, 0.9), Vector3(qcx, 3.9, (qz1 - 0.3 + board_z) * 0.5), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), false)
+	var hb := StaticBody3D.new()
+	add_child(hb)
+	var bcs := CollisionShape3D.new()
+	var bbx := BoxShape3D.new()
+	bbx.size = Vector3(1.8, 1.05, 0.06)
+	bcs.shape = bbx
+	bcs.position = Vector3(qcx, 3.45, board_z)
+	hb.add_child(bcs)
+	var bmi := MeshInstance3D.new()
+	var bbm := BoxMesh.new()
+	bbm.size = bbx.size
+	bmi.mesh = bbm
+	bmi.position = bcs.position
+	bmi.material_override = M.plain(Color(0.97, 0.97, 0.97), 0.3)
+	hb.add_child(bmi)
+	var sq := MeshInstance3D.new()
+	var sqm := BoxMesh.new()
+	sqm.size = Vector3(0.6, 0.45, 0.02)
+	sq.mesh = sqm
+	sq.position = Vector3(qcx, 3.3, board_z - 0.04)
+	sq.material_override = M.plain(Color(0.85, 0.1, 0.05), 0.5)
+	hb.add_child(sq)
+	var tor := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.215
+	tm.outer_radius = 0.24
+	tm.rings = 16
+	tm.ring_segments = 6
+	tor.mesh = tm
+	tor.position = hoop
+	tor.material_override = M.plain(Color(0.95, 0.35, 0.05), 0.4, 0.5)
+	hb.add_child(tor)
+	for k in 10:
+		var a := TAU * k / 10.0
+		var rc := CollisionShape3D.new()
+		var rs := SphereShape3D.new()
+		rs.radius = 0.02
+		rc.shape = rs
+		rc.position = hoop + Vector3(cos(a) * 0.228, 0, sin(a) * 0.228)
+		hb.add_child(rc)
+	var net := MeshInstance3D.new()
+	var nc := CylinderMesh.new()
+	nc.top_radius = 0.22
+	nc.bottom_radius = 0.14
+	nc.height = 0.4
+	nc.radial_segments = 10
+	nc.rings = 1
+	net.mesh = nc
+	net.position = hoop - Vector3(0, 0.22, 0)
+	var nmt := M.plain(Color(1, 1, 1), 0.8)
+	nmt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	nmt.albedo_color = Color(1, 1, 1, 0.45)
+	nmt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	net.material_override = nmt
+	hb.add_child(net)
+	var ql := Label3D.new()
+	ql.text = "QUADRA · ARREMESSO $10"
+	ql.font_size = 60
+	ql.pixel_size = 0.008
+	ql.modulate = Color(1, 0.75, 0.2)
+	ql.outline_size = 8
+	ql.shaded = false
+	ql.double_sided = false
+	ql.rotation.y = PI
+	ql.position = Vector3(qcx, 3.6, qz0 - 0.15)
+	add_child(ql)
+	sports = {"stations": stations, "hoop": hoop, "spot": Vector3(qcx, 0.3, hoop.z - 4.6), "court": Rect2(qx0, qz0, qx1 - qx0, qz1 - qz0),
+		"gym": Rect2(x0, z0, x1 - x0, z1 - z0), "gym_door": Vector3(x0 + 10.0, 0.3, z0 - 1.5), "desk": Vector3(x0 + 3.0, 0.3, z0 + 4.2), "court_door": Vector3(qcx, 0.3, qz0 - 1.5)}
+
+## TREM elevado logo ao sul da cidade: via a 14 m, pilares onde não há rua, 3 estações com elevador.
+## `rail` = {z, y, x0, x1, stations: [{x, ground, plat}]}
+var rail := {}
+const RAIL_Z := -240.0
+const RAIL_Y := 14.0
+func _rail() -> void:
+	var conc := M.concrete(Color(0.62, 0.62, 0.6))
+	var x0 := -236.0
+	var x1 := 236.0
+	var L := x1 - x0
+	var cxm := (x0 + x1) * 0.5
+	_box(Vector3(L, 0.8, 5.0), Vector3(cxm, RAIL_Y - 0.4, RAIL_Z), conc, true)
+	for sz in [-1.0, 1.0]:
+		_box(Vector3(L, 0.9, 0.25), Vector3(cxm, RAIL_Y + 0.45, RAIL_Z + sz * 2.38), conc, true)
+		_box(Vector3(L, 0.12, 0.12), Vector3(cxm, RAIL_Y + 0.06, RAIL_Z + sz * 0.72), M.plain(Color(0.45, 0.45, 0.48), 0.3, 0.9), false)
+	var x := x0 + 6.0
+	while x < x1:
+		var ok := absf(x - EXP_X) > 11.0 and absf(x - TUN_X) > 12.0
+		for r in extra_roads:
+			var a: Vector3 = r[0]
+			var b: Vector3 = r[1]
+			var cp := Geometry3D.get_closest_point_to_segment(Vector3(x, 0, RAIL_Z), Vector3(a.x, 0, a.z), Vector3(b.x, 0, b.z))
+			if cp.distance_to(Vector3(x, 0, RAIL_Z)) < float(r[2]) * 0.5 + 2.5:
+				ok = false
+		# ruas da grade que saem para o sul (x = ±32, ±96, ±160, ±224)
+		for gx in [-224.0, -160.0, -96.0, -32.0, 32.0, 96.0, 160.0, 224.0]:
+			if absf(x - gx) < 9.5:
+				ok = false
+		if ok:
+			_box(Vector3(1.6, RAIL_Y - 0.8, 1.6), Vector3(x, (RAIL_Y - 0.8) * 0.5, RAIL_Z), conc, true)
+		x += 18.0
+	var stations: Array = []
+	for sxp in [-190.0, 0.0, 190.0]:
+		var pz := RAIL_Z - 4.3          # plataforma ao sul da via
+		_box(Vector3(36.0, 0.5, 3.6), Vector3(sxp, RAIL_Y - 0.25, pz), M.concrete(Color(0.78, 0.78, 0.76)), true)
+		_box(Vector3(36.0, 0.06, 0.25), Vector3(sxp, RAIL_Y + 0.03, pz + 1.65), M.plain(Color(0.95, 0.8, 0.1), 0.6), false)
+		_box(Vector3(36.0, 1.1, 0.12), Vector3(sxp, RAIL_Y + 0.55, pz - 1.75), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
+		for k in 4:
+			_box(Vector3(0.2, 3.2, 0.2), Vector3(sxp - 15.0 + k * 10.0, RAIL_Y + 1.6, pz - 1.4), M.plain(Color(0.35, 0.35, 0.38), 0.4, 0.7), false)
+		_box(Vector3(36.0, 0.2, 4.2), Vector3(sxp, RAIL_Y + 3.25, pz), M.plain(Color(0.2, 0.45, 0.7), 0.5), false)
+		for k in 3:
+			_box(Vector3(1.6, 0.45, 0.45), Vector3(sxp - 8.0 + k * 8.0, RAIL_Y + 0.25, pz - 1.1), M.wood(), false)
+		# torre do elevador (do chão até a plataforma)
+		var tz := pz - 3.4
+		_box(Vector3(3.0, RAIL_Y + 3.2, 3.0), Vector3(sxp, (RAIL_Y + 3.2) * 0.5, tz), M.plain(Color(0.55, 0.58, 0.62), 0.4, 0.4), true)
+		_box(Vector3(1.4, 2.3, 0.06), Vector3(sxp, 1.35, tz - 1.53), M.plain(Color(0.6, 0.62, 0.66), 0.3, 0.8), false)
+		_box(Vector3(1.4, 2.3, 0.06), Vector3(sxp, RAIL_Y + 1.15, tz + 1.53), M.plain(Color(0.6, 0.62, 0.66), 0.3, 0.8), false)
+		var lb := Label3D.new()
+		lb.text = "ESTAÇÃO " + ["OESTE", "CENTRO", "LESTE"][stations.size()]
+		lb.font_size = 64
+		lb.pixel_size = 0.009
+		lb.modulate = Color(0.3, 0.75, 1.0)
+		lb.outline_size = 10
+		lb.shaded = false
+		lb.double_sided = false
+		lb.rotation.y = PI
+		lb.position = Vector3(sxp, 3.2, tz - 1.6)
+		add_child(lb)
+		stations.append({"x": sxp, "name": ["Oeste", "Centro", "Leste"][stations.size()], "ground": Vector3(sxp, 0.3, tz - 2.4), "plat": Vector3(sxp, RAIL_Y + 0.3, tz + 2.3), "board": Vector3(sxp, RAIL_Y + 0.3, pz + 0.9)})
+	rail = {"z": RAIL_Z, "y": RAIL_Y, "x0": x0 + 8.0, "x1": x1 - 8.0, "stations": stations}
+
 const STORE_BLOCKS := {Vector2i(4, 4): "guns", Vector2i(2, 2): "cars", Vector2i(3, 4): "clothes", Vector2i(1, 3): "food", Vector2i(3, 2): "shop24", Vector2i(5, 4): "tuning", Vector2i(5, 2): "shop24b"}
-const STORE_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "ROUPAS", "food": "LANCHONETE", "shop24": "LOJA 24H", "shop24b": "LOJA 24H", "tuning": "OFICINA TUNING", "club": "BOATE NEON"}
-const STORE_COLS := {"guns": Color(0.95, 0.15, 0.1), "cars": Color(0.2, 0.75, 1.0), "clothes": Color(0.95, 0.45, 0.85), "food": Color(1.0, 0.7, 0.15), "shop24": Color(0.3, 0.9, 0.4), "shop24b": Color(0.3, 0.9, 0.4), "tuning": Color(1.0, 0.55, 0.1), "club": Color(1.0, 0.25, 0.8)}
+const STORE_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "ROUPAS", "food": "LANCHONETE", "shop24": "LOJA 24H", "shop24b": "LOJA 24H", "tuning": "OFICINA TUNING", "club": "BOATE NEON", "gas": "POSTO"}
+const STORE_COLS := {"guns": Color(0.95, 0.15, 0.1), "cars": Color(0.2, 0.75, 1.0), "clothes": Color(0.95, 0.45, 0.85), "food": Color(1.0, 0.7, 0.15), "shop24": Color(0.3, 0.9, 0.4), "shop24b": Color(0.3, 0.9, 0.4), "tuning": Color(1.0, 0.55, 0.1), "club": Color(1.0, 0.25, 0.8), "gas": Color(0.95, 0.2, 0.15)}
 const POLICE_BLOCK := Vector2i(4, 2)
 const SAFE_BLOCK := Vector2i(2, 3)
 const HOSPITAL_BLOCK := Vector2i(1, 4)     # hospital de 3 andares com heliponto
@@ -2078,6 +2411,18 @@ func _construction(cx: float, cz: float, inner: float) -> void:
 # ---------------------------------------------------------------- galpões e contêineres
 func _warehouses(cx: float, cz: float, inner: float) -> void:
 	var h := inner * 0.5
+	if absf(cx - _center(0)) < 5.0 and gas.is_empty():
+		rng.randf()
+		for k in 6:
+			rng.randi()
+		_gas_station(cx, cz, inner)
+		return
+	if absf(cx - _center(4)) < 5.0 and sports.is_empty():
+		rng.randf()
+		for k in 6:
+			rng.randi()
+		_sports(cx, cz, inner)
+		return
 	if absf(cx) < 5.0 and club.is_empty():
 		# boate: gasta os mesmos 7 sorteios do galpão comum (o resto do mapa não muda)
 		rng.randf()

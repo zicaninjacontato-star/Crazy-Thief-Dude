@@ -1,0 +1,568 @@
+extends Node
+## Lote 29b — lugares novos:
+##  · POSTO: bombas com vida (tiro/explosão) → explodem em cadeia e pegam fogo; loja de conveniência
+##    assaltável (tipo "gas" em city.shops, mesmo fluxo da loja 24h). Tudo volta ao reiniciar o mundo.
+##  · ACADEMIA: TREINAR ($10, meia hora de jogo) em esteira (fôlego = corrida mais rápida), saco de
+##    pancada e halteres (força = soco mais forte). Força/fôlego 0–100 no save.
+##  · QUADRA: ARREMESSO ($10, 5 bolas): barra de força que vai e volta; a bola sai com física de
+##    verdade (bate no aro/tabela) e vale quando atravessa o aro descendo. $20 por cesta, 5/5 +$100.
+##  · TREM elevado: 3 estações com elevador; EMBARCAR ($5) com o trem parado, viaja vendo de fora e
+##    DESCER na próxima parada.
+
+const Ped := preload("res://scripts/ped.gd")
+const FX := preload("res://scripts/fx.gd")
+
+var main: Node3D
+var rng := RandomNumberGenerator.new()
+# ---- academia
+var strength := 0.0
+var stamina := 0.0
+var train := {}           # treino em andamento {kind, t, st}
+# ---- posto
+var pumps: Array = []     # {node, pos, hp, dead, boom_t}
+# ---- quadra
+var bb := {}              # jogo de basquete {balls, made, ball, t, phase, pw}
+var _bar: Control
+# ---- trem
+var train_node: Node3D
+var tr_x := 0.0
+var tr_v := 0.0
+var tr_dir := 1.0
+var tr_stop := 0.0
+var tr_at := -1            # estação onde está parado (-1 = andando)
+var tr_next := 1
+var riding := false
+var _cars: Array = []
+
+func setup(m: Node3D) -> void:
+	main = m
+	rng.randomize()
+	for p in main.city.gas.get("pumps", []):
+		pumps.append({"node": p.node, "pos": p.pos, "hp": 60.0, "dead": false, "boom_t": -1.0})
+	_build_train()
+	_bar = Control.new()
+	_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.draw.connect(_draw_bar)
+	main.hud.add_child(_bar)
+	apply_stats()
+
+# ---------------------------------------------------------------- save
+func to_dict() -> Dictionary:
+	return {"str": strength, "sta": stamina}
+
+func from_dict(d: Dictionary) -> void:
+	strength = clampf(float(d.get("str", 0.0)), 0.0, 100.0)
+	stamina = clampf(float(d.get("sta", 0.0)), 0.0, 100.0)
+	apply_stats()
+
+func apply_stats() -> void:
+	main.player.run_speed = 6.5 * (1.0 + stamina / 100.0 * 0.18)
+
+func punch_mult() -> float:
+	return 1.0 + strength / 100.0 * 0.7
+
+func busy() -> bool:
+	return not train.is_empty() or riding or (not bb.is_empty() and bb.phase != "done")
+
+## mundo reiniciado (morte/prisão): bombas novas, sem jogo de basquete, fora do trem
+func reset() -> void:
+	for p in pumps:
+		p.hp = 60.0
+		p.dead = false
+		p.boom_t = -1.0
+		if is_instance_valid(p.node):
+			p.node.visible = true
+			for c in p.node.get_children():
+				if c is CollisionShape3D:
+					c.disabled = false
+	_end_bb(false)
+	train = {}
+	if riding:
+		_get_off(0)
+
+# ---------------------------------------------------------------- ações
+func action_at(p: Vector3) -> String:
+	if riding:
+		return "rail_off" if tr_at >= 0 else ""
+	if not bb.is_empty():
+		return "bb_shoot" if bb.phase == "aim" else ""
+	var sp: Dictionary = main.city.sports
+	if not sp.is_empty():
+		for st in sp.stations:
+			if p.distance_to(st.pos) < 1.2:
+				return "gym"
+		if p.distance_to(sp.spot) < 1.6:
+			return "bb_start"
+	var rl: Dictionary = main.city.rail
+	if not rl.is_empty():
+		for i in rl.stations.size():
+			var s: Dictionary = rl.stations[i]
+			if p.distance_to(s.ground) < 2.2:
+				return "rail_up"
+			if p.distance_to(s.plat) < 2.0:
+				return "rail_down"
+			if tr_at == i and absf(p.y - s.board.y) < 1.5 and Vector2(p.x - s.board.x, p.z - s.board.z).length() < 12.0 and absf(p.z - s.board.z) < 2.6:
+				return "rail_on"
+	return ""
+
+func label(act: String) -> String:
+	return {"gym": "TREINAR $10", "bb_start": "ARREMESSO $10", "bb_shoot": "ARREMESSAR", "rail_up": "SUBIR", "rail_down": "DESCER", "rail_on": "EMBARCAR $5", "rail_off": "DESCER"}.get(act, "")
+
+func hint(act: String) -> String:
+	match act:
+		"gym":
+			var st = _station(main.player.global_position)
+			if st != null and st.kind == "tread":
+				return "Esteira · fôlego %d/100 (corre mais rápido)" % int(stamina)
+			return "%s · força %d/100 (soco mais forte)" % ["Saco de pancada" if st != null and st.kind == "bag" else "Halteres", int(strength)]
+		"bb_start": return "Quadra · 5 arremessos, $20 por cesta (5 de 5 = +$100)"
+		"bb_shoot": return "Toque quando a barra estiver no verde"
+		"rail_up": return "Trem · elevador para a plataforma"
+		"rail_on": return "Trem parado na estação · passagem $5"
+		"rail_off": return "Trem parado: desça nesta estação"
+	return ""
+
+func do_action(act: String) -> void:
+	match act:
+		"gym": _start_train()
+		"bb_start": _start_bb()
+		"bb_shoot": _shoot_ball()
+		"rail_up", "rail_down":
+			var s: Dictionary = _nearest_station(main.player.global_position)
+			var up: bool = act == "rail_up"
+			main.ui.cinematic("ESTAÇÃO " + s.name.to_upper(), "subindo de elevador..." if up else "descendo...", func():
+				main.player.global_position = s.plat if up else s.ground + Vector3(0, 0, -1.5)
+				main.player.velocity = Vector3.ZERO)
+		"rail_on": _get_on()
+		"rail_off": _get_off(tr_at)
+
+func _station(p: Vector3):
+	for st in main.city.sports.get("stations", []):
+		if p.distance_to(st.pos) < 1.4:
+			return st
+	return null
+
+func _nearest_station(p: Vector3) -> Dictionary:
+	var best: Dictionary = {}
+	var bd := 1e9
+	for s in main.city.rail.stations:
+		var d: float = Vector2(s.x - p.x, s.ground.z - p.z).length()
+		if d < bd:
+			bd = d
+			best = s
+	return best
+
+# ---------------------------------------------------------------- academia
+func _start_train() -> void:
+	var st = _station(main.player.global_position)
+	if st == null:
+		return
+	if main.money < 10:
+		main._msg("Treino custa $10", true)
+		return
+	main.money -= 10
+	main.audio.play("cash")
+	train = {"kind": st.kind, "t": 0.0, "st": st, "hit": 0.0}
+	var pl = main.player
+	pl.global_position = st.pos
+	pl.velocity = Vector3.ZERO
+	pl.body.rotation.y = st.yaw
+	pl.body.hide_gun = true
+	if st.kind == "curl":
+		pl.body.arm_pose = "curl"
+
+func _train_tick(dt: float) -> void:
+	var pl = main.player
+	train.t += dt
+	pl.velocity = Vector3.ZERO
+	pl.global_position = Vector3(train.st.pos.x, pl.global_position.y, train.st.pos.z)
+	pl.body.rotation.y = train.st.yaw
+	match train.kind:
+		"tread":
+			pl.force_anim = 5.5          # corre no lugar
+		"bag":
+			train.hit -= dt
+			if train.hit <= 0.0:
+				train.hit = 0.42
+				pl.body.punch_t = 0.3
+				pl.body.punch_kind = int(train.t / 0.42) % 2
+				main.audio.play("punch", pl.global_position, -4.0)
+	if train.t >= 6.0:
+		var k: String = train.kind
+		pl.force_anim = 0.0
+		pl.body.arm_pose = ""
+		pl.body.hide_gun = false
+		train = {}
+		main.tod = fmod(main.tod + 0.5, 24.0)
+		if k == "tread":
+			stamina = minf(100.0, stamina + 4.0)
+			main.hud.banner("FÔLEGO %d/100" % int(stamina), Color(0.4, 0.9, 1.0), 1.8)
+		else:
+			strength = minf(100.0, strength + 4.0)
+			main.hud.banner("FORÇA %d/100" % int(strength), Color(1.0, 0.6, 0.2), 1.8)
+		apply_stats()
+		main.hp = minf(100.0, main.hp + 5.0)
+
+# ---------------------------------------------------------------- posto: bombas explodem
+func hit_pump(node, dmg: float) -> void:
+	for p in pumps:
+		if p.node == node and not p.dead:
+			p.hp -= dmg
+			if p.hp <= 0.0 and p.boom_t < 0.0:
+				p.boom_t = 0.05
+			return
+
+func on_explosion(pos: Vector3, radius: float) -> void:
+	for p in pumps:
+		if not p.dead and p.boom_t < 0.0 and (p.pos as Vector3).distance_to(pos) < radius + 1.5:
+			p.boom_t = rng.randf_range(0.2, 0.6)
+
+func _pumps_tick(dt: float) -> void:
+	for p in pumps:
+		if p.boom_t >= 0.0 and not p.dead:
+			p.boom_t -= dt
+			if p.boom_t <= 0.0:
+				p.dead = true
+				p.boom_t = -1.0
+				if is_instance_valid(p.node):
+					p.node.visible = false
+					for c in p.node.get_children():
+						if c is CollisionShape3D:
+							c.disabled = true
+				var at: Vector3 = p.pos + Vector3(0, 1.0, 0)
+				main.explode_at(at, 9.0, 320.0)
+				# fogo na base por ~25 s
+				var holder := Node3D.new()
+				main.add_child(holder)
+				holder.global_position = p.pos + Vector3(0, 0.3, 0)
+				FX.tmp(holder)
+				FX.fire_emitter(holder, Vector3.ZERO)
+				main.get_tree().create_timer(25.0).timeout.connect(func(): if is_instance_valid(holder): holder.queue_free())
+				# bombas vizinhas vão junto (em cadeia)
+				for q in pumps:
+					if not q.dead and q.boom_t < 0.0 and (q.pos as Vector3).distance_to(p.pos) < 11.0:
+						q.boom_t = rng.randf_range(0.5, 1.3)
+
+# ---------------------------------------------------------------- quadra de basquete
+func _start_bb() -> void:
+	if main.money < 10:
+		main._msg("O arremesso custa $10", true)
+		return
+	main.money -= 10
+	main.audio.play("cash")
+	var sp: Dictionary = main.city.sports
+	main.player.global_position = sp.spot
+	main.player.velocity = Vector3.ZERO
+	bb = {"balls": 5, "made": 0, "ball": null, "t": 0.0, "phase": "aim", "pw": 0.0, "prev_y": 0.0, "scored": false}
+	main.player.body.hide_gun = true
+	_face_hoop()
+
+func _face_hoop() -> void:
+	var sp: Dictionary = main.city.sports
+	var to: Vector3 = sp.hoop - main.player.global_position
+	main.player.body.rotation.y = atan2(to.x, to.z)
+	main.cam_yaw = atan2(to.x, to.z) + PI
+	main.cam_pitch = 0.05
+
+func _shoot_ball() -> void:
+	if bb.is_empty() or bb.phase != "aim":
+		return
+	var sp: Dictionary = main.city.sports
+	var pl = main.player
+	var pw: float = bb.pw
+	var from: Vector3 = pl.global_position + Vector3(0, 2.1, 0) + (sp.hoop - pl.global_position).normalized() * Vector3(1, 0, 1) * 0.35
+	var to: Vector3 = sp.hoop
+	var flat := Vector3(to.x - from.x, 0, to.z - from.z)
+	var d := flat.length()
+	var dy := to.y - from.y
+	var th := deg_to_rad(52.0)
+	var g := 9.8
+	var v := sqrt(g * d * d / (2.0 * cos(th) * cos(th) * maxf(0.1, d * tan(th) - dy)))
+	# força errada = curto/longo; um pouco de desvio lateral
+	var err := pw - 0.62
+	v *= 1.0 + err * 0.32
+	var side := Vector3(-flat.z, 0, flat.x).normalized() * err * rng.randf_range(-0.5, 0.5)
+	var dir := (flat.normalized() * cos(th) + Vector3.UP * sin(th)).normalized()
+	var ball := RigidBody3D.new()
+	ball.collision_layer = 4
+	ball.collision_mask = 1
+	ball.mass = 0.6
+	var pm := PhysicsMaterial.new()
+	pm.bounce = 0.62
+	pm.friction = 0.6
+	ball.physics_material_override = pm
+	ball.continuous_cd = true
+	# sem amortecimento do projeto (a bola ficava curta)
+	ball.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	ball.linear_damp = 0.0
+	ball.angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	ball.angular_damp = 0.0
+	var cs := CollisionShape3D.new()
+	var ss := SphereShape3D.new()
+	ss.radius = 0.12
+	cs.shape = ss
+	ball.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.12
+	sm.height = 0.24
+	sm.radial_segments = 10
+	sm.rings = 5
+	mi.mesh = sm
+	mi.material_override = M_ball()
+	ball.add_child(mi)
+	ball.add_to_group("tmp")
+	main.add_child(ball)
+	ball.global_position = from
+	ball.linear_velocity = dir * v + side
+	ball.angular_velocity = Vector3(-6, 0, 0)
+	bb.ball = ball
+	bb.phase = "fly"
+	bb.t = 0.0
+	bb.prev_y = from.y
+	bb.scored = false
+	pl.body.arm_pose = "cheer"
+	pl.body.pose_t = 0.0
+	main.audio.play("swoosh", from, -4.0)
+
+static var _ball_mat: StandardMaterial3D
+static func M_ball() -> StandardMaterial3D:
+	if _ball_mat == null:
+		_ball_mat = StandardMaterial3D.new()
+		_ball_mat.albedo_color = Color(0.9, 0.42, 0.1)
+		_ball_mat.roughness = 0.8
+	return _ball_mat
+
+func _bb_tick(dt: float) -> void:
+	var sp: Dictionary = main.city.sports
+	var pl = main.player
+	pl.velocity = Vector3.ZERO
+	if pl.global_position.distance_to(sp.spot) > 3.0 or main.combat.dead or main.wanted > 0:
+		_end_bb(false)
+		return
+	if bb.phase == "aim":
+		bb.t += dt
+		bb.pw = 0.5 - 0.5 * cos(bb.t * 3.4)         # vai e volta (0..1)
+		_bar.queue_redraw()
+		return
+	if bb.phase == "fly":
+		bb.t += dt
+		var ball = bb.ball
+		if is_instance_valid(ball):
+			var y: float = ball.global_position.y
+			var hz: Vector3 = sp.hoop
+			# cesta: atravessa o plano do aro descendo, perto do centro
+			if not bb.scored and bb.prev_y >= hz.y and y < hz.y and Vector2(ball.global_position.x - hz.x, ball.global_position.z - hz.z).length() < 0.2:
+				bb.scored = true
+				bb.made += 1
+				main.audio.play("cash", hz, -2.0)
+				main.hud.banner("CESTA! (%d)" % bb.made, Color(1.0, 0.7, 0.2), 1.2)
+			bb.prev_y = y
+			bb.mind = minf(bb.get("mind", 99.0), ball.global_position.distance_to(hz))
+		if bb.t > 3.2:
+			bb.mind = 99.0
+			if is_instance_valid(ball):
+				ball.queue_free()
+			bb.ball = null
+			bb.balls -= 1
+			pl.body.arm_pose = ""
+			if bb.balls <= 0:
+				_end_bb(true)
+			else:
+				bb.phase = "aim"
+				bb.t = 0.0
+				_face_hoop()
+
+func _end_bb(pay: bool) -> void:
+	if bb.is_empty():
+		return
+	if pay:
+		var prize: int = int(bb.made) * 20 + (100 if bb.made >= 5 else 0)
+		main.money += prize
+		if prize > 0:
+			main.audio.play("cash")
+		main.hud.banner("%d DE 5 · +$%d" % [int(bb.made), prize], Color(1.0, 0.75, 0.2), 2.5)
+	if bb.get("ball") != null and is_instance_valid(bb.ball):
+		bb.ball.queue_free()
+	main.player.body.arm_pose = ""
+	main.player.body.hide_gun = false
+	bb = {}
+	_bar.queue_redraw()
+
+func _draw_bar() -> void:
+	if bb.is_empty() or bb.phase != "aim":
+		return
+	var s := _bar.size
+	var w := 360.0
+	var r := Rect2(s.x * 0.5 - w * 0.5, s.y * 0.72, w, 26)
+	_bar.draw_rect(r.grow(3), Color(0, 0, 0, 0.7))
+	_bar.draw_rect(r, Color(0.25, 0.25, 0.28))
+	var gz := Rect2(r.position.x + w * (0.62 - 0.07), r.position.y, w * 0.14, r.size.y)
+	_bar.draw_rect(Rect2(r.position.x + w * (0.62 - 0.16), r.position.y, w * 0.32, r.size.y), Color(0.9, 0.75, 0.2, 0.6))
+	_bar.draw_rect(gz, Color(0.2, 0.85, 0.3))
+	var mx: float = r.position.x + w * float(bb.pw)
+	_bar.draw_rect(Rect2(mx - 3, r.position.y - 6, 6, r.size.y + 12), Color(1, 1, 1))
+	_bar.draw_string(ThemeDB.fallback_font, Vector2(r.position.x, r.position.y - 12), "FORÇA · bolas: %d · cestas: %d" % [int(bb.balls), int(bb.made)], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1))
+
+# ---------------------------------------------------------------- trem
+func _build_train() -> void:
+	var rl: Dictionary = main.city.rail
+	if rl.is_empty():
+		return
+	train_node = Node3D.new()
+	main.add_child(train_node)
+	var body := M_plain(Color(0.88, 0.9, 0.92))
+	var stripe := M_plain(Color(0.1, 0.45, 0.85))
+	var win := StandardMaterial3D.new()
+	win.albedo_color = Color(0.15, 0.22, 0.3)
+	win.metallic = 0.6
+	win.roughness = 0.1
+	win.emission_enabled = true
+	win.emission = Color(0.9, 0.85, 0.6)
+	win.emission_energy_multiplier = 0.25
+	var dark := M_plain(Color(0.12, 0.12, 0.13))
+	for k in 3:
+		var car := AnimatableBody3D.new()
+		car.sync_to_physics = false
+		var cx := (k - 1) * 14.4
+		var cs := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = Vector3(14.0, 3.4, 3.0)
+		cs.shape = bx
+		cs.position = Vector3(0, 2.0, 0)
+		car.add_child(cs)
+		for part in [[Vector3(14.0, 3.0, 3.0), Vector3(0, 2.0, 0), body], [Vector3(14.02, 0.35, 3.02), Vector3(0, 1.0, 0), stripe],
+				[Vector3(12.6, 1.0, 3.04), Vector3(0, 2.4, 0), win], [Vector3(13.6, 0.4, 2.6), Vector3(0, 0.45, 0), dark],
+				[Vector3(14.0, 0.3, 2.8), Vector3(0, 3.6, 0), M_plain(Color(0.7, 0.72, 0.75))]]:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = part[0]
+			mi.mesh = bm
+			mi.position = part[1]
+			mi.material_override = part[2]
+			car.add_child(mi)
+		# portas (lado da plataforma, sul = −z)
+		for dk in 2:
+			var dm := MeshInstance3D.new()
+			var dbm := BoxMesh.new()
+			dbm.size = Vector3(1.3, 2.3, 0.06)
+			dm.mesh = dbm
+			dm.position = Vector3(-3.5 + dk * 7.0, 1.75, -1.52)
+			dm.material_override = M_plain(Color(0.5, 0.55, 0.6))
+			car.add_child(dm)
+		if k == 2 or k == 0:
+			var nose := MeshInstance3D.new()
+			var nb := BoxMesh.new()
+			nb.size = Vector3(1.2, 2.4, 2.8)
+			nose.mesh = nb
+			nose.position = Vector3(7.4 * (1 if k == 2 else -1), 1.7, 0)
+			nose.material_override = stripe
+			car.add_child(nose)
+		train_node.add_child(car)
+		car.position = Vector3(cx, 0, 0)
+		_cars.append(car)
+	tr_x = rl.stations[1].x
+	tr_at = 1
+	tr_stop = 6.0
+	tr_next = 2
+	tr_dir = 1.0
+	_place_train()
+
+static func M_plain(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.5
+	return m
+
+func _place_train() -> void:
+	var rl: Dictionary = main.city.rail
+	train_node.global_position = Vector3(tr_x, rl.y + 0.15, rl.z)
+
+func _train_move(dt: float) -> void:
+	var rl: Dictionary = main.city.rail
+	if rl.is_empty() or train_node == null:
+		return
+	if tr_stop > 0.0:
+		tr_stop -= dt
+		if tr_stop <= 0.0:
+			tr_at = -1
+		return
+	var st: Array = rl.stations
+	var goal: float = st[tr_next].x
+	var dist: float = (goal - tr_x) * tr_dir
+	# acelera até 16 m/s e freia antes da estação (v² = 2·a·d)
+	var vmax := minf(16.0, sqrt(maxf(0.0, 2.0 * 1.6 * dist)) + 0.3)
+	tr_v = move_toward(tr_v, vmax, 2.2 * dt)
+	tr_x += tr_v * tr_dir * dt
+	if dist <= 0.3:
+		tr_x = goal
+		tr_v = 0.0
+		tr_at = tr_next
+		tr_stop = 9.0
+		if tr_next == st.size() - 1:
+			tr_dir = -1.0
+		elif tr_next == 0:
+			tr_dir = 1.0
+		tr_next = clampi(tr_next + int(tr_dir), 0, st.size() - 1)
+		if riding:
+			main.hud.banner("ESTAÇÃO " + st[tr_at].name.to_upper(), Color(0.3, 0.75, 1.0), 2.0)
+	_place_train()
+
+func _get_on() -> void:
+	if main.money < 5:
+		main._msg("Passagem do trem: $5", true)
+		return
+	main.money -= 5
+	main.audio.play("cash")
+	riding = true
+	var pl = main.player
+	pl.visible = false
+	pl.process_mode = Node.PROCESS_MODE_DISABLED
+	pl.collision_layer = 0
+	pl.collision_mask = 0
+	main.cine_cam = true
+
+func _get_off(i: int) -> void:
+	riding = false
+	var pl = main.player
+	var rl: Dictionary = main.city.rail
+	pl.process_mode = Node.PROCESS_MODE_INHERIT
+	pl.visible = true
+	pl.collision_layer = 2
+	pl.collision_mask = 1
+	if i >= 0 and i < rl.stations.size():
+		pl.global_position = rl.stations[i].board
+	pl.velocity = Vector3.ZERO
+	main.cine_cam = false
+
+func _ride_cam() -> void:
+	var cam: Camera3D = main.cam
+	var p := train_node.global_position
+	cam.global_position = p + Vector3(-tr_dir * 16.0, 6.5, -14.0)
+	cam.look_at(p + Vector3(tr_dir * 4.0, 2.0, 0))
+
+# ---------------------------------------------------------------- tick
+func tick(dt: float) -> void:
+	_train_move(dt)
+	if riding:
+		main.player.global_position = train_node.global_position + Vector3(0, 1.0, 0)
+		_ride_cam()
+	_pumps_tick(dt)
+	if not train.is_empty():
+		_train_tick(dt)
+	if not bb.is_empty():
+		_bb_tick(dt)
+
+func blips() -> Array:
+	var out := []
+	var sp: Dictionary = main.city.sports
+	if not sp.is_empty():
+		out.append({"pos": sp.gym_door, "col": Color(0.95, 0.75, 0.15), "icon": "gym"})
+		out.append({"pos": sp.court_door, "col": Color(0.95, 0.5, 0.15), "icon": "court"})
+	var rl: Dictionary = main.city.rail
+	for s in rl.get("stations", []):
+		out.append({"pos": s.ground, "col": Color(0.25, 0.6, 1.0), "icon": "train"})
+	if train_node:
+		out.append({"pos": train_node.global_position, "col": Color(0.4, 0.75, 1.0), "near": true})
+	return out

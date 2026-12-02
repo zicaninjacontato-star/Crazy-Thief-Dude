@@ -329,7 +329,10 @@ func shoot() -> void:
 			h.car.take_damage(d.dmg * (0.1 if part == "gunner" else 0.35))
 			main.bullet_mark(end, h.get("normal", -sd), h.car)
 		elif h.hit:
-			main.bullet_mark(end, h.get("normal", -sd), h.get("col"))
+			var hc = h.get("col")
+			if hc != null and hc is Node and hc.has_meta("pump") and main.places:
+				main.places.hit_pump(hc, d.dmg)       # bomba de gasolina
+			main.bullet_mark(end, h.get("normal", -sd), hc)
 		W.tracer(main, tip, end)
 	# tiros assustam quem está perto (com silenciador quase ninguém ouve: só quem está do lado)
 	var hear: float = 6.0 if silenced() else 28.0
@@ -519,6 +522,8 @@ func _punch(fwd: Vector3) -> void:
 				main.audio.play("swoosh", t.global_position, -4.0)
 				return
 			var dmg: float = {0: 12.0, 1: 14.0, 4: 18.0, 3: 26.0, 2: 30.0}[kind]
+			if main.places:
+				dmg *= main.places.punch_mult()        # academia: força
 			if t.get("mode") == "brawl" and t.get("blocking"):
 				dmg *= 0.35
 			main.audio.play("kick" if kind == 2 else "punch", t.global_position, 2.0 if kind >= 2 else 0.0)

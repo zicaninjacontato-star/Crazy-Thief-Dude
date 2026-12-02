@@ -86,7 +86,7 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
   - Rendem **$ por dia de jogo**; o dinheiro é buscado no cofre do negócio.
   - **Eventos** de vez em quando: gangue ataca (defender) ou assalto (perseguir).
 - ✅ **Coleções**: relíquias escondidas, carros raros escondidos, fotos de lugares com o celular *(Lote 28b)*.
-- Outros lugares para entrar: ✅ boate com dança *(Lote 28b)*; academia (força), quadra com mini-jogo, posto de gasolina, metrô/trem dentro da cidade.
+- ✅ Outros lugares para entrar: boate com dança *(Lote 28b)*; academia (força/fôlego), quadra de basquete com mini-jogo, posto de gasolina (assalto e bombas que explodem) e trem elevado com 3 estações *(Lote 29b)*.
 - Save com mais coisas do mundo: imóveis, negócios, progresso.
 
 ## 5. Parte técnica

@@ -1209,6 +1209,13 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 			bones.chest.rotation.x = 0.55
 			bones.head.rotation.x = 0.4
 			return
+		"curl":       # halteres: antebraços sobem e descem alternados, cotovelo junto ao corpo
+			for k3 in 2:
+				var ph := _t * 3.2 + k3 * PI
+				up[k3].rotation = Vector3(-0.15, 0, 0.12 if k3 == 0 else -0.12)
+				fo[k3].rotation.x = -0.35 - (0.5 + 0.5 * sin(ph)) * 1.9
+			bones.chest.rotation.x = -0.05
+			return
 		"cheer":      # comemorando, dois braços para cima
 			for k3 in 2:
 				up[k3].rotation = Vector3(-2.7, 0, -0.5 if k3 == 0 else 0.5)

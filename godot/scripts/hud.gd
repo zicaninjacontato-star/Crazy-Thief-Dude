@@ -1263,6 +1263,22 @@ func _blip(p: Vector2, bl: Dictionary, k: float) -> void:
 			root.draw_rect(Rect2(p + Vector2(-0.6, 0.45) * r, Vector2(1.2, 0.18) * r), w)
 		"shop24":
 			root.draw_string(ThemeDB.fallback_font, p + Vector2(-0.75, 0.38) * r, "24", HORIZONTAL_ALIGNMENT_LEFT, -1, int(r * 1.1), w)
+		"gas":       # bomba de combustível
+			root.draw_rect(Rect2(p + Vector2(-0.5, -0.6) * r, Vector2(0.7, 1.2) * r), w)
+			root.draw_line(p + Vector2(0.2, -0.3) * r, p + Vector2(0.6, -0.1) * r, w, lw * 1.2)
+			root.draw_line(p + Vector2(0.6, -0.1) * r, p + Vector2(0.6, 0.4) * r, w, lw * 1.2)
+		"gym":       # haltere
+			root.draw_line(p + Vector2(-0.5, 0) * r, p + Vector2(0.5, 0) * r, w, lw * 1.5)
+			root.draw_rect(Rect2(p + Vector2(-0.75, -0.4) * r, Vector2(0.3, 0.8) * r), w)
+			root.draw_rect(Rect2(p + Vector2(0.45, -0.4) * r, Vector2(0.3, 0.8) * r), w)
+		"court":     # bola de basquete
+			root.draw_arc(p, r * 0.7, 0, TAU, 14, w, lw)
+			root.draw_line(p + Vector2(-0.7, 0) * r, p + Vector2(0.7, 0) * r, w, lw)
+			root.draw_line(p + Vector2(0, -0.7) * r, p + Vector2(0, 0.7) * r, w, lw)
+		"train":     # trem de frente
+			root.draw_rect(Rect2(p + Vector2(-0.55, -0.65) * r, Vector2(1.1, 1.1) * r), w)
+			root.draw_line(p + Vector2(-0.4, 0.75) * r, p + Vector2(-0.6, 0.95) * r, w, lw)
+			root.draw_line(p + Vector2(0.4, 0.75) * r, p + Vector2(0.6, 0.95) * r, w, lw)
 		"club":
 			root.draw_circle(p + Vector2(-0.3, 0.45) * r, r * 0.28, w)
 			root.draw_line(p + Vector2(-0.05, 0.45) * r, p + Vector2(-0.05, -0.65) * r, w, lw * 1.3)

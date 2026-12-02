@@ -269,6 +269,8 @@ var armybase = null
 var estate = null      # imóveis e negócios (Lote 28)
 var club_sys = null    # boate (Lote 28b)
 var collect = null     # coleções (Lote 28b)
+var places = null      # posto, academia, quadra e trem (Lote 29b)
+const PLACE_ACTS := ["gym", "bb_start", "bb_shoot", "rail_up", "rail_down", "rail_on", "rail_off"]
 
 # ---------------------------------------------------------------- celular: 190 / 192 / 666
 ## polícia (190) ou ambulância (192) vem até onde você está; a ambulância cura; depois vão embora
@@ -633,6 +635,8 @@ func new_game() -> void:
 		estate.reset()
 	if collect:
 		collect.reset()
+	if places:
+		places.from_dict({})
 	combat.reset_player_state(spawn_point())
 	ui.save_game()
 
@@ -685,6 +689,8 @@ func load_game() -> void:
 		combat.reset_player_state(spawn_point())
 	if collect:
 		collect.from_dict(d.get("coll", {}))
+	if places:
+		places.from_dict(d.get("fit", {}))
 	owned_cars = d.get("cars", [])
 	for i in owned_cars.size():
 		var oc: Dictionary = owned_cars[i]
@@ -866,6 +872,9 @@ func _spawn_extras() -> void:
 	collect = preload("res://scripts/collect.gd").new()
 	add_child(collect)
 	collect.setup(self)
+	places = preload("res://scripts/places.gd").new()
+	add_child(places)
+	places.setup(self)
 
 ## batida de qualquer veículo
 func _on_crash(c, dv: float) -> void:
@@ -970,6 +979,8 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 		FX.splash(self, Vector3(pos.x, world2.WATER_Y, pos.z), 2.4)     # granada/foguete na água
 	audio.play("explosion", pos, 6.0)
 	gangs.on_explosion(pos)
+	if places:
+		places.on_explosion(pos, radius)
 	if dogs:
 		dogs.scare(pos, radius * 4.0)
 	if airport and airport.main:
@@ -1080,6 +1091,9 @@ func _shop_action() -> void:
 		return
 	if club_sys and shop_action in ["club_in", "club_out", "dance", "drink"]:
 		club_sys.do_action(shop_action)
+		return
+	if places and shop_action in PLACE_ACTS:
+		places.do_action(shop_action)
 		return
 	match shop_action:
 		"enter":
@@ -2046,7 +2060,7 @@ func _physics_process(dt: float) -> void:
 	vehanim.tick(dt)
 	if frames % 2 == 0:
 		_route_traffic_tick()
-	if vehanim.busy() or combat.down_t > 0.0:
+	if vehanim.busy() or combat.down_t > 0.0 or (places and places.busy()):
 		player.move_input = Vector2.ZERO
 	elif not bus_ride.is_empty():
 		bus_move = Vector2(mv.x, mv.y)
@@ -2533,7 +2547,7 @@ func _msg(t: String, force := false) -> void:
 
 func _process(dt: float) -> void:
 	# trava de segurança: câmera de cena só existe com a oficina ou o tubarão gigante ativos
-	if cine_cam and tune.is_empty() and (sea == null or sea.squid_t < 0.0) and _horror_t < 0.0:
+	if cine_cam and tune.is_empty() and (sea == null or sea.squid_t < 0.0) and _horror_t < 0.0 and not (places and places.riding):
 		cine_cam = false
 		hud.input_block = false
 	hud.tuning = not tune.is_empty()
@@ -2550,6 +2564,8 @@ func _process(dt: float) -> void:
 		club_sys.tick(dt)
 	if collect:
 		collect.tick(dt)
+	if places:
+		places.tick(dt)
 	_enter_hold_tick(dt)
 	_bus_ride_tick(dt)
 	_moto_tip_tick(dt)
@@ -2754,7 +2770,7 @@ func _process(dt: float) -> void:
 		fps_acc = 0
 		fps_n = 0
 	hud.driving = player.vehicle != null or not bus_ride.is_empty()
-	hud.passenger = passenger_ride or not bus_ride.is_empty()
+	hud.passenger = passenger_ride or not bus_ride.is_empty() or (places != null and places.riding)
 	hud.reload_avail = combat.MAG.has(combat.weapon) and not combat.dead
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
 	hud.info.text = "%d FPS · %s · b%s · Fatia de teste Godot" % [round(fps_show), RenderingServer.get_video_adapter_name(), build_id]
@@ -2781,7 +2797,7 @@ func _process(dt: float) -> void:
 					shop_near = sh.type
 					match sh.type:
 						"food": shop_action = "eat"
-						"shop24", "shop24b": shop_action = "rob" if combat.weapon not in ["fist", "grenade"] else "snack"
+						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade"] else "snack"
 						"tuning": shop_action = ""
 						"club": shop_action = "drink"
 						_: shop_action = "buy"
@@ -2837,6 +2853,11 @@ func _process(dt: float) -> void:
 			elif player.global_position.distance_to(rt.exit) < 2.4:
 				shop_action = "roof_out"
 				act_target = rt
+	# posto/academia/quadra/trem (Lote 29b): no trem o botão também aparece "dirigindo"
+	if places and not combat.dead and interior == "" and (player.vehicle == null or places.riding):
+		var pa: String = places.action_at(player.global_position)
+		if pa != "":
+			shop_action = pa
 	# boate: portaria, saída e pista de dança (Lote 28b)
 	if player.vehicle == null and not combat.dead and club_sys and interior == "" and shop_action in ["", "drink"]:
 		var ca: String = club_sys.action_at(player.global_position)
@@ -2882,6 +2903,8 @@ func _process(dt: float) -> void:
 		est_lbl = estate.label(shop_action, act_target)
 	elif club_sys and shop_action in ["club_in", "club_out", "dance", "drink"]:
 		est_lbl = club_sys.label(shop_action)
+	elif places and shop_action in PLACE_ACTS:
+		est_lbl = places.label(shop_action)
 	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
 	var pk: String = player.vehicle.kind if player.vehicle else ""
 	hud.gas_name = "SUBIR" if pk == "heli" else "ACEL"
@@ -2911,6 +2934,8 @@ func _process(dt: float) -> void:
 	bl.append_array(gangs.blips())
 	if estate and interior == "":
 		bl.append_array(estate.blips())
+	if places and interior == "":
+		bl.append_array(places.blips())
 	used_cars = used_cars.filter(func(uc): return is_instance_valid(uc) and not uc.get("dead"))
 	for uc in used_cars:
 		if uc != player.vehicle:
@@ -2950,9 +2975,14 @@ func _process(dt: float) -> void:
 	elif shop_near == "loot" and loot_target != null:
 		hud.hint.text = gangs.loot_hint(loot_target)
 	elif est_lbl != "":
-		hud.hint.text = club_sys.hint(shop_action) if shop_action in ["club_in", "club_out", "dance", "drink"] else estate.hint(shop_action, act_target)
+		if shop_action in ["club_in", "club_out", "dance", "drink"]:
+			hud.hint.text = club_sys.hint(shop_action)
+		elif shop_action in PLACE_ACTS:
+			hud.hint.text = places.hint(shop_action)
+		else:
+			hud.hint.text = estate.hint(shop_action, act_target)
 	elif shop_action in ["enter", "exit", "buy", "eat", "rob", "snack", "sleep", "tune"]:
-		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning"}.get(shop_near, "") + " · toque em " + hud.shop_label
+		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(shop_near, "") + " · toque em " + hud.shop_label
 	else:
 		hud.hint.text = ""
 	if shot != "":
@@ -3949,6 +3979,79 @@ func _test9(v: String) -> void:
 			var to := tt - pp
 			cam_yaw = atan2(to.x, to.z) + PI
 			cam_pitch = float(OS.get_environment("PITCH")) if OS.get_environment("PITCH") != "" else 0.2
+	if v == "places":
+		# Lote 29b: PL=gas|gym|bb|train
+		var pl := OS.get_environment("PL")
+		if frames == 4:
+			god = true
+			money = 5000
+		if pl == "gas":
+			var gs: Dictionary = city.gas
+			if frames == 5:
+				player.global_position = gs.canopy + Vector3(0, 0, -16)
+				cam_yaw = PI
+				cam_pitch = 0.15
+			if frames == 12:
+				var sh: Dictionary = shop_of("gas")
+				var cp: Vector3 = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3
+				player.global_position = cp
+			if frames == 16:
+				print("PLC gas action=", shop_action, " near=", shop_near, " label=", hud.shop_label)
+				player.global_position = gs.canopy + Vector3(0, 0, -18)
+			if frames == 30:
+				places.hit_pump(gs.pumps[0].node, 100.0)
+			if frames == 90:
+				print("PLC gas dead=", places.pumps.filter(func(q): return q.dead).size(), "/", places.pumps.size())
+			if frames == 92:
+				places.reset()
+				print("PLC gas reset dead=", places.pumps.filter(func(q): return q.dead).size())
+		if pl == "gym":
+			var st: Dictionary = city.sports.stations[0]
+			if frames == 5:
+				player.global_position = st.pos
+			if frames == 9:
+				print("PLC gym action=", shop_action, " hint=", hud.hint.text)
+				_shop_action()
+			if frames == 40:
+				cam_yaw = st.yaw + PI * 0.75
+			if frames == 330:
+				print("PLC gym stamina=", places.stamina, " run=", player.run_speed, " busy=", places.busy(), " money=", money)
+				var st2: Dictionary = city.sports.stations[4]
+				player.global_position = st2.pos
+			if frames == 334:
+				_shop_action()
+			if frames == 360:
+				cam_yaw = city.sports.stations[4].yaw + PI * 0.8
+		if pl == "bb":
+			if frames == 5:
+				player.global_position = city.sports.spot
+			if frames == 9:
+				print("PLC bb action=", shop_action)
+				_shop_action()
+			# 5 arremessos: força ideal (ou ERR=)
+			if frames > 12 and not places.bb.is_empty() and places.bb.phase == "aim":
+				places.bb.pw = 0.62 + float(OS.get_environment("ERR") if OS.get_environment("ERR") != "" else "0")
+				places._shoot_ball()
+				print("PLC bb shoot made=", places.bb.made, " balls=", places.bb.balls)
+			if frames % 40 == 0 and frames > 12:
+				print("PLC bb f=", frames, " bb=", {} if places.bb.is_empty() else {"made": places.bb.made, "balls": places.bb.balls, "phase": places.bb.phase}, " money=", money)
+		if pl == "train":
+			var rs: Dictionary = city.rail.stations[1]
+			if frames == 5:
+				player.global_position = rs.ground
+			if frames == 9:
+				print("PLC train action=", shop_action)
+				_shop_action()
+			if frames == 80:
+				print("PLC train plat pos=", player.global_position.snapped(Vector3.ONE * 0.1), " tr_at=", places.tr_at, " tr_x=", snappedf(places.tr_x, 0.1))
+				player.global_position = rs.board
+			if frames > 80 and frames % 20 == 0:
+				print("PLC train f=", frames, " act=", shop_action, " tr_at=", places.tr_at, " x=", snappedf(places.tr_x, 0.1), " riding=", places.riding)
+			if frames > 80 and shop_action == "rail_on":
+				_shop_action()
+			if places.riding and frames > 200 and shop_action == "rail_off":
+				_shop_action()
+				print("PLC train off pos=", player.global_position.snapped(Vector3.ONE * 0.1))
 	if v == "club":
 		# Lote 28b: CLUBV=floor|bar|out
 		var cl: Dictionary = city.club
@@ -6604,6 +6707,8 @@ func reset_world() -> void:
 	police.clear()
 	if incidents:
 		incidents.clear()
+	if places:
+		places.reset()
 	for c in cars:
 		if is_instance_valid(c):
 			c.queue_free()
