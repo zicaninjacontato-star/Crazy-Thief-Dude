@@ -92,7 +92,7 @@ func _process(dt: float) -> void:
 		_in_car = in_car
 		if in_car:
 			# viatura/ambulância: rádio desligado; carro comum lembra a última estação
-			station = -1 if (car.get("police") == true) else last_station
+			station = -1 if (car.get("police") == true or car.kind in ["plane", "heli"]) else last_station
 			_instant = true
 			if station >= 0:
 				_announce()

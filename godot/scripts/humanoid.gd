@@ -1114,7 +1114,7 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 		return
 	if arm_pose == "handsup":
 		for k3 in 2:
-			up[k3].rotation = Vector3(-2.85, 0, 0.35 if k3 == 0 else -0.35)
+			up[k3].rotation = Vector3(-2.75, 0, -0.4 if k3 == 0 else 0.4)
 			fo[k3].rotation.x = -0.35 + sin(_t * 9.0 + k3) * 0.05
 		bones.head.rotation.x = 0.15
 		return
@@ -1130,19 +1130,22 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 		"peace":      # paz e amor perto do rosto + celular
 			up[1].rotation = Vector3(-1.75, 0, -0.35)
 			fo[1].rotation.x = -0.25
-			up[0].rotation = Vector3(-2.3, 0, 0.55)
-			fo[0].rotation.x = -1.5
-			bones.head.rotation.z = 0.18
+			# mão esquerda do lado do rosto fazendo o V (antes o braço passava por trás da cabeça)
+			up[0].rotation = Vector3(-1.2, 0, 0.55)
+			fo[0].rotation = Vector3(-1.9, 0, 0)
+			bones.head.rotation.z = 0.12
 			return
 		"flex":       # mostrando o muque
+			# braços abertos na horizontal e antebraços para CIMA (antes dobravam para frente e cruzavam)
 			for k3 in 2:
-				up[k3].rotation = Vector3(-0.15, 0, 1.45 if k3 == 0 else -1.45)
-				fo[k3].rotation.x = -2.0
+				var sgf := 1.0 if k3 == 0 else -1.0
+				up[k3].rotation = Vector3(0, 0, -sgf * 1.45)
+				fo[k3].rotation = Vector3(0, 0, -sgf * 1.75)
 			bones.chest.rotation.x = -0.12
 			return
 		"wave":       # tchauzinho
-			up[1].rotation = Vector3(-2.55, 0, -0.55)
-			fo[1].rotation.x = -0.7 + sin(_t * 9.0) * 0.45
+			up[1].rotation = Vector3(0, 0, 1.5)
+			fo[1].rotation = Vector3(0, 0, 1.4 + sin(_t * 9.0) * 0.45)
 			up[0].rotation = Vector3(-0.1, 0, 0.08)
 			fo[0].rotation.x = -0.3
 			return
@@ -1208,7 +1211,7 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 			return
 		"cheer":      # comemorando, dois braços para cima
 			for k3 in 2:
-				up[k3].rotation = Vector3(-2.9, 0, 0.6 if k3 == 0 else -0.6)
+				up[k3].rotation = Vector3(-2.7, 0, -0.5 if k3 == 0 else 0.5)
 				fo[k3].rotation.x = -0.3 + sin(_t * 7.0 + k3 * 2.0) * 0.25
 			bones.head.rotation.x = -0.2
 			return
@@ -1372,8 +1375,9 @@ func _swim(speed: float, dt: float, th: Array, sh: Array, up: Array, fo: Array) 
 			th[k].rotation = Vector3(-0.5 + sin(lp) * 0.2, 0, sg * (0.22 + cos(lp) * 0.1))
 			sh[k].rotation.x = 0.9 + cos(lp) * 0.35
 			# mãos "remando" em 8 na superfície
-			up[k].rotation = Vector3(-0.3 + sin(phase * 1.6) * 0.1, sg * sin(phase * 1.6) * 0.45, sg * 1.25)
-			fo[k].rotation.x = -0.35 - sin(phase * 3.2 + k) * 0.15
+			# (amplitude menor e sem dobrar o antebraço para dentro: antes as mãos se cruzavam na frente)
+			up[k].rotation = Vector3(-0.25 + sin(phase * 1.6) * 0.08, sg * (-0.1 + sin(phase * 1.6) * 0.2), sg * 1.2)
+			fo[k].rotation.x = -0.15 - maxf(0.0, sin(phase * 3.2 + k)) * 0.12
 
 ## caiu na água (ragdoll) e se recompõe: o corpo gira de deitado para em pé, a cabeça sai da água
 ## puxando ar e os braços varrem para baixo (como quem se empurra para cima), depois volta a boiar

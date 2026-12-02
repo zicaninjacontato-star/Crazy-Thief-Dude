@@ -313,7 +313,8 @@ func _layout() -> void:
 	if shop_label != "" and (not driving or action_kind in ["tune", "fare_on", "fare_off", "mission", "race_menu", "bus_sit", "bus_stand"]):
 		buttons["shop"] = Rect2(s.x - b - 24, s.y * 0.38 - b - 16, b, b)
 	buttons["cam"] = Rect2(236, 30, 64, 64)
-	buttons["phone"] = Rect2(310, 30, 64, 64)
+	if not swim_mode:
+		buttons["phone"] = Rect2(310, 30, 64, 64)     # nadando não dá para usar o celular
 	if mask_avail and not driving:
 		buttons["mask"] = Rect2(384, 30, 64, 64)
 	# passageiro (ônibus/Uber): só descer, sentar/levantar, câmera e celular
@@ -507,7 +508,10 @@ func _draw_controls() -> void:
 			"sprint": ik = "run"
 			"gas": ik = "up" if heli else "gas"
 			"brake": ik = "down" if heli else "brake"
-			"shop": ik = "a_" + action_kind
+			"shop":
+				ik = "a_" + action_kind
+				if not (ik in A_ICONS):
+					ik = "a_hand"          # ação sem desenho próprio: mão
 			"hostage": ik = "release" if hostage_on else "hostage"
 		_icon(ik, c2, rad * 0.62, white)
 	if edit_mode:
@@ -524,6 +528,8 @@ func _draw_edit(s: Vector2) -> void:
 	root.draw_arc(joy_home(s), R * float(_ov("joy")[2]) + 4, 0, TAU, 48, y if edit_sel == "joy" else w, 3.0 if edit_sel == "joy" else 1.5)
 	var font := ThemeDB.fallback_font
 	root.draw_string(font, Vector2(20, s.y - 16), "Arraste um botão para mover · selecione e use − / + para o tamanho", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1))
+
+const A_ICONS := ["a_beachshop", "a_bus_sit", "a_bus_stand", "a_buy", "a_carry", "a_chest", "a_chute", "a_drop", "a_eat", "a_enter", "a_exit", "a_mission", "a_race_menu", "a_rob", "a_roof_in", "a_roof_out", "a_sleep", "a_snack", "a_trunk", "a_tune"]
 
 ## ícones vetoriais dos botões
 func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
@@ -593,6 +599,15 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 			root.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -0.8) * r, c + Vector2(0.7, 0.1) * r, c + Vector2(0.25, 0.1) * r, c + Vector2(0.25, 0.8) * r, c + Vector2(-0.25, 0.8) * r, c + Vector2(-0.25, 0.1) * r, c + Vector2(-0.7, 0.1) * r]), col)
 		"brake", "down":
 			root.draw_colored_polygon(PackedVector2Array([c + Vector2(0, 0.8) * r, c + Vector2(0.7, -0.1) * r, c + Vector2(0.25, -0.1) * r, c + Vector2(0.25, -0.8) * r, c + Vector2(-0.25, -0.8) * r, c + Vector2(-0.25, -0.1) * r, c + Vector2(-0.7, -0.1) * r]), Color(1, 0.45, 0.4) if kind == "brake" else col)
+		"a_hand":
+			# mão aberta: palma + 4 dedos + polegar
+			root.draw_rect(Rect2(c + Vector2(-0.42, -0.05) * r, Vector2(0.84, 0.75) * r), col)
+			for k in 4:
+				var fx := -0.38 + k * 0.255
+				var fl: float = [0.62, 0.78, 0.74, 0.55][k]
+				root.draw_rect(Rect2(c + Vector2(fx, -0.05 - fl) * r, Vector2(0.19, fl) * r), col)
+				root.draw_circle(c + Vector2(fx + 0.095, -0.05 - fl) * r, 0.095 * r, col)
+			root.draw_colored_polygon(PackedVector2Array([c + Vector2(0.42, 0.25) * r, c + Vector2(0.8, -0.15) * r, c + Vector2(0.9, -0.02) * r, c + Vector2(0.5, 0.5) * r]), col)
 		"a_enter", "a_exit":
 			root.draw_rect(Rect2(c + Vector2(-0.5, -0.85) * r, Vector2(1.0, 1.7) * r), col, false, w)
 			root.draw_circle(c + Vector2(0.28, 0.05) * r, w, col)

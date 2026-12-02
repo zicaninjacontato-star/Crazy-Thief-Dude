@@ -240,7 +240,9 @@ func _ground() -> void:
 		# a ilha principal ganha um corte para o túnel (as bocas ficam a céu aberto; no meio, o teto)
 		var pieces: Array = [r]
 		var cols: Array = [Rect2(r.position.x + (4.0 if W2.beach_rect(r) else 0.0) - (4.0 if W2.beach_rect(r) else 0.0), r.position.y, r.size.x + (8.0 if W2.beach_rect(r) else 0.0), r.size.y)]
-		if W2.beach_rect(r):
+		# só a ilha principal (que contém o túnel): a ilha do sul também tem praia e ganhava um "corte"
+		# com tamanho negativo = um plano de grama virado, visto por baixo ao sair do túnel
+		if W2.beach_rect(r) and r.position.x < TUN_X - TUN_W and r.end.x > TUN_X + TUN_W and r.position.y < TUN_S0 and r.end.y > TUN_N1:
 			var tx0 := TUN_X - TUN_W * 0.5
 			var tx1 := TUN_X + TUN_W * 0.5
 			pieces = [Rect2(r.position.x, r.position.y, tx0 - r.position.x, r.size.y), Rect2(tx1, r.position.y, r.end.x - tx1, r.size.y),

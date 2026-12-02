@@ -88,10 +88,43 @@ func do_action(act: String) -> void:
 			main.hp = minf(100.0, main.hp + 10.0)
 			drunk = minf(drunk + 22.0, 70.0)
 			main.audio.play("cash")
+			_give_bottle()
+
+## garrafa na mão do jogador: segura e dá goles (pose "drink") até sair da boate, mexer na arma ou 45 s
+var bottle: Node3D = null
+var bottle_t := 0.0
+func _give_bottle() -> void:
+	var b = main.player.body
+	if b == null or not b.bones.has("foreR"):
+		return
+	if bottle == null or not is_instance_valid(bottle):
+		bottle = MeshInstance3D.new()
+		bottle.mesh = Ped.bottle_mesh()
+		b.bones.foreR.add_child(bottle)
+		bottle.position = Vector3(0, -0.3, 0.07)
+	bottle_t = 45.0
+	dancing = 0.0
+	b.arm_pose = "drink"
+	b.hide_gun = true
+
+func _drop_bottle() -> void:
+	if bottle != null and is_instance_valid(bottle):
+		bottle.queue_free()
+	bottle = null
+	bottle_t = 0.0
+	var b = main.player.body
+	if b and is_instance_valid(b) and b.arm_pose == "drink":
+		b.arm_pose = ""
+		b.hide_gun = false
 
 func tick(dt: float) -> void:
 	if c.is_empty():
 		return
+	if bottle_t > 0.0:
+		bottle_t -= dt
+		var b = main.player.body
+		if bottle_t <= 0.0 or main.player.vehicle != null or main.combat.dead or not is_instance_valid(bottle) or b == null or b.arm_pose != "drink" or main.combat.fire_held:
+			_drop_bottle()
 	var pp: Vector3 = main.player.global_position
 	inside = in_rect(pp) and main.player.vehicle == null
 	var d: float = Vector2(pp.x - c.entry.x, pp.z - c.entry.z).length()
@@ -161,6 +194,7 @@ func _spawn() -> void:
 		var p2 := Vector3(br.position.x + 0.8, 0.3, br.position.y + 1.0 + k * 2.6)
 		var q2 = main._static_ped(p2, -PI * 0.5, [shirts[(k + 3) % shirts.size()], Color(0.12, 0.12, 0.15), skin[(k + 1) % 3], hair[k % 3]])
 		_clean(q2)
+		q2.set_meta("bottle", true)
 		q2.start_party(Rect2(br.position.x + 0.4, br.position.y, 1.4, br.size.y))
 		q2.party_acts = ["drink", "talk"]
 		people.append(q2)

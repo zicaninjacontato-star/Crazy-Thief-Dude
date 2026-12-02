@@ -443,9 +443,38 @@ func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 			if u.kind == "boat":
 				_boat_chase(u, dt, s, pp, d)
 				continue
+			# jogador fora da rua (a pé num lote, dentro de prédio, no quintal): a viatura vai só até o
+			# ponto da rua mais perto dele e para ali (antes mirava direto nele e entrava em prédio/parede)
+			var goal: Vector3 = pp
+			var snap: Vector3 = main.road_snap(pp)
+			var off_road: bool = Vector2(snap.x - pp.x, snap.z - pp.z).length() > 7.0
+			if off_road:
+				goal = Vector3(snap.x, pp.y, snap.z)
+				lead = goal
+			var dg: float = Vector2(goal.x - c.global_position.x, goal.z - c.global_position.z).length()
 			if on_foot:
-				vmax = clampf((d - 8.0) * 0.7, 0.0, vmax)
-			main.traffic_sys.chase(c, pp, lead, u.nav, dt, vmax)
+				vmax = clampf((dg - 8.0) * 0.7 if not off_road else (dg - 2.0) * 0.8, 0.0, vmax)
+			main.traffic_sys.chase(c, goal, lead, u.nav, dt, vmax)
+			# travada de verdade (parede, prédio, outro carro) e longe: some e volta pela rua fora da vista
+			if c.linear_velocity.length() < 1.0 and d > 22.0:
+				u.stk = u.get("stk", 0.0) + dt
+				if u.stk > 7.0 and hidden_from_player(c.global_position):
+					u.stk = 0.0
+					var sp: Array = _spawn_point(pp, 90.0)
+					if not sp.is_empty():
+						c.global_position = sp[0]
+						c.rotation = Vector3(0, sp[1], 0)
+						c.linear_velocity = Vector3.ZERO
+						c.angular_velocity = Vector3.ZERO
+						u.nav = {}
+			else:
+				u.stk = 0.0
+			# parou no ponto da rua mais perto do jogador escondido: desce e vai a pé
+			if off_road and dg < 7.0 and c.linear_velocity.length() < 1.5 and d < 70.0:
+				u.stop_t = u.get("stop_t", 0.0) + dt
+				if u.stop_t > 0.6:
+					_crew_out(u, s)
+					continue
 			# só desce quando a viatura já parou perto do jogador
 			var cs: float = c.linear_velocity.length()
 			if d < 16.0 and cs < 1.6 and (on_foot or pv.length() < 4.0):
@@ -487,6 +516,9 @@ func _moto_fall(u: Dictionary, c) -> void:
 		c.remove_meta("drv_node")
 	c.throttle = 0.0
 	c.ai_target = null
+	# moto caída: sirene e giroflex desligam (antes ficava tocando para sempre no chão)
+	c.siren_on = false
+	c.beacon = false
 	if c.has_method("fall_over"):
 		c.fall_over()
 	var cp := Cop.new()
@@ -626,6 +658,10 @@ func _visibility(dt: float, s: int, pp: Vector3) -> void:
 		unseen = 0.0
 	else:
 		unseen += dt
+		# sabe que você está escondido ali (prédio, casa, telhado): continua em perseguição (vermelho)
+		# e as estrelas não caem enquanto você não sair do lugar onde foi visto por último
+		if knows and pp.distance_to(last_known) < 25.0:
+			unseen = minf(unseen, 6.5)
 		# perdeu você de vista: volta a procurar na zona em volta do último ponto
 		if knows and unseen > 7.0:
 			knows = false

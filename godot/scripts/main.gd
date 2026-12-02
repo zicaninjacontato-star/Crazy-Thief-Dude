@@ -193,8 +193,9 @@ func _ready() -> void:
 		var sd = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
 		if sd is Dictionary:
 			quality = clampi(int(sd.get("quality", 1)), 0, 2)
+			pop_level = clampi(int(sd.get("pop", 2)), 0, 3)
 	M.lod_k = [0.65, 0.85, 1.0][quality]
-	_pop_peds = [22, 28, 32][quality]
+	_pop_peds = POP_PEDS[pop_level]
 	if async_load:
 		await _lstep(0.76, "Trânsito, barcos e aeronaves")
 	_spawn_extras()
@@ -738,7 +739,9 @@ func apply_settings(s: Dictionary) -> void:
 	get_viewport().scaling_3d_scale = ([0.5, 0.7, 0.9] if mobile else [0.7, 0.9, 1.0])[q]
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q > 0 else Viewport.SCREEN_SPACE_AA_DISABLED
 	M.lod_k = [0.65, 0.85, 1.0][q]
-	_pop_peds = [22, 28, 32][q]
+	# população (pedestres e trânsito; polícia e gangues não mudam): 0 muito baixo … 3 alto
+	pop_level = clampi(int(s.get("pop", 2)), 0, 3)
+	_pop_peds = POP_PEDS[pop_level]
 	# distância de renderização (separada da qualidade): Baixa = neblina perto e visão curta,
 	# Média = neblina mais longe, Alta = sem neblina e tudo visto de longe
 	render_dist = clampi(int(s.get("render", 1)), 0, 2)
@@ -1359,6 +1362,8 @@ func _one_shark(sh: Dictionary, dt: float, pp: Vector3, boat) -> void:
 		FX.splash(self, Vector3(n.global_position.x, world2.WATER_Y, n.global_position.z), 0.35)
 	var target: Vector3 = boat.global_position if boat else pp
 	var to: Vector3 = target - n.global_position
+	# segue em 3D: mergulha atrás do jogador (antes ficava na superfície e mordia lá do alto)
+	var dy: float = to.y
 	to.y = 0
 	var hunting: bool = (player.swimming or boat != null) and not combat.dead
 	if not hunting:
@@ -1369,7 +1374,8 @@ func _one_shark(sh: Dictionary, dt: float, pp: Vector3, boat) -> void:
 			shark = sharks[0].n if not sharks.is_empty() else null
 			return
 	var d := to.length()
-	if hunting and d < (3.2 if boat else 1.6) and sh.cd <= 0.0:
+	var d3: float = Vector2(d, dy if not boat else 0.0).length()
+	if hunting and d3 < (3.2 if boat else 1.7) and sh.cd <= 0.0:
 		if boat:
 			if randf() < 0.2:
 				sh.jump = 0.0
@@ -1387,7 +1393,11 @@ func _one_shark(sh: Dictionary, dt: float, pp: Vector3, boat) -> void:
 			_shark_bite(35.0)
 	var dir := to.normalized() if d > 0.01 else Vector3.FORWARD
 	n.global_position += dir * (5.6 if hunting else 2.5) * dt
-	n.global_position.y = world2.WATER_Y - (0.55 if not player.underwater else 1.6) + sin(sh.t * 3.0) * 0.05
+	var want_y: float = world2.WATER_Y - 0.55
+	if hunting and not boat and player.underwater:
+		want_y = clampf(pp.y + 0.3, world2.floor_y(n.global_position.x) + 0.6, world2.WATER_Y - 0.55)
+	n.global_position.y = move_toward(n.global_position.y, want_y, 3.2 * dt) + sin(sh.t * 3.0) * 0.02
+	n.rotation.x = clampf(-(want_y - n.global_position.y) * 0.4, -0.6, 0.6)
 	n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.z), dt * 2.4)
 
 ## arpão acertou um tubarão
@@ -1537,6 +1547,9 @@ func _toggle_car() -> void:
 		# distância até a caixa do veículo (ônibus é comprido)
 		var lp: Vector3 = c.global_transform.affine_inverse() * player.global_position
 		var hs: Vector3 = c.body_size * 0.5
+		# altura também conta: no telhado do hospital o carro do túnel lá embaixo ficava "a 2 m"
+		if absf(player.global_position.y - c.global_position.y) > hs.y + 2.6:
+			continue
 		var q := Vector3(clampf(lp.x, -hs.x, hs.x), 0, clampf(lp.z, -hs.z, hs.z))
 		var d: float = Vector2(lp.x - q.x, lp.z - q.z).length()
 		var lim := bd + (1.6 if c.kind == "boat" else 0.0)
@@ -1889,6 +1902,9 @@ func climb_boat() -> bool:
 			continue
 		var lp: Vector3 = c.global_transform.affine_inverse() * player.global_position
 		var hs: Vector3 = c.body_size * 0.5
+		# altura também conta: no telhado do hospital o carro do túnel lá embaixo ficava "a 2 m"
+		if absf(player.global_position.y - c.global_position.y) > hs.y + 2.6:
+			continue
 		var q := Vector3(clampf(lp.x, -hs.x, hs.x), 0, clampf(lp.z, -hs.z, hs.z))
 		if Vector2(lp.x - q.x, lp.z - q.z).length() < 2.4:
 			player.start_ride(c, boat_deck(c))
@@ -1973,6 +1989,9 @@ func finish_exit(c, pos: Vector3) -> void:
 		seated = null
 	combat._equip()
 	_garage_store(c)
+	if c is VehicleBody3D and c.linear_velocity.length() > 3.0:
+		loose_car = c
+		loose_t = 8.0
 
 ## Lote 28: sair do carro numa vaga livre de um imóvel comprado = carro guardado (vira seu)
 func _garage_store(c) -> void:
@@ -2335,8 +2354,19 @@ func _car_vs_player() -> void:
 			away.y = 0
 			player.global_position += away.normalized() * 0.08
 
+## carro que o jogador acabou de largar andando (pulou do carro): continua atropelando quem estiver na frente
+var loose_car = null
+var loose_t := 0.0
 func _crimes(dt: float) -> void:
-	var vc = player.vehicle
+	_runover_by(player.vehicle)
+	if loose_car != null:
+		loose_t -= dt
+		if not is_instance_valid(loose_car) or loose_t <= 0.0 or loose_car == player.vehicle or loose_car.get("dead") == true or loose_car.linear_velocity.length() < 2.0:
+			loose_car = null
+		else:
+			_runover_by(loose_car)
+
+func _runover_by(vc) -> void:
 	if vc != null and vc.linear_velocity.length() > 3.0:
 		var inv: Transform3D = vc.global_transform.affine_inverse()
 		var hs: Vector3 = vc.body_size * 0.5
@@ -2561,6 +2591,8 @@ func _process(dt: float) -> void:
 	if player.body:
 		player.body.aim_pitch = clampf(cam_pitch + 0.25, -0.6, 1.2) if aiming else 0.0
 	hud.swim_mode = player.swimming
+	if player.swimming and phone and phone.is_open():
+		phone.close()
 	hud.crosshair = aiming
 	if interior != "":
 		dist = 3.6
@@ -3900,6 +3932,20 @@ func _test9(v: String) -> void:
 				cine_cam = true
 				cam.global_position = Vector3(float(cs[0]), float(cs[1]), float(cs[2]))
 				cam.look_at(Vector3(tt.x, float(OS.get_environment("TY")), tt.z))
+			if OS.get_environment("RAYY") != "" and frames == 25:
+				var cs2 := OS.get_environment("CAM").split(",")
+				var c0 := Vector3(float(cs2[0]), float(cs2[1]), float(cs2[2]))
+				var tgt := Vector3(tt.x, float(OS.get_environment("RAYY")), tt.z)
+				var q := PhysicsRayQueryParameters3D.create(c0, c0 + (tgt - c0).normalized() * 300.0)
+				var h := get_world_3d().direct_space_state.intersect_ray(q)
+				print("RAY ", h.get("position", "-"), " ", h.get("collider", "-"), " shape=", h.get("shape", -1))
+				var hit_mesh := []
+				for n in find_children("*", "MeshInstance3D", true, false):
+					if n.visible and n.mesh is PlaneMesh:
+						var aabb: AABB = n.global_transform * n.mesh.get_aabb()
+						if aabb.grow(0.1).intersects_segment(c0, c0 + (tgt - c0).normalized() * 300.0):
+							hit_mesh.append([n.get_parent().name, n.get_parent().get_script(), n.material_override.albedo_color if n.material_override is StandardMaterial3D else n.material_override, n.mesh.size, n.global_position])
+				print("RAYPL ", hit_mesh)
 			var to := tt - pp
 			cam_yaw = atan2(to.x, to.z) + PI
 			cam_pitch = float(OS.get_environment("PITCH")) if OS.get_environment("PITCH") != "" else 0.2
@@ -4315,14 +4361,14 @@ func _test9(v: String) -> void:
 		player.global_position = sh2.pos + Vector3(3, 0, -6)
 		cam_yaw = PI - 0.4
 		cam_pitch = -0.05
-	if v in ["parkour", "parkour2"]:
+	if v in ["parkour", "parkour2", "parkour3", "pktree"]:
 		if frames == 4:
 			var base := Vector3(city._center(2), 0.15, city._center(2) - city.BLOCK * 0.5 + 2.0)
-			var hh := 1.0 if v == "parkour" else 2.2
+			var hh: float = {"parkour": 1.0, "parkour2": 2.2, "parkour3": 0.9, "pktree": 3.0}[v]
 			var sb := StaticBody3D.new()
 			var cs := CollisionShape3D.new()
 			var bx := BoxShape3D.new()
-			bx.size = Vector3(4.0, hh, 0.5 if v == "parkour" else 3.0)
+			bx.size = {"parkour": Vector3(4.0, hh, 0.5), "parkour2": Vector3(4.0, hh, 3.0), "parkour3": Vector3(0.12, hh, 6.0), "pktree": Vector3(0.4, hh, 0.4)}[v]
 			cs.shape = bx
 			sb.add_child(cs)
 			var mi := MeshInstance3D.new()
@@ -4337,6 +4383,10 @@ func _test9(v: String) -> void:
 		if frames > 6 and frames < 80:
 			hud.joy = Vector2(0, -1)
 			hud.sprint = true
+		# parkour manual: pula quando chega perto do obstáculo
+		var face_x: float = city._center(2) - 12.0 - {"parkour": 2.0, "parkour2": 2.0, "parkour3": 0.06, "pktree": 0.2}[v]
+		if frames > 6 and player.pk_t < 0.0 and player.is_on_floor() and player.global_position.x > face_x - 0.9 and frames < 70:
+			player.jump()
 		if frames % 4 == 0 and frames < 90:
 			print("PKR ", frames, " kind=", player.pk_kind, " t=", snappedf(player.pk_t, 0.01), " pos=", player.global_position.snapped(Vector3.ONE * 0.1))
 	if v == "loadprof" and frames == 30:
@@ -6040,7 +6090,10 @@ func _surface() -> String:
 
 # ---------------------------------------------------------------- população do mundo (recriada ao morrer)
 var _pop_agents := 0
-var _pop_peds := 36
+var _pop_peds := 30
+var pop_level := 2
+const POP_PEDS := [5, 15, 30, 46]     # pedestres andando pela cidade (muito baixo/baixo/médio/alto)
+const POP_CARS := [4, 10, 20, 32]     # carros no trânsito
 var _upkeep_t := 0.0
 
 ## carros estacionados, trânsito, ônibus, barcos, aviões, helicóptero, viaturas da delegacia e pedestres
@@ -6079,11 +6132,24 @@ func _spawn_population(first := true) -> void:
 		pc.parked = true
 	_lprof("  pop: carros parados")
 	# pedestres
-	for k in _pop_peds + 16:
+	# muito baixo: os poucos pedestres nascem perto do jogador
+	var near_loops: Array = []
+	if pop_level == 0:
+		var pp0: Vector3 = player.global_position
+		for i in city.walk_loops.size():
+			if (city.walk_loops[i][0] as Vector3).distance_to(pp0) < 140.0:
+				near_loops.append(i)
+	var house_n: int = _pop_peds / 3
+	for k in _pop_peds:
 		var p := Ped.new()
 		add_child(p)
-		# os 16 a mais andam nas ruas de casas (norte e sul)
-		var loopw: Array = city.walk_loops[city.house_loops[k % city.house_loops.size()] if k >= _pop_peds and city.house_loops.size() > 0 else rng.randi() % city.walk_loops.size()]
+		# um terço anda nas ruas de casas (norte e sul)
+		var li0: int = rng.randi() % city.walk_loops.size()
+		if not near_loops.is_empty():
+			li0 = near_loops[rng.randi() % near_loops.size()]
+		elif k >= _pop_peds - house_n and city.house_loops.size() > 0:
+			li0 = city.house_loops[k % city.house_loops.size()]
+		var loopw: Array = city.walk_loops[li0]
 		p.setup(loopw, rng.randi_range(0, 3), rng)
 		p.position = loopw[p.idx].lerp(loopw[(p.idx + 1) % 4], rng.randf())
 		peds.append(p)
@@ -6291,11 +6357,7 @@ func _spawn_places() -> void:
 	for ws in city.work_spots:
 		var g := _static_ped(ws[0], ws[1], [Color.WHITE, Color.WHITE, skin[wr.randi() % 3], hair[wr.randi() % 3]], ws[2])
 		g.set_meta("work", ws[2])
-	for t in city._store_info:
-		var si: Dictionary = city._store_info[t]
-		if wr.randf() < 0.55:
-			var g := _static_ped(si.door + Vector3(2.0, 0, -0.6), PI, [Color.WHITE, Color.WHITE, skin[wr.randi() % 3], hair[wr.randi() % 3]], "guard")
-			g.set_meta("work", "guard")
+	# (seguranças na porta das lojas removidos a pedido do usuário; só a boate tem segurança)
 	# racha: carros modificados e rodinhas de conversa
 	var rl: Dictionary = city.race_lot
 	if not rl.is_empty():
@@ -6376,7 +6438,7 @@ func _spawn_vehicles2() -> void:
 		"sedan", "suv", "hatch", "sport", "pickup", "moto", "taxi", "sedan", "van", "truck", "offroad", "super", "sportbike", "bike", "van", "truck"]
 	# trânsito por qualidade (Baixo 18 · Médio 24 · Alto 30 carros)
 	kinds.shuffle()
-	kinds = kinds.slice(0, [18, 24, 30][quality])
+	kinds = kinds.slice(0, POP_CARS[pop_level])
 	for k in kinds.size():
 		var n := Vector2i(rng.randi_range(0, city.N), rng.randi_range(0, city.N))
 		var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
@@ -6639,7 +6701,16 @@ func _upkeep(dt: float) -> void:
 	if interior != "" or combat.dead:
 		return
 	# trânsito: repõe carros que foram destruídos/roubados
-	if traffic_sys.agents.size() < _pop_agents:
+	# população menor que a atual (mudou na configuração): tira 1 carro do trânsito longe e fora da vista
+	if traffic_sys.agents.size() > POP_CARS[pop_level] + 4:      # (+4: ônibus e patrulhas também são agentes)
+		for a in traffic_sys.agents:
+			var cc = a.car
+			if is_instance_valid(cc) and cc.kind != "bus" and not cc.has_meta("patrol") and cc.global_position.distance_to(pp) > 120.0 and not _seen(cc.global_position):
+				traffic_sys.release(cc)
+				cars.erase(cc)
+				cc.queue_free()
+				break
+	if traffic_sys.agents.size() < mini(_pop_agents, POP_CARS[pop_level] + 4):
 		var kinds := ["sedan", "hatch", "suv", "pickup", "taxi", "sport", "moto", "van", "truck", "offroad", "super", "sportbike", "bike"]
 		var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 		for t in 12:
@@ -6655,10 +6726,21 @@ func _upkeep(dt: float) -> void:
 			break
 	# pedestres da cidade
 	var alive := 0
+	var walkers: Array = []
 	for q in peds:
-		if not q.down and not q.beach and q.mode != "clerk":
+		if not q.down and not q.beach and q.mode == "":
 			alive += 1
-	if alive < _pop_peds + 16:
+			walkers.append(q)
+	# sobrando (configuração mudou) ou, no muito baixo, longe demais: some um de cada vez fora da vista
+	var far_lim: float = 170.0 if pop_level == 0 else 1e9
+	for q in walkers:
+		var dq: float = q.global_position.distance_to(pp)
+		if (alive > _pop_peds or dq > far_lim) and dq > 70.0 and not _seen(q.global_position) and not q.has_meta("party") and not q.has_meta("dog_owner"):
+			peds.erase(q)
+			q.queue_free()
+			alive -= 1
+			break
+	if alive < _pop_peds:
 		for t in 8:
 			# perto das ruas de casas, repõe gente lá (antes ficavam vazias)
 			var in_houses: bool = (pp.z > 250.0 or pp.z < -340.0) and city.house_loops.size() > 0
@@ -6668,6 +6750,8 @@ func _upkeep(dt: float) -> void:
 			var pos: Vector3 = loopw[k]
 			if pos.distance_to(pp) < 55.0 or (pos.distance_to(pp) < 120.0 and _seen(pos)):
 				continue
+			if pop_level == 0 and pos.distance_to(pp) > 140.0:
+				continue          # muito baixo: só nasce perto do jogador
 			var q := Ped.new()
 			add_child(q)
 			q.setup(loopw, k, rng)

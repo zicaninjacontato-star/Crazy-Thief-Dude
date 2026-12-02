@@ -723,13 +723,34 @@ func _throw_grenade(fwd: Vector3) -> void:
 	var p = main.player
 	p.body.throw_t = 0.5
 	var dir := fwd
+	# a direção da câmera decide a força: olhando para baixo cai perto, para cima vai longe
+	var ray := _aim_ray()
+	var cdir: Vector3 = ray[1]
 	if aim:
-		var ray := _aim_ray()
-		dir = ray[1]
+		dir = cdir
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 4
 	rb.collision_mask = 1
 	rb.mass = 0.5
+	# quica e para (antes deslizava pelo chão e ia longe demais)
+	var pm := PhysicsMaterial.new()
+	pm.bounce = 0.42
+	pm.friction = 1.0
+	pm.rough = true
+	rb.physics_material_override = pm
+	rb.linear_damp = 0.25
+	rb.angular_damp = 1.5
+	rb.continuous_cd = true
+	rb.contact_monitor = true
+	rb.max_contacts_reported = 2
+	rb.body_entered.connect(func(_b):
+		if is_instance_valid(rb):
+			# cada quique perde boa parte da velocidade na horizontal (rolar curto)
+			var v := rb.linear_velocity
+			rb.linear_velocity = Vector3(v.x * 0.45, v.y, v.z * 0.45)
+			rb.angular_velocity *= 0.5
+			if v.length() > 2.0:
+				main.audio.play("hit", rb.global_position, -14.0))
 	var cs := CollisionShape3D.new()
 	var sp := SphereShape3D.new()
 	sp.radius = 0.08
@@ -739,7 +760,9 @@ func _throw_grenade(fwd: Vector3) -> void:
 	main.add_child(rb)
 	rb.add_to_group("tmp")
 	rb.global_position = p.global_position + Vector3(0, 1.7, 0) + Vector3(dir.x, 0, dir.z).normalized() * 0.5
-	rb.linear_velocity = Vector3(dir.x, 0, dir.z).normalized() * 13.0 + Vector3(0, 5.5 + dir.y * 8.0, 0)
+	var k: float = clampf((cdir.y + 0.45) / 0.8, 0.0, 1.0)
+	var hs: float = lerpf(4.5, 15.0, k)
+	rb.linear_velocity = Vector3(dir.x, 0, dir.z).normalized() * hs + Vector3(0, lerpf(3.0, 7.5, k), 0)
 	rb.angular_velocity = Vector3(rng.randf_range(-6, 6), 0, rng.randf_range(-6, 6))
 	grenades.append({"n": rb, "t": 2.3})
 	for q in main.peds:

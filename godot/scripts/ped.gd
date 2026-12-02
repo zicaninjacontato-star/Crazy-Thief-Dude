@@ -321,6 +321,34 @@ func start_party(r: Rect2) -> void:
 	mode = "party"
 	_act_t = 0.0
 
+## garrafa (vidro verde, rótulo e tampinha) — compartilhada por todos
+static var _bottle: ArrayMesh
+static func bottle_mesh() -> ArrayMesh:
+	if _bottle != null:
+		return _bottle
+	var am := ArrayMesh.new()
+	var parts := [[0.035, 0.035, 0.17, 0.0, Color(0.12, 0.38, 0.15)], [0.036, 0.036, 0.06, 0.0, Color(0.92, 0.85, 0.55)], [0.035, 0.014, 0.05, 0.11, Color(0.12, 0.38, 0.15)], [0.014, 0.014, 0.07, 0.17, Color(0.12, 0.38, 0.15)], [0.016, 0.016, 0.015, 0.21, Color(0.8, 0.75, 0.2)]]
+	for pt in parts:
+		var cm := CylinderMesh.new()
+		cm.top_radius = pt[1]
+		cm.bottom_radius = pt[0]
+		cm.height = pt[2]
+		cm.radial_segments = 8
+		cm.rings = 1
+		var arr: Array = cm.get_mesh_arrays()
+		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var off := Vector3(0, pt[3] + pt[2] * 0.5 - 0.1, 0)
+		for i in vs.size():
+			vs[i] += off
+		arr[Mesh.ARRAY_VERTEX] = vs
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = pt[4]
+		mat.roughness = 0.15
+		am.surface_set_material(am.get_surface_count() - 1, mat)
+	_bottle = am
+	return am
+
 func _set_prop(kind: String) -> void:
 	if _prop and is_instance_valid(_prop):
 		_prop.queue_free()
@@ -329,6 +357,15 @@ func _set_prop(kind: String) -> void:
 		return
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
+	if kind == "drink" and has_meta("bottle"):
+		# boate: garrafa long neck (corpo + gargalo)
+		mi.queue_free()
+		var bt := MeshInstance3D.new()
+		bt.mesh = bottle_mesh()
+		body.bones.foreR.add_child(bt)
+		bt.position = Vector3(0, -0.3, 0.07)
+		_prop = bt
+		return
 	if kind == "drink":
 		bm.size = Vector3(0.07, 0.12, 0.07)
 		mi.material_override = M.plain(Color(0.95, 0.4, 0.1) if _rng.randf() < 0.5 else Color(0.85, 0.8, 0.2), 0.3)

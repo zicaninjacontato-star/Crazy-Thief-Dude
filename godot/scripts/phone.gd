@@ -116,7 +116,7 @@ func _label(box: Container, txt: String, size := 18, col := Color(0.8, 0.8, 0.85
 
 # ---------------------------------------------------------------- tela inicial
 func open_home() -> void:
-	if main.combat.dead or main.vehanim.busy():
+	if main.combat.dead or main.vehanim.busy() or main.player.swimming:
 		return
 	var v := _frame("")
 	var grid := GridContainer.new()

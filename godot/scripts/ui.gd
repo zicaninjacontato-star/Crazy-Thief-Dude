@@ -529,6 +529,7 @@ func show_settings(back: Callable) -> void:
 	_btn(box, "Gore (membros arrancados): %s" % _on(settings.gore), func(): settings.gore = not settings.gore; _apply(); show_settings(back))
 	_btn(box, "Qualidade gráfica: %s" % QUAL[settings.quality], func(): settings.quality = (settings.quality + 1) % 3; _apply(); show_settings(back))
 	_btn(box, "Renderização (distância): %s" % ["Baixa (neblina perto)", "Média", "Alta (sem neblina)"][clampi(int(settings.get("render", 1)), 0, 2)], func(): settings.render = (clampi(int(settings.get("render", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
+	_btn(box, "População (pedestres/trânsito): %s" % ["Muito baixa (até 5)", "Baixa (~15)", "Média (~30)", "Alta (40+)"][clampi(int(settings.get("pop", 2)), 0, 3)], func(): settings.pop = (clampi(int(settings.get("pop", 2)), 0, 3) + 1) % 4; _apply(); show_settings(back))
 	_btn(box, "Clima: %s" % CLIMA[clampi(int(settings.get("weather", 0)), 0, 3)], func(): settings.weather = (clampi(int(settings.get("weather", 0)), 0, 3) + 1) % 4; _apply(); show_settings(back))
 	_btn(box, "Música do jogo (perseguição, praia): %s" % _on(settings.get("music", true)), func(): settings.music = not settings.get("music", true); _apply(); show_settings(back))
 	_btn(box, "Volume do rádio do carro: %d%%" % int(settings.get("radio_vol", 80)), func(): settings.radio_vol = (int(settings.get("radio_vol", 80)) + 20) % 120; _apply(); show_settings(back))

@@ -385,6 +385,20 @@ func paint_black() -> void:
 
 func _light_bar() -> void:
 	var size := body_size
+	if kind == "moto":
+		# moto: duas luzes pequenas atrás do banco, presas na inclinação (antes a barra de carro
+		# ficava flutuando na altura da cabeça do piloto)
+		var host: Node3D = lean if lean != null else model_root
+		for s in [-1.0, 1.0]:
+			var b2 := MeshInstance3D.new()
+			var bm2 := BoxMesh.new()
+			bm2.size = Vector3(0.09, 0.09, 0.09)
+			b2.mesh = bm2
+			b2.position = Vector3(0.13 * s, 1.05, -0.78)
+			b2.material_override = M.emissive(Color(1, 0.1, 0.1) if s < 0 else Color(0.1, 0.3, 1), 3.0)
+			host.add_child(b2)
+			_lights.append(b2)
+		return
 	if true:
 		for s in [-1.0, 1.0]:
 			var b := MeshInstance3D.new()

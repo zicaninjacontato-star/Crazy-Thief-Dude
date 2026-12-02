@@ -76,6 +76,11 @@ func jump() -> void:
 		if mn and mn.has_method("climb_boat") and mn.climb_boat():
 			return
 	if is_on_floor() and not swimming:
+		# de frente para um muro/obstáculo (até 3,1 m): pula por cima ou escala; senão pulo normal
+		var hv := Vector3(velocity.x, 0, velocity.z)
+		var fwd := hv.normalized() if hv.length() > 0.5 else Vector3(sin(body.rotation.y), 0, cos(body.rotation.y))
+		if _try_parkour(fwd):
+			return
 		velocity.y = jump_v
 
 func _physics_process(dt: float) -> void:
@@ -179,9 +184,7 @@ func _physics_process(dt: float) -> void:
 		body.bones.hips.position.y -= 0.32 * dk
 		body.bones.hips.rotation.z += body.dodge_side * 0.55 * dk
 		body.bones.chest.rotation.x += 0.35 * dk
-	# parkour: correndo contra um obstáculo baixo (pula por cima) ou um muro/beirada até 2,6 m (escala)
-	if is_on_floor() and not swimming and hv.length() > 3.2 and mag > 0.6:
-		_try_parkour(hv.normalized())
+	# parkour agora é manual (botão PULAR de frente para o muro) — o automático atrapalhava
 
 
 # ---------------------------------------------------------------- carona em cima de veículos
@@ -363,32 +366,42 @@ func _ray(a: Vector3, b: Vector3) -> Dictionary:
 	q.exclude = [get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(q)
 
-func _try_parkour(fwd: Vector3) -> void:
+func _try_parkour(fwd: Vector3) -> bool:
 	var p := global_position
-	var hit := _ray(p + Vector3(0, 0.45, 0), p + Vector3(0, 0.45, 0) + fwd * 0.95)
+	# procura o obstáculo em 3 alturas (cerca baixa, muro, muro alto)
+	var hit := {}
+	for hy in [0.45, 1.1, 1.9]:
+		hit = _ray(p + Vector3(0, hy, 0), p + Vector3(0, hy, 0) + fwd * 1.1)
+		if not hit.is_empty() and absf(hit.normal.y) < 0.5:
+			break
+		hit = {}
 	if hit.is_empty():
-		return
-	var n: Vector3 = hit.normal
-	if absf(n.y) > 0.5:
-		return
+		return false
 	var wallp: Vector3 = hit.position
-	var probe := wallp + fwd * 0.18      # muros finos (0,3–0,5 m) também contam
-	var top_hit := _ray(probe + Vector3(0, 3.0, 0), probe + Vector3(0, 0.3, 0))
+	# árvore/poste não se escala: o obstáculo tem que ser largo (raios 0,45 m para cada lado)
+	var side := Vector3(-fwd.z, 0, fwd.x)
+	var hy2: float = wallp.y
+	for sg in [-1.0, 1.0]:
+		var o: Vector3 = Vector3(p.x, hy2, p.z) + side * sg * 0.45
+		if _ray(o, o + fwd * 1.3).is_empty():
+			return false
+	var probe := wallp + fwd * 0.05      # dentro do muro (cerca de 12 cm também conta)
+	var top_hit := _ray(probe + Vector3(0, 3.4, 0), probe + Vector3(0, -0.2, 0))
 	if top_hit.is_empty():
-		return
+		return false
 	var top: float = top_hit.position.y
 	var h := top - p.y
 	if h < 0.35 or h > 3.1:
-		return
+		return false
 	# precisa de espaço em cima do obstáculo
 	if not _ray(Vector3(probe.x, top + 0.15, probe.z), Vector3(probe.x, top + 1.9, probe.z)).is_empty():
-		return
+		return false
 	# e nada por cima do jogador até lá (dentro de casa o forro/teto bloqueia: antes ele escalava a
 	# parede e atravessava o telhado)
 	if not _ray(p + Vector3(0, 1.0, 0), Vector3(p.x, top + 1.9, p.z)).is_empty():
-		return
+		return false
 	if not _ray(Vector3(wallp.x, p.y + 1.0, wallp.z) - fwd * 0.25, Vector3(wallp.x, top + 1.9, wallp.z) - fwd * 0.25).is_empty():
-		return
+		return false
 	pk_pts = [p]
 	if h <= 1.3:
 		# salto por cima: se do outro lado for livre e baixo, passa; senão sobe e fica em cima
@@ -412,6 +425,7 @@ func _try_parkour(fwd: Vector3) -> void:
 	velocity = Vector3.ZERO
 	body.rotation.y = atan2(fwd.x, fwd.z)
 	body.pose = pk_kind
+	return true
 
 func _parkour_tick(dt: float) -> void:
 	pk_t += dt

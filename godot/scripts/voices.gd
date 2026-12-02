@@ -139,6 +139,15 @@ func setup(m: Node3D) -> void:
 			clips[j.key] = babble(j)
 	_radio_p = AudioStreamPlayer.new()
 	add_child(_radio_p)
+	# efeito de rádio para a voz do aparelho (o TTS sai direto do sistema e não passa por filtro):
+	# chiado + bipe antes, chiado de fundo enquanto fala, bipe duplo + chiado no fim
+	_fx_p = AudioStreamPlayer.new()
+	add_child(_fx_p)
+	_crk_p = AudioStreamPlayer.new()
+	add_child(_crk_p)
+	_sq_in = _squelch(false)
+	_sq_out = _squelch(true)
+	_crk_p.stream = _crackle()
 	_panel = Control.new()
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -148,6 +157,7 @@ func setup(m: Node3D) -> void:
 func _process(dt: float) -> void:
 	if main == null or get_tree().paused:
 		return
+	_radio_fx_tick(dt)
 	if not _busy and not _queue.is_empty() and not tts_on():
 		_busy = true
 		var job: Dictionary = _queue.pop_front()
@@ -408,11 +418,23 @@ func _pp() -> Vector3:
 	var pl = main.player
 	return pl.vehicle.global_position if pl.vehicle else pl.global_position
 
+var _fx_p: AudioStreamPlayer
+var _crk_p: AudioStreamPlayer
+var _sq_in: AudioStreamWAV
+var _sq_out: AudioStreamWAV
+var _rfx_text := ""
+var _rfx_t := -1.0         # atraso entre o chiado e a fala
+var _rfx_talk := false
 func _radio(text: String) -> void:
 	_radio_msg = text
 	_radio_show = 5.5
 	var key := "police_%d" % (_rng.randi() % 5)
-	if _tts_say(text, "police", 0.0, 0, true):
+	if tts_voice != "" and use_tts:
+		_fx_p.stream = _sq_in
+		_fx_p.volume_db = -6.0
+		_fx_p.play()
+		_rfx_text = text
+		_rfx_t = 0.32
 		return
 	if clips.has(key) and not tts_on():
 		_radio_p.stream = clips[key]
@@ -536,3 +558,86 @@ static func babble(job: Dictionary) -> AudioStreamWAV:
 	wv.mix_rate = int(SR)
 	wv.data = data
 	return wv
+
+
+# ---------------------------------------------------------------- efeito de rádio na voz do aparelho
+func _radio_fx_tick(dt: float) -> void:
+	if _rfx_t >= 0.0:
+		_rfx_t -= dt
+		if _rfx_t < 0.0:
+			_tts_say(_rfx_text, "police", 0.0, 0, true)
+			_rfx_talk = true
+			_crk_p.volume_db = -17.0
+			_crk_p.play()
+			_rfx_t = -1.0
+			_talk_wait = 0.4
+		return
+	if _rfx_talk:
+		_talk_wait -= dt
+		if _talk_wait <= 0.0 and not DisplayServer.tts_is_speaking():
+			_rfx_talk = false
+			_crk_p.stop()
+			_fx_p.stream = _sq_out
+			_fx_p.volume_db = -6.0
+			_fx_p.play()
+var _talk_wait := 0.0
+
+## chiado de abertura (ruído em faixa de rádio + bipe) ou de fechamento (bipe duplo + "kssh")
+func _squelch(out: bool) -> AudioStreamWAV:
+	var sr := 16000
+	var n := int(sr * (0.42 if out else 0.3))
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var r := RandomNumberGenerator.new()
+	r.seed = 77 if out else 55
+	var lp := 0.0
+	var hp := 0.0
+	for i in n:
+		var t := float(i) / sr
+		var nz := r.randf_range(-1.0, 1.0)
+		lp += (nz - lp) * 0.35
+		hp = lp - hp * 0.0
+		var v := 0.0
+		if out:
+			# bipe duplo 1,4 kHz e depois o chiado
+			if t < 0.07 or (t > 0.1 and t < 0.17):
+				v += sin(TAU * 1400.0 * t) * 0.45
+			if t > 0.18:
+				v += lp * 0.7 * (1.0 - (t - 0.18) / 0.24)
+		else:
+			v += lp * 0.65 * clampf(1.0 - t / 0.22, 0.0, 1.0)
+			if t > 0.2 and t < 0.28:
+				v += sin(TAU * 1050.0 * t) * 0.4
+		var s16 := int(clampf(v, -1.0, 1.0) * 26000.0)
+		data.encode_s16(i * 2, s16)
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = sr
+	w.data = data
+	return w
+
+## chiado de fundo do rádio (laço): ruído abafado com estalos
+func _crackle() -> AudioStreamWAV:
+	var sr := 16000
+	var n := sr * 2
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var r := RandomNumberGenerator.new()
+	r.seed = 91
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in n:
+		var nz := r.randf_range(-1.0, 1.0)
+		lp += (nz - lp) * 0.5
+		lp2 += (lp - lp2) * 0.2
+		var v := (lp - lp2) * 0.5
+		if r.randf() < 0.002:
+			v += r.randf_range(-0.8, 0.8)
+		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 22000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = sr
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
