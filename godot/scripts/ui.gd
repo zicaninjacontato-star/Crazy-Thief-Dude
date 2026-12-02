@@ -494,6 +494,7 @@ func show_pause() -> void:
 	_btn(box, "SALVAR JOGO (slot %d)" % slot, func(): save_game(); _info(box, "Jogo salvo!", Color(0.4, 1, 0.4)))
 	_btn(box, "SALVAR EM OUTRO SLOT", func(): show_slots("save"))
 	_btn(box, "CONFIGURAÇÕES", func(): show_settings(show_pause))
+	_btn(box, "COLEÇÕES", show_collections)
 	_btn(box, "CÓDIGOS", show_cheats)
 	_btn(box, "MENU INICIAL", func(): save_game(); _to_title())
 
@@ -503,6 +504,16 @@ func _to_title() -> void:
 	Engine.time_scale = 1.0
 	get_tree().paused = false
 	get_tree().reload_current_scene.call_deferred()
+
+## coleções: relíquias, carros raros e fotos de lugares (Lote 28b)
+func show_collections() -> void:
+	var box := _open("COLEÇÕES")
+	if main.collect:
+		for ln in main.collect.lines():
+			var l := _info(box, ln[0], ln[1])
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			l.add_theme_font_size_override("font_size", 17)
+	_btn(box, "VOLTAR", show_pause)
 
 ## códigos (por enquanto só liga/desliga; os nomes dos códigos virão depois)
 func show_cheats() -> void:
@@ -937,6 +948,7 @@ func save_game() -> void:
 	var c = main.combat
 	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
 		"estate": main.estate.to_dict() if main.estate else {},
+		"coll": main.collect.to_dict() if main.collect else {},
 		"saved_at": Time.get_unix_time_from_system(), "play_s": main.play_s}
 	var f := FileAccess.open(slot_path(slot), FileAccess.WRITE)
 	if f:

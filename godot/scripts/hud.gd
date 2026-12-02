@@ -1248,6 +1248,10 @@ func _blip(p: Vector2, bl: Dictionary, k: float) -> void:
 			root.draw_rect(Rect2(p + Vector2(-0.6, 0.45) * r, Vector2(1.2, 0.18) * r), w)
 		"shop24":
 			root.draw_string(ThemeDB.fallback_font, p + Vector2(-0.75, 0.38) * r, "24", HORIZONTAL_ALIGNMENT_LEFT, -1, int(r * 1.1), w)
+		"club":
+			root.draw_circle(p + Vector2(-0.3, 0.45) * r, r * 0.28, w)
+			root.draw_line(p + Vector2(-0.05, 0.45) * r, p + Vector2(-0.05, -0.65) * r, w, lw * 1.3)
+			root.draw_line(p + Vector2(-0.05, -0.65) * r, p + Vector2(0.55, -0.35) * r, w, lw * 1.3)
 		"tuning":
 			root.draw_line(p + Vector2(-0.6, 0.6) * r, p + Vector2(0.3, -0.3) * r, w, lw * 1.5)
 			root.draw_arc(p + Vector2(0.4, -0.4) * r, r * 0.3, -0.8, 3.9, 10, w, lw)

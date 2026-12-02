@@ -58,6 +58,7 @@ func setup(m: Node3D) -> void:
 		var st0: Dictionary = STATIONS[i]
 		_queue.append({"key": "%s_0" % st0.style, "style": st0.style, "bpm": st0.bpm, "seed": 100 + i * 17})
 	_queue.append({"key": "chase_0", "style": "chase", "bpm": 150.0, "seed": 11})
+	_queue.append({"key": "club_0", "style": "funk", "bpm": 128.0, "seed": 777})
 	for i in STATIONS.size():
 		var st1: Dictionary = STATIONS[i]
 		_queue.append({"key": "%s_1" % st1.style, "style": st1.style, "bpm": st1.bpm * 1.04, "seed": 100 + i * 17 + 5})
@@ -112,6 +113,8 @@ func _process(dt: float) -> void:
 			_track_i = (_track_i + 1) % 2
 			if randf() < 0.7 and (djs.has(stv.style) or _tts()):
 				_dj(stv.style)
+	elif enabled and main.club_sys and main.club_sys.inside and tracks.has("club_0"):
+		want = "club_0"          # dentro da boate
 	elif enabled and in_car:
 		# a pé não tem música (pedido do usuário); no carro com o rádio desligado só a tensão da perseguição
 		want = _mood_tick(dt)

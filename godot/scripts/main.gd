@@ -266,6 +266,8 @@ var airport = null
 var islets = null
 var armybase = null
 var estate = null      # imóveis e negócios (Lote 28)
+var club_sys = null    # boate (Lote 28b)
+var collect = null     # coleções (Lote 28b)
 
 # ---------------------------------------------------------------- celular: 190 / 192 / 666
 ## polícia (190) ou ambulância (192) vem até onde você está; a ambulância cura; depois vão embora
@@ -628,6 +630,8 @@ func new_game() -> void:
 		TUNING.apply(my_car, {})
 	if estate:
 		estate.reset()
+	if collect:
+		collect.reset()
 	combat.reset_player_state(spawn_point())
 	ui.save_game()
 
@@ -678,6 +682,8 @@ func load_game() -> void:
 	if estate:
 		estate.from_dict(d.get("estate", {}))
 		combat.reset_player_state(spawn_point())
+	if collect:
+		collect.from_dict(d.get("coll", {}))
 	owned_cars = d.get("cars", [])
 	for i in owned_cars.size():
 		var oc: Dictionary = owned_cars[i]
@@ -851,6 +857,12 @@ func _spawn_extras() -> void:
 	estate = preload("res://scripts/estate.gd").new()
 	add_child(estate)
 	estate.setup(self)
+	club_sys = preload("res://scripts/club.gd").new()
+	add_child(club_sys)
+	club_sys.setup(self)
+	collect = preload("res://scripts/collect.gd").new()
+	add_child(collect)
+	collect.setup(self)
 
 ## batida de qualquer veículo
 func _on_crash(c, dv: float) -> void:
@@ -1063,6 +1075,9 @@ func _shop_action() -> void:
 	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
 		estate.do_action(shop_action, act_target)
 		return
+	if club_sys and shop_action in ["club_in", "club_out", "dance", "drink"]:
+		club_sys.do_action(shop_action)
+		return
 	match shop_action:
 		"enter":
 			for sh in city.shops:
@@ -1243,6 +1258,11 @@ func _water_tick(dt: float) -> void:
 	var sk: float = hud.suffocate * (0.012 + spasm * 0.05)
 	cam.h_offset = sin(tt * 37.0) * sk
 	cam.v_offset = cos(tt * 29.0) * sk
+	# bebeu na boate: a câmera balança devagar
+	if club_sys and club_sys.drunk > 0.0:
+		var dk: float = minf(1.0, club_sys.drunk / 25.0) * 0.32
+		cam.h_offset += sin(tt * 0.9) * dk
+		cam.v_offset += sin(tt * 1.37) * dk * 0.45
 	var uw: bool = cam.global_position.y < world2.WATER_Y - 0.05 and world2.is_water(cam.global_position.x, cam.global_position.z)
 	if uw != _uw_fog:
 		_uw_fog = uw
@@ -2496,6 +2516,10 @@ func _process(dt: float) -> void:
 		incidents.tick(dt)
 	if estate:
 		estate.tick(dt)
+	if club_sys:
+		club_sys.tick(dt)
+	if collect:
+		collect.tick(dt)
 	_enter_hold_tick(dt)
 	_bus_ride_tick(dt)
 	_moto_tip_tick(dt)
@@ -2727,6 +2751,7 @@ func _process(dt: float) -> void:
 						"food": shop_action = "eat"
 						"shop24", "shop24b": shop_action = "rob" if combat.weapon not in ["fist", "grenade"] else "snack"
 						"tuning": shop_action = ""
+						"club": shop_action = "drink"
 						_: shop_action = "buy"
 			# esconderijos das gangues: cofre, drogas, armas
 			loot_target = gangs.loot_near(player.global_position)
@@ -2780,6 +2805,11 @@ func _process(dt: float) -> void:
 			elif player.global_position.distance_to(rt.exit) < 2.4:
 				shop_action = "roof_out"
 				act_target = rt
+	# boate: portaria, saída e pista de dança (Lote 28b)
+	if player.vehicle == null and not combat.dead and club_sys and interior == "" and shop_action in ["", "drink"]:
+		var ca: String = club_sys.action_at(player.global_position)
+		if ca != "" and not (shop_action == "drink" and ca == "dance"):
+			shop_action = ca
 	# imóveis à venda/comprados e cofres dos negócios (Lote 28)
 	if player.vehicle == null and not combat.dead and shop_action == "" and estate and interior == "":
 		var ea: Array = estate.action_at(player.global_position)
@@ -2818,6 +2848,8 @@ func _process(dt: float) -> void:
 	var est_lbl: String = ""
 	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
 		est_lbl = estate.label(shop_action, act_target)
+	elif club_sys and shop_action in ["club_in", "club_out", "dance", "drink"]:
+		est_lbl = club_sys.label(shop_action)
 	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
 	var pk: String = player.vehicle.kind if player.vehicle else ""
 	hud.gas_name = "SUBIR" if pk == "heli" else "ACEL"
@@ -2886,7 +2918,7 @@ func _process(dt: float) -> void:
 	elif shop_near == "loot" and loot_target != null:
 		hud.hint.text = gangs.loot_hint(loot_target)
 	elif est_lbl != "":
-		hud.hint.text = estate.hint(shop_action, act_target)
+		hud.hint.text = club_sys.hint(shop_action) if shop_action in ["club_in", "club_out", "dance", "drink"] else estate.hint(shop_action, act_target)
 	elif shop_action in ["enter", "exit", "buy", "eat", "rob", "snack", "sleep", "tune"]:
 		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning"}.get(shop_near, "") + " · toque em " + hud.shop_label
 	else:
@@ -3871,6 +3903,96 @@ func _test9(v: String) -> void:
 			var to := tt - pp
 			cam_yaw = atan2(to.x, to.z) + PI
 			cam_pitch = float(OS.get_environment("PITCH")) if OS.get_environment("PITCH") != "" else 0.2
+	if v == "club":
+		# Lote 28b: CLUBV=floor|bar|out
+		var cl: Dictionary = city.club
+		if frames == 4:
+			god = true
+			money = 5000
+			tod = 22.0
+			player.global_position = cl.entry
+		if frames == 8:
+			cam_yaw = PI
+			cam_pitch = 0.12
+			print("CLB action=", shop_action, " label=", hud.shop_label, " hint=", hud.hint.text)
+			_shop_action()
+		if frames == 60:
+			print("CLB inside=", club_sys.inside, " pos=", player.global_position.snapped(Vector3.ONE * 0.1), " money=", money, " people=", club_sys.people.size(), " music=", music._cur_key)
+			player.global_position = Vector3(cl.floor.get_center().x, 0.35, cl.floor.position.y + 1.0)
+		if frames == 64:
+			print("CLB floor action=", shop_action)
+			_shop_action()
+			print("CLB dancing=", club_sys.dancing, " pose=", player.body.arm_pose)
+		if frames == 66:
+			var sh: Dictionary = shop_of("club")
+			var cp: Vector3 = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3
+			if OS.get_environment("CLUBV") == "bar":
+				player.global_position = cp
+		if frames == 70 and OS.get_environment("CLUBV") == "bar":
+			print("CLB bar action=", shop_action, " label=", hud.shop_label)
+			_shop_action()
+			print("CLB drunk=", club_sys.drunk, " money=", money)
+		if frames > 66 and OS.get_environment("CLUBV") != "out":
+			cam_yaw = PI if OS.get_environment("CLUBV") != "bar" else -PI * 0.5
+			cam_pitch = 0.25
+		if frames == 72 and OS.get_environment("CLUBV") == "out":
+			player.global_position = cl.entry + Vector3(0, 0, -10)
+			cam_yaw = PI
+			cam_pitch = 0.1
+			tod = 23.0
+	if v == "coll" and OS.get_environment("PHOTO") != "":
+		var lh2: Vector3 = Vector3(world2.ISLAND.end.x - 14.0, 0.0, world2.ISLAND.position.y + 14.0)
+		if frames == 4:
+			god = true
+			player.global_position = lh2 + Vector3(-40, 0.5, 30)
+		if frames == 20:
+			cam.global_position = lh2 + Vector3(-40, 2.0, 30)
+			cam.look_at(lh2 + Vector3(0, 10, 0))
+			collect.on_photo(cam)
+			print("COLP ", collect.places.filter(func(p): return p.got).map(func(p): return p.id), " money=", money)
+			# a mesma foto de novo não paga
+			collect.on_photo(cam)
+			print("COLP2 money=", money)
+		if frames == 24:
+			ui.show_collections()
+	elif v == "coll":
+		if frames == 4:
+			god = true
+			for r in collect.relics:
+				print("COLR ", r.id, " ", r.pos.snapped(Vector3.ONE * 0.1))
+		# visita uma relíquia a cada 10 quadros (2 quadros perto para o raio achar o chão)
+		var ri: int = (frames - 6) / 10
+		if frames >= 6 and ri < collect.relics.size():
+			var r: Dictionary = collect.relics[ri]
+			if (frames - 6) % 10 == 0:
+				player.global_position = r.pos + Vector3(4.0, 0.3, 0)
+				player.velocity = Vector3.ZERO
+			if (frames - 6) % 10 == 4:
+				player.global_position = r.pos + Vector3(0, -0.4, 0)
+				player.velocity = Vector3.ZERO
+			if (frames - 6) % 10 == 8:
+				print("COLG ", r.id, " got=", r.got, " y=", snappedf(r.pos.y, 0.1), " money=", money)
+		var t0: int = 6 + collect.relics.size() * 10 + 4
+		if frames == t0:
+			var c0: Dictionary = collect.cars[0]
+			print("COLC ", collect.cars.map(func(c): return [c.id, is_instance_valid(c.node), (c.node.global_position.snapped(Vector3.ONE) if is_instance_valid(c.node) else "-")]))
+			player.global_position = c0.node.global_position + Vector3(2.5, 0, 0)
+		if frames == t0 + 3:
+			_toggle_car()
+		if frames == t0 + 90:
+			print("COLC got=", collect.cars[0].got, " veh=", player.vehicle, " owned=", owned_cars.size())
+			if player.vehicle:
+				eject_player(Vector3.ZERO)
+		if frames == t0 + 95:
+			var lh: Vector3 = Vector3(world2.ISLAND.end.x - 14.0, 0.0, world2.ISLAND.position.y + 14.0)
+			player.global_position = lh + Vector3(-40, 0.5, 30)
+			cine_cam = true
+			cam.global_position = lh + Vector3(-40, 2.0, 30)
+			cam.look_at(lh + Vector3(0, 10, 0))
+		if frames == t0 + 98:
+			collect.on_photo(cam)
+			print("COLP ", collect.places.map(func(p): return [p.id, p.got]), " money=", money)
+			ui.show_collections()
 	if v == "estate":
 		# Lote 28: EST=pent|beach|garage|biz  EVENT=gang|rob  BACK= distância da câmera
 		var eid := OS.get_environment("EST")
@@ -6390,6 +6512,8 @@ func _spawn_vehicles2() -> void:
 	for i in owned_cars.size():
 		var oc: Dictionary = owned_cars[i]
 		_place_owned(oc.get("kind", "sedan"), Color.html(oc.get("color", "#2244aa")), i)
+	if collect:
+		collect.spawn_cars()
 
 ## reinicia o mundo do zero (morte ou prisão): todos os veículos, carcaças, pedestres, corpos,
 ## destroços, sangue, marcas, postes/árvores derrubados, polícia, exército e missão em andamento

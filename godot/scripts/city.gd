@@ -692,9 +692,149 @@ func _garage_lot(cx: float, cz: float, inner: float) -> void:
 	estates["garage"] = {"name": "Galpão-garagem", "price": 36000, "door": Vector3(cx + 3.0, 0.3, bz - 3.5), "sign": Vector3(cx - W * 0.5 + 4.5, 2.6, bz - 0.2), "sign_yaw": PI,
 		"bed": cot + Vector3(0, 0.1, -1.0), "spawn": Vector3(ox0 + 4.0, 0.4, bz + 3.0), "garage": gar, "icon": "home"}
 
+# ---------------------------------------------------------------- boate (Lote 28b)
+## Galpão da quadra (3,0) vira a BOATE NEON: fila na porta com corda e segurança (ENTRAR $30),
+## pista de dança com piso que pisca, cabine do DJ, bar com bartender, área VIP e escritório com o
+## cofre (negócio à venda). Pontos em `club` para o main/estate: entrada, saída, pista, bar, cofre.
+var club := {}
+var club_tiles: Array = []      # 4 materiais do piso (o main troca as cores no ritmo)
+func _club(cx: float, cz: float, inner: float) -> void:
+	var h := inner * 0.5
+	_box(Vector3(inner, 0.06, inner), Vector3(cx, 0.18, cz), M.concrete(Color(0.32, 0.32, 0.34)), false)
+	var W := 34.0
+	var D := 26.0
+	var x0 := cx - W * 0.5
+	var x1 := cx + W * 0.5
+	var z0 := cz - h + 4.0          # fachada (rua ao sul)
+	var z1 := z0 + D
+	var H := 7.0
+	var ext := M.plain(Color(0.09, 0.08, 0.12), 0.6)
+	var inn := M.plain(Color(0.06, 0.05, 0.08), 0.9)
+	_wall_x(x0, x1, z0, 0.2, H, [[cx, 2.4]], ext, 0.4)
+	_wall_x(x0, x1, z1, 0.2, H, [], ext, 0.4)
+	_wall_z(z0, z1, x0, 0.2, H, [], ext, 0.4)
+	_wall_z(z0, z1, x1, 0.2, H, [], ext, 0.4)
+	_box(Vector3(W + 0.8, 0.4, D + 0.8), Vector3(cx, H + 0.4, (z0 + z1) * 0.5), M.plain(Color(0.2, 0.2, 0.22), 0.6))
+	_box(Vector3(W - 0.6, 0.06, D - 0.6), Vector3(cx, 0.24, (z0 + z1) * 0.5), inn, false)
+	_box(Vector3(W - 0.8, 0.08, D - 0.8), Vector3(cx, H + 0.15, (z0 + z1) * 0.5), M.plain(Color(0.03, 0.03, 0.04), 0.9), false)
+	# fachada: faixas de neon, marquise, corda de veludo (colisão) e luzes
+	var mag := M.emissive(Color(1.0, 0.15, 0.75), 2.6)
+	var cya := M.emissive(Color(0.15, 0.85, 1.0), 2.6)
+	_box(Vector3(W, 0.18, 0.1), Vector3(cx, H - 0.4, z0 - 0.26), mag, false)
+	_box(Vector3(W, 0.18, 0.1), Vector3(cx, 0.6, z0 - 0.26), cya, false)
+	_box(Vector3(6.0, 0.25, 2.4), Vector3(cx, 3.2, z0 - 1.2), M.plain(Color(0.05, 0.05, 0.06), 0.4, 0.5), false)
+	_box(Vector3(6.0, 0.08, 0.1), Vector3(cx, 3.05, z0 - 2.4), mag, false)
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.12, 1.0, 0.12), Vector3(cx + sx * 1.6, 0.7, z0 - 1.9), M.plain(Color(0.85, 0.7, 0.2), 0.3, 0.9), false)
+	_box(Vector3(3.2, 0.1, 0.1), Vector3(cx, 1.05, z0 - 1.9), M.plain(Color(0.55, 0.05, 0.12), 0.8), false)
+	_col_box(Vector3(3.4, 2.4, 0.4), Transform3D(Basis(), Vector3(cx, 1.3, z0 - 1.9)))
+	var nm := Label3D.new()
+	nm.text = "BOATE NEON"
+	nm.font_size = 120
+	nm.pixel_size = 0.012
+	nm.modulate = Color(1.0, 0.3, 0.85)
+	nm.outline_modulate = Color(0.1, 0.0, 0.2)
+	nm.outline_size = 14
+	nm.shaded = false
+	nm.double_sided = false
+	nm.rotation.y = PI
+	nm.position = Vector3(cx, H - 1.4, z0 - 0.3)
+	add_child(nm)
+	# pista de dança: 6×5 placas de 2 m em 4 materiais que piscam
+	club_tiles = []
+	for k in 4:
+		var tm := StandardMaterial3D.new()
+		tm.albedo_color = Color(0.05, 0.05, 0.05)
+		tm.emission_enabled = true
+		tm.emission = Color.from_hsv(k * 0.25, 0.9, 1.0)
+		tm.emission_energy_multiplier = 1.4
+		club_tiles.append(tm)
+	var dcx := cx
+	var dcz := z0 + 13.0
+	for i in 6:
+		for j in 5:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(1.92, 0.05, 1.92)
+			mi.mesh = bm
+			mi.material_override = club_tiles[(i + j * 2) % 4]
+			mi.position = Vector3(dcx - 5.0 + i * 2.0, 0.29, dcz - 4.0 + j * 2.0)
+			add_child(mi)
+	# cabine do DJ (fundo), caixas de som, bola espelhada
+	_box(Vector3(5.0, 1.1, 1.4), Vector3(cx, 0.75, z1 - 3.2), M.plain(Color(0.08, 0.08, 0.1), 0.4, 0.5), true)
+	_box(Vector3(5.0, 0.12, 0.05), Vector3(cx, 0.9, z1 - 3.93), cya, false)
+	_box(Vector3(1.0, 0.08, 0.6), Vector3(cx - 1.2, 1.34, z1 - 3.2), M.plain(Color(0.2, 0.2, 0.22), 0.3, 0.7), false)
+	_box(Vector3(1.0, 0.08, 0.6), Vector3(cx + 1.2, 1.34, z1 - 3.2), M.plain(Color(0.2, 0.2, 0.22), 0.3, 0.7), false)
+	_box(Vector3(9.0, 3.0, 0.1), Vector3(cx, 3.8, z1 - 0.35), M.emissive(Color(0.35, 0.1, 0.9), 1.2), false)
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(1.4, 2.6, 1.2), Vector3(cx + sx * 4.2, 1.5, z1 - 2.0), M.plain(Color(0.05, 0.05, 0.06), 0.5), true)
+		_box(Vector3(0.9, 0.9, 0.05), Vector3(cx + sx * 4.2, 1.9, z1 - 2.63), M.plain(Color(0.2, 0.2, 0.22), 0.4, 0.6), false)
+	var ball := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.55
+	sm.height = 1.1
+	sm.radial_segments = 12
+	sm.rings = 6
+	ball.mesh = sm
+	ball.material_override = M.plain(Color(0.85, 0.85, 0.9), 0.05, 1.0)
+	ball.position = Vector3(dcx, H - 1.0, dcz)
+	add_child(ball)
+	# bar (parede oeste): balcão, prateleira de garrafas iluminada, banquetas
+	var bx := x0 + 2.4
+	_box(Vector3(1.0, 1.1, 12.0), Vector3(bx, 0.75, z0 + 12.0), M.plain(Color(0.12, 0.08, 0.06), 0.4), true)
+	_box(Vector3(1.1, 0.06, 12.1), Vector3(bx, 1.33, z0 + 12.0), M.plain(Color(0.7, 0.7, 0.75), 0.15, 0.8), false)
+	_box(Vector3(0.05, 0.08, 12.0), Vector3(bx + 0.53, 0.35, z0 + 12.0), mag, false)
+	_box(Vector3(0.4, 2.2, 12.0), Vector3(x0 + 0.45, 2.1, z0 + 12.0), M.emissive(Color(0.9, 0.6, 0.25), 0.7), false)
+	for k in 10:
+		_box(Vector3(0.12, 0.3, 0.12), Vector3(x0 + 0.5, 2.0 + (k % 2) * 0.8, z0 + 7.0 + k * 1.1), M.emissive(Color.from_hsv(k * 0.13, 0.7, 0.9), 1.5), false)
+	for k in 6:
+		var sp := Vector3(bx + 1.2, 0.2, z0 + 7.5 + k * 1.8)
+		_box(Vector3(0.08, 0.75, 0.08), sp + Vector3(0, 0.4, 0), M.plain(Color(0.7, 0.7, 0.75), 0.2, 0.9), false)
+		_box(Vector3(0.45, 0.08, 0.45), sp + Vector3(0, 0.8, 0), M.plain(Color(0.6, 0.05, 0.15), 0.7), false)
+	# VIP (leste): sofás em U e mesinhas
+	for k in 3:
+		var vz := z0 + 6.0 + k * 5.0
+		_box(Vector3(1.0, 0.5, 3.4), Vector3(x1 - 1.0, 0.45, vz), M.plain(Color(0.45, 0.05, 0.3), 0.6), true)
+		_box(Vector3(0.3, 0.8, 3.4), Vector3(x1 - 0.55, 0.85, vz), M.plain(Color(0.45, 0.05, 0.3), 0.6), false)
+		_box(Vector3(1.0, 0.45, 1.0), Vector3(x1 - 2.6, 0.45, vz), M.plain(Color(0.1, 0.1, 0.12), 0.2, 0.6), true)
+		_box(Vector3(0.2, 0.05, 0.2), Vector3(x1 - 2.6, 0.7, vz), cya, false)
+	# escritório (canto nordeste) com porta e cofre
+	var ox0 := x1 - 7.0
+	var oz0 := z1 - 6.0
+	_wall_x(ox0, x1, oz0, 0.2, 3.0, [[ox0 + 1.4, 1.2]], M.plain(Color(0.2, 0.18, 0.22), 0.8))
+	_wall_z(oz0, z1, ox0, 0.2, 3.0, [], M.plain(Color(0.2, 0.18, 0.22), 0.8))
+	_box(Vector3(7.0, 0.2, 6.0), Vector3(ox0 + 3.5, 3.3, oz0 + 3.0), M.plain(Color(0.2, 0.18, 0.22), 0.8))
+	_table(Vector3(ox0 + 3.5, 0.2, oz0 + 3.0), Vector2(1.8, 0.9), Color(0.35, 0.25, 0.15))
+	_chair(Vector3(ox0 + 3.5, 0.2, oz0 + 3.9), PI)
+	var safe := Vector3(x1 - 1.0, 0.2, z1 - 1.0)
+	_box(Vector3(0.9, 1.1, 0.8), safe + Vector3(0, 0.55, 0), M.plain(Color(0.22, 0.24, 0.26), 0.35, 0.8), true)
+	_box(Vector3(0.14, 0.14, 0.06), safe + Vector3(-0.42, 0.62, 0.12), M.plain(Color(0.85, 0.75, 0.3), 0.3, 0.9), false)
+	# luzes coloridas (o main troca a cor no ritmo)
+	var lights: Array = []
+	for k in 2:
+		var li := OmniLight3D.new()
+		li.omni_range = 14.0
+		li.light_energy = 1.4
+		li.light_color = Color.from_hsv(k * 0.5, 0.8, 1.0)
+		li.position = Vector3(dcx + (k * 2 - 1) * 4.0, H - 1.5, dcz)
+		add_child(li)
+		lights.append(li)
+	var li2 := OmniLight3D.new()
+	li2.omni_range = 9.0
+	li2.light_energy = 0.7
+	li2.light_color = Color(1.0, 0.7, 0.4)
+	li2.position = Vector3(bx + 1.0, 3.0, z0 + 12.0)
+	add_child(li2)
+	club = {"entry": Vector3(cx, 0.3, z0 - 3.4), "in": Vector3(cx, 0.35, z0 + 2.2), "exit": Vector3(cx, 0.35, z0 + 1.0),
+		"floor": Rect2(dcx - 6.0, dcz - 5.0, 12.0, 10.0), "rect": Rect2(x0 + 0.5, z0 + 0.5, W - 1.0, D - 1.0), "lights": lights, "ball": ball,
+		"bar": Rect2(bx + 0.9, z0 + 6.5, 2.0, 11.0), "dj": Vector3(cx, 0.25, z1 - 2.2), "bouncer": Vector3(cx + 2.4, 0.3, z0 - 2.6), "fee": 30}
+	map_houses.append(PackedVector2Array([Vector2(x0, z0), Vector2(x1, z0), Vector2(x1, z1), Vector2(x0, z1)]))
+	_store_info["club"] = {"door": Vector3(cx, 0.3, z0 - 1.2), "counter": Vector3(bx, 0.3, z0 + 12.0), "clerk": Vector3(bx - 0.9, 0.3, z0 + 12.0), "center": Vector3(cx, 0.3, (z0 + z1) * 0.5),
+		"x0": x0, "x1": x1, "z0": z0, "z1": z1, "safe": safe + Vector3(-1.1, 0.1, 0)}
+
 const STORE_BLOCKS := {Vector2i(4, 4): "guns", Vector2i(2, 2): "cars", Vector2i(3, 4): "clothes", Vector2i(1, 3): "food", Vector2i(3, 2): "shop24", Vector2i(5, 4): "tuning", Vector2i(5, 2): "shop24b"}
-const STORE_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "ROUPAS", "food": "LANCHONETE", "shop24": "LOJA 24H", "shop24b": "LOJA 24H", "tuning": "OFICINA TUNING"}
-const STORE_COLS := {"guns": Color(0.95, 0.15, 0.1), "cars": Color(0.2, 0.75, 1.0), "clothes": Color(0.95, 0.45, 0.85), "food": Color(1.0, 0.7, 0.15), "shop24": Color(0.3, 0.9, 0.4), "shop24b": Color(0.3, 0.9, 0.4), "tuning": Color(1.0, 0.55, 0.1)}
+const STORE_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "ROUPAS", "food": "LANCHONETE", "shop24": "LOJA 24H", "shop24b": "LOJA 24H", "tuning": "OFICINA TUNING", "club": "BOATE NEON"}
+const STORE_COLS := {"guns": Color(0.95, 0.15, 0.1), "cars": Color(0.2, 0.75, 1.0), "clothes": Color(0.95, 0.45, 0.85), "food": Color(1.0, 0.7, 0.15), "shop24": Color(0.3, 0.9, 0.4), "shop24b": Color(0.3, 0.9, 0.4), "tuning": Color(1.0, 0.55, 0.1), "club": Color(1.0, 0.25, 0.8)}
 const POLICE_BLOCK := Vector2i(4, 2)
 const SAFE_BLOCK := Vector2i(2, 3)
 const HOSPITAL_BLOCK := Vector2i(1, 4)     # hospital de 3 andares com heliponto
@@ -1936,6 +2076,13 @@ func _construction(cx: float, cz: float, inner: float) -> void:
 # ---------------------------------------------------------------- galpões e contêineres
 func _warehouses(cx: float, cz: float, inner: float) -> void:
 	var h := inner * 0.5
+	if absf(cx) < 5.0 and club.is_empty():
+		# boate: gasta os mesmos 7 sorteios do galpão comum (o resto do mapa não muda)
+		rng.randf()
+		for k in 6:
+			rng.randi()
+		_club(cx, cz, inner)
+		return
 	if cx > 150.0 and not estates.has("garage"):
 		# galpão-garagem à venda: gasta os mesmos 7 sorteios do galpão comum (o resto do mapa não muda)
 		rng.randf()

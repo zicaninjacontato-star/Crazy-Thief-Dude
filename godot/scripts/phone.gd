@@ -239,6 +239,8 @@ func _take_photo() -> void:
 	var name := "%s/foto_%d.png" % [DIR, Time.get_unix_time_from_system() * 1000.0]
 	img.save_png(name)
 	main.audio.play("shutter", null, 0.0)
+	if main.collect:
+		main.collect.on_photo(main.cam)
 	if _shot_ui:
 		_shot_ui.visible = true
 		var fl := ColorRect.new()

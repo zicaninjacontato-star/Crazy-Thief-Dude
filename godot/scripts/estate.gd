@@ -14,6 +14,7 @@ const BIZ := {
 	"food": {"name": "Lanchonete", "price": 15000, "day": 550},
 	"shop24": {"name": "Loja 24h", "price": 22000, "day": 800},
 	"tuning": {"name": "Oficina do Tio", "price": 30000, "day": 1100},
+	"club": {"name": "Boate Neon", "price": 40000, "day": 1500},
 }
 const CAP_DAYS := 3.0
 

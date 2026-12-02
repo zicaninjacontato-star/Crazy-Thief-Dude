@@ -82,11 +82,11 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 ## 4. O que fazer com o dinheiro
 
 - ✅ **Imóveis à venda** (placa "VENDE-SE"): apartamento no terraço, casa de praia na ilha do sul, galpão-garagem para 6 carros. Cada um vira ponto de save, de começar o jogo e garagem. *(Lote 28a)*
-- ✅ **Negócios**: oficina do Tio, lanchonete e loja 24h *(Lote 28a)*; boate (falta, junto com "bar/boate com dança").
+- ✅ **Negócios**: oficina do Tio, lanchonete e loja 24h *(Lote 28a)* e boate *(Lote 28b)*.
   - Rendem **$ por dia de jogo**; o dinheiro é buscado no cofre do negócio.
   - **Eventos** de vez em quando: gangue ataca (defender) ou assalto (perseguir).
-- **Coleções**: tesouros das ilhotas, carros raros escondidos, fotos de lugares com o celular.
-- Outros lugares para entrar: bar/boate com dança, academia (força), quadra com mini-jogo, posto de gasolina, metrô/trem dentro da cidade.
+- ✅ **Coleções**: relíquias escondidas, carros raros escondidos, fotos de lugares com o celular *(Lote 28b)*.
+- Outros lugares para entrar: ✅ boate com dança *(Lote 28b)*; academia (força), quadra com mini-jogo, posto de gasolina, metrô/trem dentro da cidade.
 - Save com mais coisas do mundo: imóveis, negócios, progresso.
 
 ## 5. Parte técnica
