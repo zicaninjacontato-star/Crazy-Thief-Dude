@@ -1022,16 +1022,8 @@ func _sports(cx: float, cz: float, inner: float) -> void:
 	_box(Vector3(qx1 - qx0 - 4.0, 0.07, 0.12), Vector3(qcx, 0.25, (qz0 + qz1) * 0.5), M.plain(Color(1, 1, 1), 0.8), false)
 	_box(Vector3(4.9, 0.07, 5.8), Vector3(qcx, 0.255, qz1 - 3.0 - 2.9), M.plain(Color(0.6, 0.15, 0.1), 0.8), false)
 	_box(Vector3(3.6, 0.075, 0.1), Vector3(qcx, 0.26, qz1 - 3.0 - 5.8), M.plain(Color(1, 1, 1), 0.8), false)
-	# alambrado: tela semitransparente (dá para ver a quadra de fora)
-	var fence := M.plain(Color(0.25, 0.3, 0.28), 0.5, 0.6)
-	fence.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fence.albedo_color = Color(0.3, 0.36, 0.33, 0.35)
-	fence.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var fh := 3.2
-	_wall_x(qx0, qx1, qz0, 0.2, fh, [[qcx, 2.2]], fence, 0.08)
-	_wall_x(qx0, qx1, qz1, 0.2, fh, [], fence, 0.08)
-	_wall_z(qz0, qz1, qx0, 0.2, fh, [], fence, 0.08)
-	_wall_z(qz0, qz1, qx1, 0.2, fh, [], fence, 0.08)
+	# alambrado de ferro: postes, travessas e tela em losango (textura com furos, alpha scissor)
+	_court_fence(qx0, qx1, qz0, qz1, qcx)
 	# tabela no fundo (norte): poste, tabela, aro (colisão de verdade para a bola bater)
 	var board_z := qz1 - 1.2
 	var hoop := Vector3(qcx, 3.05, board_z - 0.4)
@@ -1106,66 +1098,209 @@ func _sports(cx: float, cz: float, inner: float) -> void:
 	sports = {"stations": stations, "hoop": hoop, "spot": Vector3(qcx, 0.3, hoop.z - 4.6), "court": Rect2(qx0, qz0, qx1 - qx0, qz1 - qz0),
 		"gym": Rect2(x0, z0, x1 - x0, z1 - z0), "gym_door": Vector3(x0 + 10.0, 0.3, z0 - 1.5), "desk": Vector3(x0 + 3.0, 0.3, z0 + 4.2), "court_door": Vector3(qcx, 0.3, qz0 - 1.5)}
 
-## TREM elevado logo ao sul da cidade: via a 14 m, pilares onde não há rua, 3 estações com elevador.
-## `rail` = {z, y, x0, x1, stations: [{x, ground, plat}]}
+static var _chain_mat: StandardMaterial3D
+static func chain_mat() -> StandardMaterial3D:
+	if _chain_mat != null:
+		return _chain_mat
+	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for i in 32:
+		# arame em losango: duas diagonais de 2 px
+		for w in 2:
+			img.set_pixel((i + w) % 32, i, Color(0.55, 0.57, 0.6, 1))
+			img.set_pixel((31 - i + w) % 32, i, Color(0.55, 0.57, 0.6, 1))
+	var tex := ImageTexture.create_from_image(img)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.alpha_scissor_threshold = 0.5
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.metallic = 0.6
+	m.roughness = 0.5
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(1.4, 1.4, 1.4)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	_chain_mat = m
+	return m
+
+func _court_fence(x0: float, x1: float, z0: float, z1: float, door_x: float) -> void:
+	var fh := 3.4
+	var pole := M.plain(Color(0.35, 0.37, 0.4), 0.4, 0.8)
+	var sides := [[Vector3(x0, 0, z0), Vector3(x1, 0, z0), true], [Vector3(x0, 0, z1), Vector3(x1, 0, z1), false],
+		[Vector3(x0, 0, z0), Vector3(x0, 0, z1), false], [Vector3(x1, 0, z0), Vector3(x1, 0, z1), false]]
+	for sd in sides:
+		var a: Vector3 = sd[0]
+		var b: Vector3 = sd[1]
+		var L: float = a.distance_to(b)
+		var dir: Vector3 = (b - a) / L
+		var n: int = int(ceil(L / 3.0))
+		for k in n + 1:
+			var p: Vector3 = a + dir * minf(k * 3.0, L)
+			_box(Vector3(0.09, fh, 0.09), p + Vector3(0, fh * 0.5 + 0.2, 0), pole, false)
+		for yy in [0.3, fh + 0.15]:
+			_box(Vector3(absf(b.x - a.x) + 0.06, 0.06, absf(b.z - a.z) + 0.06), (a + b) * 0.5 + Vector3(0, yy, 0), pole, false)
+		# tela: trechos (com portão de 2,4 m no meio da frente)
+		var gaps: Array = [[0.0, L]]
+		if sd[2]:
+			var gc: float = door_x - a.x
+			gaps = [[0.0, gc - 1.2], [gc + 1.2, L]]
+		for gp in gaps:
+			var l2: float = gp[1] - gp[0]
+			if l2 < 0.1:
+				continue
+			var c: Vector3 = a + dir * (gp[0] + l2 * 0.5) + Vector3(0, fh * 0.5 + 0.2, 0)
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(l2 if absf(dir.x) > 0.5 else 0.02, fh, l2 if absf(dir.z) > 0.5 else 0.02)
+			mi.mesh = bm
+			mi.material_override = chain_mat()
+			mi.position = c
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
+			var cs := CollisionShape3D.new()
+			var bx := BoxShape3D.new()
+			bx.size = Vector3(bm.size.x + 0.04, fh, bm.size.z + 0.04)
+			cs.shape = bx
+			cs.position = c
+			body.add_child(cs)
+
+## TREM elevado em ANEL sobre as ruas (x = ±160 e z = ±160, cantos arredondados): via a 14 m com
+## pilares no canteiro central (longe dos cruzamentos), 4 estações (Sul, Leste, Norte, Oeste) com
+## plataforma do lado de fora e torre de elevador na calçada.
+## `rail` = {path: [Vector3], cum: [float], len, y, stations: [{s, name, ground, plat, board}]}
 var rail := {}
-const RAIL_Z := -240.0
+const RAIL_R := 160.0
 const RAIL_Y := 14.0
+const RAIL_CR := 18.0         # raio das curvas dos cantos
+func _rail_path() -> Array:
+	var r := RAIL_R
+	var c := RAIL_CR
+	var pts: Array = []
+	# sentido horário visto de cima (+x leste, +z norte): sul (z=−r) indo para leste…
+	var corners := [[Vector2(r - c, -r + c), -PI * 0.5], [Vector2(r - c, r - c), 0.0], [Vector2(-r + c, r - c), PI * 0.5], [Vector2(-r + c, -r + c), PI]]
+	for k in 4:
+		var cc: Vector2 = corners[k][0]
+		var a0: float = corners[k][1]
+		for j in 7:
+			var a := a0 + PI * 0.5 * float(j) / 6.0
+			pts.append(Vector3(cc.x + cos(a) * c, 0, cc.y + sin(a) * c))
+	# retas em trechos de ~16 m (a mureta se abre só no trecho da estação)
+	var out: Array = []
+	for i in pts.size():
+		var a2: Vector3 = pts[i]
+		var b2: Vector3 = pts[(i + 1) % pts.size()]
+		out.append(a2)
+		var L := a2.distance_to(b2)
+		if L > 20.0:
+			var nseg := int(ceil(L / 16.0))
+			for k2 in range(1, nseg):
+				out.append(a2.lerp(b2, float(k2) / nseg))
+	return out
+
 func _rail() -> void:
 	var conc := M.concrete(Color(0.62, 0.62, 0.6))
-	var x0 := -236.0
-	var x1 := 236.0
-	var L := x1 - x0
-	var cxm := (x0 + x1) * 0.5
-	_box(Vector3(L, 0.8, 5.0), Vector3(cxm, RAIL_Y - 0.4, RAIL_Z), conc, true)
-	for sz in [-1.0, 1.0]:
-		_box(Vector3(L, 0.9, 0.25), Vector3(cxm, RAIL_Y + 0.45, RAIL_Z + sz * 2.38), conc, true)
-		_box(Vector3(L, 0.12, 0.12), Vector3(cxm, RAIL_Y + 0.06, RAIL_Z + sz * 0.72), M.plain(Color(0.45, 0.45, 0.48), 0.3, 0.9), false)
-	var x := x0 + 6.0
-	while x < x1:
-		var ok := absf(x - EXP_X) > 11.0 and absf(x - TUN_X) > 12.0
-		for r in extra_roads:
-			var a: Vector3 = r[0]
-			var b: Vector3 = r[1]
-			var cp := Geometry3D.get_closest_point_to_segment(Vector3(x, 0, RAIL_Z), Vector3(a.x, 0, a.z), Vector3(b.x, 0, b.z))
-			if cp.distance_to(Vector3(x, 0, RAIL_Z)) < float(r[2]) * 0.5 + 2.5:
-				ok = false
-		# ruas da grade que saem para o sul (x = ±32, ±96, ±160, ±224)
+	var steel := M.plain(Color(0.45, 0.45, 0.48), 0.3, 0.9)
+	var pts := _rail_path()
+	var n := pts.size()
+	var cum: Array = [0.0]
+	for i in n:
+		var a: Vector3 = pts[i]
+		var b: Vector3 = pts[(i + 1) % n]
+		var L: float = a.distance_to(b)
+		var mid := (a + b) * 0.5
+		var yaw := atan2(b.x - a.x, b.z - a.z)
+		var bs := Basis(Vector3.UP, yaw)
+		_boxr(Vector3(5.0, 0.8, L + 0.4), Transform3D(bs, mid + Vector3(0, RAIL_Y - 0.4, 0)), conc, true)
+		for sx in [-1.0, 1.0]:
+			# na estação a mureta do lado da plataforma (de fora do anel) fica aberta
+			var off: Vector3 = bs * Vector3(sx * 2.38, 0, 0)
+			var at_station := false
+			for sm in [Vector3(0, 0, -RAIL_R), Vector3(RAIL_R, 0, 0), Vector3(0, 0, RAIL_R), Vector3(-RAIL_R, 0, 0)]:
+				if mid.distance_to(sm) < 17.0 and off.dot(sm) > 0.0:
+					at_station = true
+			if at_station:
+				continue
+			_boxr(Vector3(0.25, 0.9, L + 0.4), Transform3D(bs, mid + off + Vector3(0, RAIL_Y + 0.45, 0)), conc, true)
+			_boxr(Vector3(0.12, 0.12, L + 0.2), Transform3D(bs, mid + bs * Vector3(sx * 0.72, 0, 0) + Vector3(0, RAIL_Y + 0.06, 0)), steel, false)
+		if i < n - 1:
+			cum.append(cum[-1] + L)
+		else:
+			cum.append(cum[-1] + L)
+	var total: float = cum[n]
+	# pilares no meio da rua, longe dos cruzamentos (ruas que cruzam a cada 64 m: ±32, ±96, ±160…)
+	var s := 8.0
+	while s < total:
+		var p := _rail_at(pts, cum, s)
+		var along: float = p.z if absf(absf(p.x) - RAIL_R) < 0.5 else p.x
+		var near_x := false
 		for gx in [-224.0, -160.0, -96.0, -32.0, 32.0, 96.0, 160.0, 224.0]:
-			if absf(x - gx) < 9.5:
-				ok = false
-		if ok:
-			_box(Vector3(1.6, RAIL_Y - 0.8, 1.6), Vector3(x, (RAIL_Y - 0.8) * 0.5, RAIL_Z), conc, true)
-		x += 18.0
+			if absf(along - gx) < 11.0:
+				near_x = true
+		var on_line: bool = absf(absf(p.x) - RAIL_R) < 0.5 or absf(absf(p.z) - RAIL_R) < 0.5
+		if on_line and not near_x and absf(p.x - EXP_X) > 9.0:
+			_box(Vector3(1.4, RAIL_Y - 0.8, 1.4), Vector3(p.x, (RAIL_Y - 0.8) * 0.5, p.z), conc, true)
+		s += 16.0
+	# estações no meio de cada lado (plataforma e elevador do lado de fora do anel)
 	var stations: Array = []
-	for sxp in [-190.0, 0.0, 190.0]:
-		var pz := RAIL_Z - 4.3          # plataforma ao sul da via
-		_box(Vector3(36.0, 0.5, 3.6), Vector3(sxp, RAIL_Y - 0.25, pz), M.concrete(Color(0.78, 0.78, 0.76)), true)
-		_box(Vector3(36.0, 0.06, 0.25), Vector3(sxp, RAIL_Y + 0.03, pz + 1.65), M.plain(Color(0.95, 0.8, 0.1), 0.6), false)
-		_box(Vector3(36.0, 1.1, 0.12), Vector3(sxp, RAIL_Y + 0.55, pz - 1.75), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
-		for k in 4:
-			_box(Vector3(0.2, 3.2, 0.2), Vector3(sxp - 15.0 + k * 10.0, RAIL_Y + 1.6, pz - 1.4), M.plain(Color(0.35, 0.35, 0.38), 0.4, 0.7), false)
-		_box(Vector3(36.0, 0.2, 4.2), Vector3(sxp, RAIL_Y + 3.25, pz), M.plain(Color(0.2, 0.45, 0.7), 0.5), false)
-		for k in 3:
-			_box(Vector3(1.6, 0.45, 0.45), Vector3(sxp - 8.0 + k * 8.0, RAIL_Y + 0.25, pz - 1.1), M.wood(), false)
-		# torre do elevador (do chão até a plataforma)
-		var tz := pz - 3.4
-		_box(Vector3(3.0, RAIL_Y + 3.2, 3.0), Vector3(sxp, (RAIL_Y + 3.2) * 0.5, tz), M.plain(Color(0.55, 0.58, 0.62), 0.4, 0.4), true)
-		_box(Vector3(1.4, 2.3, 0.06), Vector3(sxp, 1.35, tz - 1.53), M.plain(Color(0.6, 0.62, 0.66), 0.3, 0.8), false)
-		_box(Vector3(1.4, 2.3, 0.06), Vector3(sxp, RAIL_Y + 1.15, tz + 1.53), M.plain(Color(0.6, 0.62, 0.66), 0.3, 0.8), false)
+	var names := ["Sul", "Leste", "Norte", "Oeste"]
+	var mids := [Vector3(0, 0, -RAIL_R), Vector3(RAIL_R, 0, 0), Vector3(0, 0, RAIL_R), Vector3(-RAIL_R, 0, 0)]
+	for k in 4:
+		var m: Vector3 = mids[k]
+		var outn: Vector3 = m.normalized()
+		var along_dir := Vector3(-outn.z, 0, outn.x)
+		var bs2 := Basis(Vector3.UP, atan2(along_dir.x, along_dir.z))
+		var pc: Vector3 = m + outn * 4.3
+		_boxr(Vector3(3.6, 0.5, 34.0), Transform3D(bs2, pc + Vector3(0, RAIL_Y - 0.25, 0)), M.concrete(Color(0.78, 0.78, 0.76)), true)
+		_boxr(Vector3(0.25, 0.06, 34.0), Transform3D(bs2, pc - outn * 1.65 + Vector3(0, RAIL_Y + 0.03, 0)), M.plain(Color(0.95, 0.8, 0.1), 0.6), false)
+		_boxr(Vector3(0.12, 1.1, 34.0), Transform3D(bs2, pc + outn * 1.75 + Vector3(0, RAIL_Y + 0.55, 0)), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
+		_boxr(Vector3(4.2, 0.2, 34.0), Transform3D(bs2, pc + Vector3(0, RAIL_Y + 3.25, 0)), M.plain(Color(0.2, 0.45, 0.7), 0.5), false)
+		for j in 4:
+			_boxr(Vector3(0.2, 3.2, 0.2), Transform3D(bs2, pc + outn * 1.4 + along_dir * (-15.0 + j * 10.0) + Vector3(0, RAIL_Y + 1.6, 0)), M.plain(Color(0.35, 0.35, 0.38), 0.4, 0.7), false)
+		for j in 3:
+			_boxr(Vector3(0.45, 0.45, 1.6), Transform3D(bs2, pc + outn * 1.1 + along_dir * (-8.0 + j * 8.0) + Vector3(0, RAIL_Y + 0.25, 0)), M.wood(), false)
+		# torre do elevador na calçada
+		var tw: Vector3 = m + outn * 9.0 + along_dir * 14.0
+		_boxr(Vector3(3.0, RAIL_Y + 3.2, 3.0), Transform3D(bs2, tw + Vector3(0, (RAIL_Y + 3.2) * 0.5, 0)), M.plain(Color(0.55, 0.58, 0.62), 0.4, 0.4), true)
+		_boxr(Vector3(2.6, 0.4, 3.6), Transform3D(bs2, (tw + pc + along_dir * 14.0) * 0.5 + Vector3(0, RAIL_Y - 0.2, 0)), M.concrete(Color(0.78, 0.78, 0.76)), true)
 		var lb := Label3D.new()
-		lb.text = "ESTAÇÃO " + ["OESTE", "CENTRO", "LESTE"][stations.size()]
+		lb.text = "ESTAÇÃO " + names[k].to_upper()
 		lb.font_size = 64
 		lb.pixel_size = 0.009
 		lb.modulate = Color(0.3, 0.75, 1.0)
 		lb.outline_size = 10
 		lb.shaded = false
-		lb.double_sided = false
-		lb.rotation.y = PI
-		lb.position = Vector3(sxp, 3.2, tz - 1.6)
+		lb.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+		lb.position = tw + along_dir * 1.7 + Vector3(0, 3.4, 0)
 		add_child(lb)
-		stations.append({"x": sxp, "name": ["Oeste", "Centro", "Leste"][stations.size()], "ground": Vector3(sxp, 0.3, tz - 2.4), "plat": Vector3(sxp, RAIL_Y + 0.3, tz + 2.3), "board": Vector3(sxp, RAIL_Y + 0.3, pz + 0.9)})
-	rail = {"z": RAIL_Z, "y": RAIL_Y, "x0": x0 + 8.0, "x1": x1 - 8.0, "stations": stations}
+		var s_at := _rail_s_of(pts, cum, m)
+		stations.append({"s": s_at, "name": names[k], "ground": tw + along_dir * 2.4 + Vector3(0, 0.3, 0), "plat": m + outn * 5.6 + along_dir * 11.0 + Vector3(0, RAIL_Y + 0.3, 0),
+			"board": m + outn * 3.4 + Vector3(0, RAIL_Y + 0.3, 0), "out": outn})
+	rail = {"path": pts, "cum": cum, "len": total, "y": RAIL_Y, "stations": stations}
+
+## ponto do anel a uma distância s do início
+static func _rail_at(pts: Array, cum: Array, s: float) -> Vector3:
+	var n := pts.size()
+	var total: float = cum[n]
+	s = fposmod(s, total)
+	var i: int = clampi(cum.bsearch(s) - 1, 0, n - 1)      # busca binária (antes laço linear)
+	var a: Vector3 = pts[i]
+	var b: Vector3 = pts[(i + 1) % n]
+	var t: float = (s - cum[i]) / maxf(0.001, cum[i + 1] - cum[i])
+	return a.lerp(b, t)
+
+static func _rail_s_of(pts: Array, cum: Array, p: Vector3) -> float:
+	var best := 0.0
+	var bd := 1e9
+	var n := pts.size()
+	for i in n:
+		var a: Vector3 = pts[i]
+		var b: Vector3 = pts[(i + 1) % n]
+		var q := Geometry3D.get_closest_point_to_segment(p, a, b)
+		var d := q.distance_to(p)
+		if d < bd:
+			bd = d
+			best = cum[i] + a.distance_to(q)
+	return best
 
 const STORE_BLOCKS := {Vector2i(4, 4): "guns", Vector2i(2, 2): "cars", Vector2i(3, 4): "clothes", Vector2i(1, 3): "food", Vector2i(3, 2): "shop24", Vector2i(5, 4): "tuning", Vector2i(5, 2): "shop24b"}
 const STORE_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "ROUPAS", "food": "LANCHONETE", "shop24": "LOJA 24H", "shop24b": "LOJA 24H", "tuning": "OFICINA TUNING", "club": "BOATE NEON", "gas": "POSTO"}

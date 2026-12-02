@@ -6,7 +6,8 @@ static var _cache := {}
 ## distâncias de LOD (veículos/pessoas viram modelos simples longe); a qualidade gráfica muda isto
 static var lod_k := 1.0
 static func lod_vehicle() -> float:
-	return 38.0 * lod_k
+	# só vira caixa bem longe (antes 25–38 m: carro "lowpoly" logo ali na frente)
+	return 72.0 * lod_k
 static func lod_person() -> float:
 	return 22.0 * lod_k
 static var _facades: Array = []   # materiais de fachada (emissão das janelas à noite)

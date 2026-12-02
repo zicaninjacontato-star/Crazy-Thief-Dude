@@ -102,12 +102,12 @@ func action_at(p: Vector3) -> String:
 				return "rail_up"
 			if p.distance_to(s.plat) < 2.0:
 				return "rail_down"
-			if tr_at == i and absf(p.y - s.board.y) < 1.5 and Vector2(p.x - s.board.x, p.z - s.board.z).length() < 12.0 and absf(p.z - s.board.z) < 2.6:
+			if tr_at == i and absf(p.y - s.board.y) < 1.5 and Vector2(p.x - s.board.x, p.z - s.board.z).length() < 14.0:
 				return "rail_on"
 	return ""
 
 func label(act: String) -> String:
-	return {"gym": "TREINAR $10", "bb_start": "ARREMESSO $10", "bb_shoot": "ARREMESSAR", "rail_up": "SUBIR", "rail_down": "DESCER", "rail_on": "EMBARCAR $5", "rail_off": "DESCER"}.get(act, "")
+	return {"gym": "TREINAR $10", "bb_start": "ARREMESSAR", "bb_shoot": "ARREMESSAR", "rail_up": "SUBIR", "rail_down": "DESCER", "rail_on": "EMBARCAR $5", "rail_off": "DESCER"}.get(act, "")
 
 func hint(act: String) -> String:
 	match act:
@@ -116,7 +116,7 @@ func hint(act: String) -> String:
 			if st != null and st.kind == "tread":
 				return "Esteira · fôlego %d/100 (corre mais rápido)" % int(stamina)
 			return "%s · força %d/100 (soco mais forte)" % ["Saco de pancada" if st != null and st.kind == "bag" else "Halteres", int(strength)]
-		"bb_start": return "Quadra · 5 arremessos, $20 por cesta (5 de 5 = +$100)"
+		"bb_start": return "Quadra · 5 arremessos grátis, $20 por cesta (5 de 5 = +$100)"
 		"bb_shoot": return "Toque quando a barra estiver no verde"
 		"rail_up": return "Trem · elevador para a plataforma"
 		"rail_on": return "Trem parado na estação · passagem $5"
@@ -147,7 +147,7 @@ func _nearest_station(p: Vector3) -> Dictionary:
 	var best: Dictionary = {}
 	var bd := 1e9
 	for s in main.city.rail.stations:
-		var d: float = Vector2(s.x - p.x, s.ground.z - p.z).length()
+		var d: float = minf(p.distance_to(s.ground), p.distance_to(s.plat))
 		if d < bd:
 			bd = d
 			best = s
@@ -218,7 +218,34 @@ func on_explosion(pos: Vector3, radius: float) -> void:
 		if not p.dead and p.boom_t < 0.0 and (p.pos as Vector3).distance_to(pos) < radius + 1.5:
 			p.boom_t = rng.randf_range(0.2, 0.6)
 
+var _pc_t := 0.0
+## carro batendo na bomba também estoura (10×/s; só carros andando perto do posto)
+func _pump_cars(dt: float) -> void:
+	_pc_t -= dt
+	if _pc_t > 0.0 or pumps.is_empty():
+		return
+	_pc_t = 0.1
+	var gc: Vector3 = main.city.gas.get("canopy", Vector3.INF)
+	for c in main.cars:
+		if not is_instance_valid(c) or not (c is VehicleBody3D):
+			continue
+		var cpos: Vector3 = c.global_position
+		if absf(cpos.x - gc.x) > 18.0 or absf(cpos.z - gc.z) > 14.0:
+			continue
+		var spd: float = c.linear_velocity.length()
+		if spd < 4.0:
+			continue
+		var reach: float = maxf(c.body_size.x, c.body_size.z) * 0.5 + 0.5
+		for p in pumps:
+			if not p.dead and p.boom_t < 0.0 and Vector2(cpos.x - p.pos.x, cpos.z - p.pos.z).length() < reach:
+				p.hp -= spd * 9.0
+				if p.hp <= 0.0:
+					p.boom_t = 0.15
+				if c.has_method("take_damage"):
+					c.take_damage(spd * 1.5)
+
 func _pumps_tick(dt: float) -> void:
+	_pump_cars(dt)
 	for p in pumps:
 		if p.boom_t >= 0.0 and not p.dead:
 			p.boom_t -= dt
@@ -246,11 +273,6 @@ func _pumps_tick(dt: float) -> void:
 
 # ---------------------------------------------------------------- quadra de basquete
 func _start_bb() -> void:
-	if main.money < 10:
-		main._msg("O arremesso custa $10", true)
-		return
-	main.money -= 10
-	main.audio.play("cash")
 	var sp: Dictionary = main.city.sports
 	main.player.global_position = sp.spot
 	main.player.velocity = Vector3.ZERO
@@ -425,16 +447,15 @@ func _build_train() -> void:
 	for k in 3:
 		var car := AnimatableBody3D.new()
 		car.sync_to_physics = false
-		var cx := (k - 1) * 14.4
 		var cs := CollisionShape3D.new()
 		var bx := BoxShape3D.new()
-		bx.size = Vector3(14.0, 3.4, 3.0)
+		bx.size = Vector3(3.0, 3.4, 13.4)
 		cs.shape = bx
 		cs.position = Vector3(0, 2.0, 0)
 		car.add_child(cs)
-		for part in [[Vector3(14.0, 3.0, 3.0), Vector3(0, 2.0, 0), body], [Vector3(14.02, 0.35, 3.02), Vector3(0, 1.0, 0), stripe],
-				[Vector3(12.6, 1.0, 3.04), Vector3(0, 2.4, 0), win], [Vector3(13.6, 0.4, 2.6), Vector3(0, 0.45, 0), dark],
-				[Vector3(14.0, 0.3, 2.8), Vector3(0, 3.6, 0), M_plain(Color(0.7, 0.72, 0.75))]]:
+		for part in [[Vector3(3.0, 3.0, 13.4), Vector3(0, 2.0, 0), body], [Vector3(3.02, 0.35, 13.42), Vector3(0, 1.0, 0), stripe],
+				[Vector3(3.04, 1.0, 12.0), Vector3(0, 2.4, 0), win], [Vector3(2.6, 0.4, 13.0), Vector3(0, 0.45, 0), dark],
+				[Vector3(2.8, 0.3, 13.4), Vector3(0, 3.6, 0), M_plain(Color(0.7, 0.72, 0.75))]]:
 			var mi := MeshInstance3D.new()
 			var bm := BoxMesh.new()
 			bm.size = part[0]
@@ -442,31 +463,29 @@ func _build_train() -> void:
 			mi.position = part[1]
 			mi.material_override = part[2]
 			car.add_child(mi)
-		# portas (lado da plataforma, sul = −z)
-		for dk in 2:
-			var dm := MeshInstance3D.new()
-			var dbm := BoxMesh.new()
-			dbm.size = Vector3(1.3, 2.3, 0.06)
-			dm.mesh = dbm
-			dm.position = Vector3(-3.5 + dk * 7.0, 1.75, -1.52)
-			dm.material_override = M_plain(Color(0.5, 0.55, 0.6))
-			car.add_child(dm)
-		if k == 2 or k == 0:
+		for sx in [-1.0, 1.0]:
+			for dk in 2:
+				var dm := MeshInstance3D.new()
+				var dbm := BoxMesh.new()
+				dbm.size = Vector3(0.06, 2.3, 1.3)
+				dm.mesh = dbm
+				dm.position = Vector3(sx * 1.52, 1.75, -3.3 + dk * 6.6)
+				dm.material_override = M_plain(Color(0.5, 0.55, 0.6))
+				car.add_child(dm)
+		if k == 0:
 			var nose := MeshInstance3D.new()
 			var nb := BoxMesh.new()
-			nb.size = Vector3(1.2, 2.4, 2.8)
+			nb.size = Vector3(2.8, 2.4, 1.2)
 			nose.mesh = nb
-			nose.position = Vector3(7.4 * (1 if k == 2 else -1), 1.7, 0)
+			nose.position = Vector3(0, 1.7, 7.2)
 			nose.material_override = stripe
 			car.add_child(nose)
-		train_node.add_child(car)
-		car.position = Vector3(cx, 0, 0)
+		main.add_child(car)
 		_cars.append(car)
-	tr_x = rl.stations[1].x
-	tr_at = 1
+	tr_x = rl.stations[0].s
+	tr_at = 0
 	tr_stop = 6.0
-	tr_next = 2
-	tr_dir = 1.0
+	tr_next = 1
 	_place_train()
 
 static func M_plain(c: Color) -> StandardMaterial3D:
@@ -475,9 +494,25 @@ static func M_plain(c: Color) -> StandardMaterial3D:
 	m.roughness = 0.5
 	return m
 
+## posição e direção no anel (tr_x = distância percorrida)
+func _rail_pos(s: float) -> Vector3:
+	var rl: Dictionary = main.city.rail
+	return main.city._rail_at(rl.path, rl.cum, s)
+
 func _place_train() -> void:
 	var rl: Dictionary = main.city.rail
-	train_node.global_position = Vector3(tr_x, rl.y + 0.15, rl.z)
+	for k in _cars.size():
+		var s: float = tr_x - k * 13.8
+		var a := _rail_pos(s - 6.0)
+		var b := _rail_pos(s + 6.0)
+		var mid := (a + b) * 0.5
+		var fwd := (b - a)
+		fwd.y = 0
+		if fwd.length() < 0.01:
+			continue
+		var t := Transform3D(Basis.looking_at(-fwd.normalized(), Vector3.UP), mid + Vector3(0, rl.y + 0.15, 0))
+		_cars[k].global_transform = t
+	train_node.global_position = _rail_pos(tr_x) + Vector3(0, rl.y + 0.15, 0)
 
 func _train_move(dt: float) -> void:
 	var rl: Dictionary = main.city.rail
@@ -489,24 +524,23 @@ func _train_move(dt: float) -> void:
 			tr_at = -1
 		return
 	var st: Array = rl.stations
-	var goal: float = st[tr_next].x
-	var dist: float = (goal - tr_x) * tr_dir
+	var L: float = rl.len
+	var goal: float = st[tr_next].s
+	var dist: float = fposmod(goal - tr_x, L)
 	# acelera até 16 m/s e freia antes da estação (v² = 2·a·d)
 	var vmax := minf(16.0, sqrt(maxf(0.0, 2.0 * 1.6 * dist)) + 0.3)
 	tr_v = move_toward(tr_v, vmax, 2.2 * dt)
-	tr_x += tr_v * tr_dir * dt
-	if dist <= 0.3:
+	var step := tr_v * dt
+	if step >= dist or dist < 0.3:
 		tr_x = goal
 		tr_v = 0.0
 		tr_at = tr_next
 		tr_stop = 9.0
-		if tr_next == st.size() - 1:
-			tr_dir = -1.0
-		elif tr_next == 0:
-			tr_dir = 1.0
-		tr_next = clampi(tr_next + int(tr_dir), 0, st.size() - 1)
+		tr_next = (tr_next + 1) % st.size()
 		if riding:
 			main.hud.banner("ESTAÇÃO " + st[tr_at].name.to_upper(), Color(0.3, 0.75, 1.0), 2.0)
+	else:
+		tr_x = fposmod(tr_x + step, L)
 	_place_train()
 
 func _get_on() -> void:
@@ -538,9 +572,13 @@ func _get_off(i: int) -> void:
 
 func _ride_cam() -> void:
 	var cam: Camera3D = main.cam
-	var p := train_node.global_position
-	cam.global_position = p + Vector3(-tr_dir * 16.0, 6.5, -14.0)
-	cam.look_at(p + Vector3(tr_dir * 4.0, 2.0, 0))
+	var c0: Node3D = _cars[1]
+	var b := c0.global_transform.basis
+	var p := c0.global_position
+	# atrás e do lado de fora do anel, olhando a composição
+	var outv := Vector3(p.x, 0, p.z).normalized()
+	cam.global_position = p - b.z * 18.0 + outv * 12.0 + Vector3(0, 7.0, 0)
+	cam.look_at(p + b.z * 6.0 + Vector3(0, 2.0, 0))
 
 # ---------------------------------------------------------------- tick
 func tick(dt: float) -> void:
@@ -563,6 +601,6 @@ func blips() -> Array:
 	var rl: Dictionary = main.city.rail
 	for s in rl.get("stations", []):
 		out.append({"pos": s.ground, "col": Color(0.25, 0.6, 1.0), "icon": "train"})
-	if train_node:
-		out.append({"pos": train_node.global_position, "col": Color(0.4, 0.75, 1.0), "near": true})
+	if not _cars.is_empty():
+		out.append({"pos": _cars[0].global_position, "col": Color(0.4, 0.75, 1.0), "near": true})
 	return out

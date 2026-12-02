@@ -277,6 +277,7 @@ func tick(dt: float) -> void:
 	var flying: bool = pl.vehicle != null and pl.vehicle.kind in ["plane", "heli", "jet", "attack"] and pp.y > 6.0
 	var in_now: bool = inside(pp) and not flying
 	guards = guards.filter(func(g): return is_instance_valid(g))
+	_sleep_far(dt, pp)
 	match state:
 		"calm":
 			gate_want = 0.0
@@ -479,3 +480,22 @@ func reset() -> void:
 	gate_open = 0.0
 	gate_want = 0.0
 	spawn_staff()
+
+## OTIMIZAÇÃO (lote 30): longe (>{220 m}) e calmos, os guardas dormem (sem física nem IA)
+var _slp_t := 0.0
+func _sleep_far(dt: float, pp: Vector3) -> void:
+	_slp_t -= dt
+	if _slp_t > 0.0:
+		return
+	_slp_t = 0.5
+	var far: bool = state == "calm" and _rect_d(Rect2(X0, Z0, X1 - X0, Z1 - Z0), pp) > 160.0
+	for w in guards:
+		if not is_instance_valid(w) or w.down:
+			continue
+		var pm: int = Node.PROCESS_MODE_DISABLED if far else Node.PROCESS_MODE_INHERIT
+		if w.process_mode != pm:
+			w.process_mode = pm
+
+func _rect_d(r: Rect2, pp: Vector3) -> float:
+	var q := Vector2(clampf(pp.x, r.position.x, r.end.x), clampf(pp.z, r.position.y, r.end.y))
+	return q.distance_to(Vector2(pp.x, pp.z))

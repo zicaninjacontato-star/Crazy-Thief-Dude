@@ -293,14 +293,15 @@ func _make_lod() -> void:
 	lod_proxy.material_override = CarModel.vc_mat()
 	lod_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lod_proxy.visibility_range_begin = d
-	lod_proxy.visibility_range_end = 170.0 * M.lod_k
+	lod_proxy.visibility_range_begin_margin = 4.0       # histerese: não fica trocando na borda
+	lod_proxy.visibility_range_end = 220.0 * M.lod_k
 	model_root.add_child(lod_proxy)
 	# o detalhado só até a distância do LOD
 	for mi in model_root.find_children("*", "MeshInstance3D", true, false):
 		if mi == lod_proxy or mi.get_parent().get_parent() is Node3D and mi.get_parent().get_parent().has_method("set_far") or (mi.visibility_range_end > 0.0 and mi.visibility_range_end < d):
 			continue
 		mi.visibility_range_end = d
-		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_end_margin = 4.0
 	for w in wheels:
 		for n in w.get_children():
 			if n is MeshInstance3D:

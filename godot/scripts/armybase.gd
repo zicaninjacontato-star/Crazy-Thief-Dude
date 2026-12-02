@@ -90,6 +90,7 @@ func tick(dt: float) -> void:
 	var pp: Vector3 = pl.vehicle.global_position if pl.vehicle else pl.global_position
 	var in_now: bool = inside(pp)
 	soldiers = soldiers.filter(func(s): return is_instance_valid(s))
+	_sleep_far(dt, pp)
 	# qualquer pessoa morta lá dentro (civil, policial) também conta
 	if in_now and state != "hostile" and Time.get_ticks_msec() / 1000.0 - main.combat.last_shot_t < 0.3:
 		state = "hostile"
@@ -146,3 +147,22 @@ func _calm() -> void:
 		if is_instance_valid(s) and not s.down:
 			s.target = null
 			s.searching = false
+
+## OTIMIZAÇÃO (lote 30): longe (>{220 m}) e calmos, os guardas dormem (sem física nem IA)
+var _slp_t := 0.0
+func _sleep_far(dt: float, pp: Vector3) -> void:
+	_slp_t -= dt
+	if _slp_t > 0.0:
+		return
+	_slp_t = 0.5
+	var far: bool = state == "calm" and _rect_d(W2.BASE, pp) > 160.0
+	for w in soldiers:
+		if not is_instance_valid(w) or w.down:
+			continue
+		var pm: int = Node.PROCESS_MODE_DISABLED if far else Node.PROCESS_MODE_INHERIT
+		if w.process_mode != pm:
+			w.process_mode = pm
+
+func _rect_d(r: Rect2, pp: Vector3) -> float:
+	var q := Vector2(clampf(pp.x, r.position.x, r.end.x), clampf(pp.z, r.position.y, r.end.y))
+	return q.distance_to(Vector2(pp.x, pp.z))

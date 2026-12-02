@@ -363,7 +363,8 @@ func _set_prop(kind: String) -> void:
 		var bt := MeshInstance3D.new()
 		bt.mesh = bottle_mesh()
 		body.bones.foreR.add_child(bt)
-		bt.position = Vector3(0, -0.3, 0.07)
+		bt.position = Vector3(0, -0.33, 0.06)
+		bt.rotation.x = PI * 0.5      # em pé na mão (o antebraço aponta para baixo no osso)
 		_prop = bt
 		return
 	if kind == "drink":

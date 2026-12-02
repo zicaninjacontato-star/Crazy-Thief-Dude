@@ -16,6 +16,7 @@ var drunk := 0.0
 var _beat := 0.0
 var _bi := 0
 var rng := RandomNumberGenerator.new()
+var _pt := 0.0
 
 func setup(m: Node3D) -> void:
 	main = m
@@ -101,7 +102,8 @@ func _give_bottle() -> void:
 		bottle = MeshInstance3D.new()
 		bottle.mesh = Ped.bottle_mesh()
 		b.bones.foreR.add_child(bottle)
-		bottle.position = Vector3(0, -0.3, 0.07)
+		bottle.position = Vector3(0, -0.33, 0.06)
+		bottle.rotation.x = PI * 0.5      # em pé na mão (o antebraço aponta para baixo no osso)
 	bottle_t = 45.0
 	dancing = 0.0
 	b.arm_pose = "drink"
@@ -128,6 +130,11 @@ func tick(dt: float) -> void:
 	var pp: Vector3 = main.player.global_position
 	inside = in_rect(pp) and main.player.vehicle == null
 	var d: float = Vector2(pp.x - c.entry.x, pp.z - c.entry.z).length()
+	# luzes coloridas só existem com o jogador perto (economiza luz por pixel no resto do mapa)
+	var lon: bool = d < 90.0
+	if c.lights.size() > 0 and c.lights[0].visible != lon:
+		for li in c.lights:
+			li.visible = lon
 	# ritmo: piso e luzes trocam de cor a cada batida (só perto)
 	if d < 80.0:
 		_beat += dt
@@ -155,6 +162,10 @@ func tick(dt: float) -> void:
 	if drunk > 0.0:
 		drunk = maxf(0.0, drunk - dt)
 	# gente: aparece com o jogador perto, some longe (só quem está calmo)
+	_pt -= dt
+	if _pt > 0.0:
+		return
+	_pt = 0.5
 	people = people.filter(func(q): return is_instance_valid(q))
 	if people.is_empty() and d < 60.0:
 		_spawn()

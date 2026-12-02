@@ -32,10 +32,13 @@ var _wet_mats: Array = []      # [material, rugosidade original, cor original]
 var _wet_q := -1.0
 var _morning_done := -1
 # cobertura (tetos) em volta do jogador: grade COV_N×COV_N de COV_CELL m; altura do teto em R8
-const COV_N := 12
+const COV_N := 20
 const COV_CELL := 3.0
 const COV_H := 60.0
 var _cov_img: Image
+var _lp: AudioEffectLowPassFilter
+var _lp_on := false
+var _rain_bus := -1
 var _cov_tex: ImageTexture
 var _cov_org := Vector2.ZERO
 var _cov_base := 0.0
@@ -62,7 +65,7 @@ void fragment() {
 	vec2 uv = (wp.xz - org.xz) / (cell * n);
 	if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
 		float h = texture(cover, uv).r;
-		if (h > 0.0 && wp.y < org.y + h * hmax) { discard; }
+		if (wp.y < org.y + h * hmax) { discard; }
 	}
 	ALBEDO = vec3(0.75, 0.8, 0.9);
 	ALPHA = 0.32;
@@ -196,6 +199,7 @@ func _make_rain() -> void:
 	mat.set_shader_parameter("cover", _cov_tex)
 	mat.set_shader_parameter("cell", COV_CELL)
 	mat.set_shader_parameter("n", float(COV_N))
+	mat.set_shader_parameter("hmax", COV_TOP)
 	_rain_mat = mat
 	qm.material = mat
 	_rain_p.draw_pass_1 = qm
@@ -266,45 +270,90 @@ func _rain_tick(_dt: float) -> void:
 		w.loop_end = w.data.size() / 2
 		_rain_snd.stream = w
 		_rain_snd.volume_db = -60.0
+		# barramento próprio da chuva com passa-baixa (liga quando está debaixo de teto)
+		_rain_bus = AudioServer.bus_count
+		AudioServer.add_bus(_rain_bus)
+		AudioServer.set_bus_name(_rain_bus, "Chuva")
+		AudioServer.set_bus_send(_rain_bus, "Master")
+		_lp = AudioEffectLowPassFilter.new()
+		_lp.cutoff_hz = 700.0
+		AudioServer.add_bus_effect(_rain_bus, _lp, 0)
+		AudioServer.set_bus_effect_enabled(_rain_bus, 0, false)
+		_rain_snd.bus = "Chuva"
 		add_child(_rain_snd)
 		_rain_snd.play()
 	if _rain_snd:
-		var vol := rain * (0.35 if inside else 1.0) * (0.6 if main.player.vehicle else 1.0)
+		# dentro de um lugar (teto em cima: casa, loja, debaixo da ponte) ou no carro: abafado
+		var under: bool = inside or main.interior != "" or covered()
+		var muffle: bool = under or main.player.vehicle != null
+		var vol := rain * (0.45 if under else 1.0) * (0.75 if main.player.vehicle else 1.0)
 		_rain_snd.volume_db = linear_to_db(maxf(0.0005, vol * 0.7))
+		if _lp != null and _lp_on != muffle:
+			_lp_on = muffle
+			AudioServer.set_bus_effect_enabled(_rain_bus, 0, muffle)
 
-## varre a grade de cobertura aos poucos (24 raios por quadro): de cada célula, um raio para cima
-## a partir da altura do jogador; achou teto = guarda a altura (as gotas abaixo dela somem)
+## grade de cobertura em volta da CÂMERA (é onde a chuva cai), fixa no mundo em células de 3 m:
+## de cada célula sai um raio para cima a partir do nível do jogador (ou do carro); a altura do teto
+## fica guardada num cache (o mundo é estático), então andar só gasta raio em célula nova.
+## Antes: grade centrada no nó do jogador — que fica parado onde você entrou no carro — e menor
+## que a área da chuva (debaixo da via expressa continuava chovendo).
+var _cov_cache := {}
+const COV_BASE := -15.0
+const COV_TOP := 140.0
+func _ref_pos() -> Vector3:
+	var v = main.player.vehicle
+	return v.global_position if v != null else main.player.global_position
+
+## altura da superfície mais alta da célula (raio de cima para baixo; o mundo é estático = cache)
+func _top_at(key: Vector2i, space: PhysicsDirectSpaceState3D, q: PhysicsRayQueryParameters3D) -> float:
+	var x := (key.x + 0.5) * COV_CELL
+	var z := (key.y + 0.5) * COV_CELL
+	q.from = Vector3(x, COV_BASE + COV_TOP, z)
+	q.to = Vector3(x, COV_BASE, z)
+	q.exclude = []
+	# só conta o que é fixo (prédio, ponte, laje); carro/pessoa no caminho = atravessa
+	for k in 4:
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			return COV_BASE
+		if hit.collider is StaticBody3D:
+			return hit.position.y
+		q.exclude = q.exclude + [hit.rid]
+	return COV_BASE
+
 func _cover_tick() -> void:
-	var pp: Vector3 = main.player.global_position
-	if _cov_i == 0:
-		_cov_next_org = Vector2(floorf(pp.x / COV_CELL) * COV_CELL, floorf(pp.z / COV_CELL) * COV_CELL) - Vector2.ONE * COV_CELL * COV_N * 0.5
-		_cov_next_base = pp.y - 4.0
-		_cov_new.resize(COV_N * COV_N)
+	var cp: Vector3 = main.cam.global_position
+	var org := Vector2(floorf(cp.x / COV_CELL) * COV_CELL, floorf(cp.z / COV_CELL) * COV_CELL) - Vector2.ONE * COV_CELL * COV_N * 0.5
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsRayQueryParameters3D.new()
-	q.collision_mask = 1
-	var cnt := 0
-	while cnt < 10 and _cov_i < COV_N * COV_N:          # otimização: 10 raios por quadro (grade completa em ~0,5 s)
-		var cx := _cov_i % COV_N
-		var cz := _cov_i / COV_N
-		var x := _cov_next_org.x + (cx + 0.5) * COV_CELL
-		var z := _cov_next_org.y + (cz + 0.5) * COV_CELL
-		q.from = Vector3(x, pp.y + 1.2, z)
-		q.to = Vector3(x, pp.y + 45.0, z)
-		var hit := space.intersect_ray(q)
-		_cov_new[_cov_i] = 0.0
-		if not hit.is_empty():
-			_cov_new[_cov_i] = clampf((hit.position.y - _cov_next_base) / COV_H, 0.02, 1.0)
-		_cov_i += 1
-		cnt += 1
-	if _cov_i >= COV_N * COV_N:
-		_cov_i = 0
-		for i in COV_N * COV_N:
-			_cov_img.set_pixel(i % COV_N, i / COV_N, Color(_cov_new[i], 0, 0))
-		_cov_tex.update(_cov_img)
-		_cov_org = _cov_next_org
-		_cov_base = _cov_next_base
-		_rain_mat.set_shader_parameter("org", Vector3(_cov_org.x, _cov_base, _cov_org.y))
+	q.collision_mask = 1           # só o mundo (carros e gente ficam em outras camadas ou não contam)
+	var rays := 0
+	var changed: bool = org != _cov_org
+	var k0 := Vector2i(int(floorf(org.x / COV_CELL)), int(floorf(org.y / COV_CELL)))
+	for i in COV_N * COV_N:
+		var key := k0 + Vector2i(i % COV_N, i / COV_N)
+		if not _cov_cache.has(key):
+			if rays >= 28:
+				continue
+			rays += 1
+			_cov_cache[key] = _top_at(key, space, q)
+			changed = true
+	if _cov_cache.size() > 40000:
+		_cov_cache.clear()
+	if not changed:
+		return
+	for i in COV_N * COV_N:
+		var hy: float = _cov_cache.get(k0 + Vector2i(i % COV_N, i / COV_N), COV_BASE)
+		_cov_img.set_pixel(i % COV_N, i / COV_N, Color(clampf((hy - COV_BASE) / COV_TOP, 0.0, 1.0), 0, 0))
+	_cov_tex.update(_cov_img)
+	_cov_org = org
+	_rain_mat.set_shader_parameter("org", Vector3(org.x, COV_BASE, org.y))
+
+## está debaixo de algum teto (ponte, marquise, loja)? — usa o cache da grade
+func covered() -> bool:
+	var rp: Vector3 = _ref_pos()
+	var hy: float = _cov_cache.get(Vector2i(int(floorf(rp.x / COV_CELL)), int(floorf(rp.z / COV_CELL))), COV_BASE)
+	return hy > rp.y + 2.2
 
 ## festa no terraço: com chuva todo mundo vai embora (some); parou de chover, a festa volta
 ## (só quando o jogador não está em cima de um dos terraços, para ninguém "aparecer" na frente dele)

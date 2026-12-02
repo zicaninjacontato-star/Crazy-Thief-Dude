@@ -3422,7 +3422,7 @@ func _test9(v: String) -> void:
 			var vv: float = player.vehicle.linear_velocity.length()
 			player.vehicle.throttle = 0.6 if vv < 11.0 else 0.0
 			player.vehicle.steer_in = 0.0
-		var st4 := ["base", "-dogs", "-weather", "-voices", "-music", "-daynight", "-hud", "-islets_airport_base", "-incidents_gangs", "-police", "-peds", "-traffic", "-humanoids", "-cars"]
+		var st4 := ["base", "-places_estate_club_collect", "-dogs", "-weather", "-voices", "-music", "-daynight", "-hud", "-islets_airport_base", "-incidents_gangs", "-police", "-peds", "-traffic", "-humanoids", "-cars"]
 		var w4 := 120
 		var i4: int = (frames - 200) / w4
 		if frames >= 200 and i4 < st4.size():
@@ -3441,6 +3441,8 @@ func _test9(v: String) -> void:
 				var nx2: String = st4[i4 + 1] if i4 + 1 < st4.size() else ""
 				var off := func(n): if n != null and is_instance_valid(n): n.process_mode = Node.PROCESS_MODE_DISABLED
 				match nx2:
+					"-places_estate_club_collect":
+						off.call(places); off.call(estate); off.call(club_sys); off.call(collect)
 					"-dogs": off.call(dogs)
 					"-weather": off.call(weather)
 					"-voices": off.call(voices)

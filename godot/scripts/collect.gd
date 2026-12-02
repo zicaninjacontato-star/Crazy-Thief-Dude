@@ -174,14 +174,18 @@ func spawn_cars() -> void:
 		car.unlocked = false
 		c.node = car
 
+var _near: Array = []
+var _near_t := 0.0
 func tick(dt: float) -> void:
 	_t += dt
 	var pp: Vector3 = main.player.global_position
-	for r in relics:
+	# otimização: só as relíquias perto (lista refeita 4×/s) giram e são testadas
+	_near_t -= dt
+	if _near_t <= 0.0:
+		_near_t = 0.25
+		_near = relics.filter(func(r): return not r.got and r.node != null and Vector2(r.pos.x - pp.x, r.pos.z - pp.z).length() < 140.0)
+	for r in _near:
 		if r.got or r.node == null:
-			continue
-		var d2: float = Vector2(r.pos.x - pp.x, r.pos.z - pp.z).length()
-		if d2 > 140.0:
 			continue
 		# altura pelo chão de verdade quando chega perto (o raio não enxerga o mundo no carregamento)
 		if not r.y_ok:
