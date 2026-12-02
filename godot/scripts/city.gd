@@ -369,14 +369,18 @@ func _building(lot: Rect2, downtown: float) -> void:
 	_box(Vector3(w - 0.3, 0.2, d - 0.3), Vector3(c.x, top + 0.95, c.y), M.concrete(Color(0.3, 0.3, 0.31)), true)
 	# alguns prédios médios têm festa no terraço (piscina, churrasco, gente conversando)
 	var party: bool = rooftops.size() < 4 and w >= 15.0 and d >= 15.0 and floors >= 4 and floors <= 14 and _party_rng.randf() < 0.3
+	# cobertura à venda (Lote 28): o 1º prédio médio do centro sem festa (não gasta sorteio)
+	var pent: bool = not party and not estates.has("pent") and w >= 15.0 and d >= 15.0 and floors >= 6 and floors <= 16 and absf(c.x) < 110.0 and absf(c.y) < 110.0
 	# equipamentos no telhado (o sorteio acontece sempre, para não mudar o resto do mapa)
 	for k in rng.randi_range(1, 4):
 		var p := Vector3(c.x + rng.randf_range(-w * 0.3, w * 0.3), top + 1.6, c.y + rng.randf_range(-d * 0.3, d * 0.3))
 		var esz := Vector3(rng.randf_range(1.5, 3.0), 1.2, rng.randf_range(1.5, 2.5))
-		if not party:
+		if not party and not pent:
 			_box(esz, p, M.plain(Color(0.6, 0.62, 0.63), 0.4, 0.6), true)
 	if party:
 		_roof_party(c, w, d, top + 1.05)
+	if pent:
+		_penthouse(c, w, d, top + 1.05)
 
 var rooftops: Array = []     # festas nos terraços: {top, entry, exit, people, pool, grill}
 var _party_rng := RandomNumberGenerator.new()
@@ -473,6 +477,221 @@ func _roof_party(c: Vector2, w: float, d: float, fy: float) -> void:
 	rooftops.append({"top": Vector3(c.x, fy, c.y), "entry": entry, "exit": ex, "people": ppl, "pool": pc + Vector3(0, 0.46, 0), "fee": 50,
 		"rect": Rect2(c.x - w * 0.5, c.y - d * 0.5, w, d), "pool_size": Vector2(pw, pd)})
 
+# ---------------------------------------------------------------- imóveis à venda (Lote 28)
+## estates[id] = {name, price, door (onde aparece COMPRAR/ENTRAR na rua), sign (placa VENDE-SE), sign_yaw,
+## bed (DORMIR = salvar), spawn (renascer/carregar), garage: [[posição, yaw], ...], up/down (cobertura)}
+var estates := {}
+
+## cobertura: suíte de vidro no terraço com cama, sala, jacuzzi e deque; portaria na rua (elevador)
+func _penthouse(c: Vector2, w: float, d: float, fy: float) -> void:
+	var bi := roundi(c.x / CELL + (N - 1) * 0.5)
+	var bj := roundi(c.y / CELL + (N - 1) * 0.5)
+	var rel := c - Vector2(_center(bi), _center(bj))
+	var sd := Vector2(0, 1)
+	if absf(rel.x) > absf(rel.y) + 1.0:
+		sd = Vector2(signf(rel.x), 0)
+	elif absf(rel.y) > 1.0:
+		sd = Vector2(0, signf(rel.y))
+	var a := atan2(sd.x, sd.y)
+	var W: float = w if sd.y != 0.0 else d      # largura ao longo da fachada (x local)
+	var D: float = d if sd.y != 0.0 else w      # profundidade (z local, +z = rua)
+	var base := Transform3D(Basis(Vector3.UP, a), Vector3(c.x, fy, c.y))
+	var gbase := Transform3D(Basis(Vector3.UP, a), Vector3(c.x, 0.0, c.y))
+	# portaria no térreo (porta escura + placa)
+	_lb(gbase, Vector3(2.4, 2.6, 0.15), Vector3(0, 1.45, D * 0.5 + 0.08), M.plain(Color(0.08, 0.08, 0.1), 0.3), false)
+	_lb(gbase, Vector3(3.2, 0.12, 1.4), Vector3(0, 2.9, D * 0.5 + 0.7), M.plain(Color(0.85, 0.75, 0.45), 0.4, 0.6), false)
+	# deque e suíte de vidro
+	var deck := M.wood()
+	_lb(base, Vector3(W - 1.2, 0.08, D - 1.2), Vector3(0, 0.04, 0), deck, false)
+	var sw := minf(W - 2.4, 14.0)
+	var sz0 := -D * 0.5 + 1.0
+	var sz1 := sz0 + 7.0
+	var gl := M.plain(Color(0.55, 0.72, 0.82), 0.05, 0.3)
+	gl.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gl.albedo_color = Color(0.55, 0.72, 0.82, 0.25)
+	var frame := M.plain(Color(0.12, 0.12, 0.13), 0.4, 0.6)
+	var H := 3.0
+	_lb(base, Vector3(sw, H, 0.2), Vector3(0, H * 0.5, sz0), M.plain(Color(0.92, 0.9, 0.86), 0.8), true)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(0.1, H, 7.0), Vector3(sx * sw * 0.5, H * 0.5, (sz0 + sz1) * 0.5), gl, true)
+		_lb(base, Vector3(0.18, H, 0.18), Vector3(sx * sw * 0.5, H * 0.5, sz1), frame, true)
+		# frente de vidro com porta de 1,6 m no meio
+		var segw := sw * 0.5 - 0.8
+		_lb(base, Vector3(segw, H, 0.1), Vector3(sx * (0.8 + segw * 0.5), H * 0.5, sz1), gl, true)
+		_lb(base, Vector3(0.12, H, 0.12), Vector3(sx * 0.86, H * 0.5, sz1), frame, false)
+	_lb(base, Vector3(1.6, H - 2.35, 0.1), Vector3(0, 2.35 + (H - 2.35) * 0.5, sz1), frame, true)
+	_lb(base, Vector3(sw + 0.6, 0.25, 7.6), Vector3(0, H + 0.12, (sz0 + sz1) * 0.5), M.plain(Color(0.95, 0.95, 0.95), 0.7), true)
+	_lb(base, Vector3(sw - 0.4, 0.04, 6.6), Vector3(0, 0.1, (sz0 + sz1) * 0.5), M.plain(Color(0.78, 0.7, 0.6), 0.35), false)
+	# cama de casal, criado-mudo, sofá, TV, tapete, planta
+	var bx := -sw * 0.5 + 2.2
+	var bz := sz0 + 1.5
+	_lb(base, Vector3(2.0, 0.45, 2.3), Vector3(bx, 0.33, bz), M.wood(), true)
+	_lb(base, Vector3(1.9, 0.2, 2.2), Vector3(bx, 0.65, bz), M.plain(Color(0.95, 0.95, 0.97), 0.9), false)
+	_lb(base, Vector3(1.9, 0.22, 1.2), Vector3(bx, 0.72, bz + 0.45), M.plain(Color(0.15, 0.2, 0.35), 0.9), false)
+	_lb(base, Vector3(1.9, 1.1, 0.12), Vector3(bx, 0.65, sz0 + 0.2), M.plain(Color(0.25, 0.18, 0.12), 0.6), false)
+	_lb(base, Vector3(0.5, 0.5, 0.5), Vector3(bx + 1.4, 0.3, sz0 + 0.5), M.wood(), false)
+	_lb(base, Vector3(0.25, 0.05, 0.25), Vector3(bx + 1.4, 0.58, sz0 + 0.5), M.emissive(Color(1.0, 0.85, 0.6), 2.0), false)
+	var sx2 := sw * 0.5 - 2.6
+	_lb(base, Vector3(2.6, 0.45, 0.9), Vector3(sx2, 0.3, sz0 + 4.0), M.plain(Color(0.25, 0.25, 0.28), 0.8), true)
+	_lb(base, Vector3(2.6, 0.5, 0.2), Vector3(sx2, 0.7, sz0 + 4.45), M.plain(Color(0.25, 0.25, 0.28), 0.8), false)
+	_lb(base, Vector3(2.0, 1.1, 0.06), Vector3(sx2, 1.6, sz0 + 0.18), M.plain(Color(0.02, 0.02, 0.03), 0.2, 0.4), false)
+	_lb(base, Vector3(1.8, 0.02, 1.4), Vector3(sx2, 0.13, sz0 + 2.3), M.plain(Color(0.6, 0.25, 0.2), 0.95), false)
+	_lb(base, Vector3(0.5, 1.2, 0.5), Vector3(sw * 0.5 - 0.6, 0.6, sz1 - 0.6), M.plain(Color(0.2, 0.5, 0.22), 0.9), false)
+	var li := OmniLight3D.new()
+	li.omni_range = 9.0
+	li.light_energy = 0.6
+	li.light_color = Color(1.0, 0.85, 0.7)
+	li.position = base * Vector3(0, H - 0.4, (sz0 + sz1) * 0.5)
+	add_child(li)
+	# jacuzzi e espreguiçadeiras no deque, vasos na borda
+	var jz := Vector3(-W * 0.22, 0, sz1 + 3.0)
+	_lb(base, Vector3(2.6, 0.6, 2.6), jz + Vector3(0, 0.3, 0), M.concrete(Color(0.9, 0.9, 0.88)), true)
+	var wt := MeshInstance3D.new()
+	var wm := PlaneMesh.new()
+	wm.size = Vector2(2.1, 2.1)
+	wt.mesh = wm
+	wt.material_override = M.water()
+	wt.transform = base * Transform3D(Basis(), jz + Vector3(0, 0.62, 0))
+	add_child(wt)
+	for k in 2:
+		_lb(base, Vector3(0.7, 0.3, 1.8), Vector3(W * 0.1 + k * 1.2, 0.25, sz1 + 3.0), M.plain([Color(0.95, 0.95, 0.95), Color(0.1, 0.1, 0.12)][k], 0.6), false)
+	for k in 4:
+		_lb(base, Vector3(0.6, 0.9, 0.6), Vector3((k - 1.5) * W * 0.28, 0.45, D * 0.5 - 1.2), M.plain(Color(0.2, 0.45, 0.2), 0.9), false)
+	# casinha do elevador no terraço (porta para descer)
+	var ex := Vector3(W * 0.5 - 2.2, 0, D * 0.5 - 2.8)
+	_lb(base, Vector3(2.0, 2.6, 2.0), ex + Vector3(0, 1.3, -1.6), M.concrete(Color(0.5, 0.5, 0.52)), true)
+	_lb(base, Vector3(1.1, 2.1, 0.06), ex + Vector3(0, 1.05, -0.58), M.plain(Color(0.6, 0.62, 0.66), 0.3, 0.8), false)
+	# vagas na rua em frente (2 carros), paralelas à calçada
+	var gar: Array = []
+	for k in 2:
+		gar.append([gbase * Vector3(-3.5 + k * 7.0, 0.7, D * 0.5 + 4.6), a + PI * 0.5])
+	estates["pent"] = {"name": "Cobertura", "price": 45000, "door": gbase * Vector3(0, 0.3, D * 0.5 + 1.0), "sign": gbase * Vector3(-2.4, 2.2, D * 0.5 + 0.25), "sign_yaw": a,
+		"bed": base * Vector3(bx + 1.3, 0.1, bz), "spawn": base * Vector3(0, 0.3, sz1 - 1.5), "up": base * Vector3(ex.x, 0.3, ex.z), "down": base * Vector3(ex.x, 0.3, ex.z),
+		"garage": gar, "icon": "home"}
+
+## casa de praia (ilha do sul): sala com janelão para o mar, quarto, varanda e garagem coberta
+func _beach_house(base: Transform3D) -> void:
+	var wallm := M.plain(Color(0.96, 0.94, 0.88), 0.85)
+	var trim := M.plain(Color(0.2, 0.55, 0.7), 0.7)
+	var gl := M.plain(Color(0.55, 0.72, 0.82), 0.05, 0.3)
+	gl.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gl.albedo_color = Color(0.55, 0.72, 0.82, 0.25)
+	var H := 3.2
+	var x0 := -7.0
+	var x1 := 3.5
+	var z0 := -6.5
+	var z1 := 2.0        # frente (rua)
+	_lb(base, Vector3(x1 - x0, 0.25, z1 - z0), Vector3((x0 + x1) * 0.5, 0.12, (z0 + z1) * 0.5), M.wood(), true)
+	_lb(base, Vector3(x1 - x0, H, 0.2), Vector3((x0 + x1) * 0.5, H * 0.5 + 0.2, z0), wallm, true)
+	_lb(base, Vector3(0.2, H, z1 - z0), Vector3(x0, H * 0.5 + 0.2, (z0 + z1) * 0.5), wallm, true)
+	_lb(base, Vector3(0.2, H, z1 - z0), Vector3(x1, H * 0.5 + 0.2, (z0 + z1) * 0.5), wallm, true)
+	# frente: porta (x −4,5, 1,3 m), parede e janelão de vidro
+	_lb(base, Vector3(1.2, H, 0.2), Vector3(x0 + 0.6, H * 0.5 + 0.2, z1), wallm, true)
+	_lb(base, Vector3(1.3, H - 2.35, 0.2), Vector3(-4.55, 2.55 + (H - 2.35) * 0.5, z1), wallm, true)
+	_lb(base, Vector3(1.2, H, 0.2), Vector3(-3.3, H * 0.5 + 0.2, z1), wallm, true)
+	_lb(base, Vector3(x1 - (-2.7), H - 0.6, 0.08), Vector3((x1 - 2.7) * 0.5, H * 0.5 + 0.2, z1), gl, true)
+	_lb(base, Vector3(x1 - (-2.7), 0.3, 0.22), Vector3((x1 - 2.7) * 0.5, H + 0.05, z1), trim, false)
+	# parede interna (quarto no fundo à esquerda) com porta
+	_lb(base, Vector3(2.2, H, 0.15), Vector3(x0 + 1.1, H * 0.5 + 0.2, -2.6), wallm, true)
+	_lb(base, Vector3(2.2, H, 0.15), Vector3(-1.6, H * 0.5 + 0.2, -2.6), wallm, true)
+	_lb(base, Vector3(0.15, H, 3.9), Vector3(-0.5, H * 0.5 + 0.2, -4.55), wallm, true)
+	# telhado plano com beiral e deque em cima
+	_lb(base, Vector3(x1 - x0 + 1.2, 0.25, z1 - z0 + 3.2), Vector3((x0 + x1) * 0.5, H + 0.32, (z0 + z1) * 0.5 + 1.0), M.plain(Color(0.9, 0.9, 0.88), 0.8), true)
+	_lb(base, Vector3(x1 - x0 + 1.25, 0.35, 0.1), Vector3((x0 + x1) * 0.5, H + 0.32, z1 + 2.6), trim, false)
+	# varanda (deque na frente) com 2 cadeiras e rede
+	_lb(base, Vector3(x1 - x0, 0.2, 2.6), Vector3((x0 + x1) * 0.5, 0.1, z1 + 1.3), M.wood(), true)
+	for px in [x0 + 0.2, x1 - 0.2, -3.0]:
+		_lb(base, Vector3(0.15, H, 0.15), Vector3(px, H * 0.5 + 0.2, z1 + 2.5), M.wood(), true)
+	_lb(base, Vector3(0.6, 0.4, 0.6), Vector3(0.0, 0.4, z1 + 1.4), M.plain(Color(0.95, 0.5, 0.15), 0.8), false)
+	_lb(base, Vector3(0.6, 0.4, 0.6), Vector3(1.6, 0.4, z1 + 1.4), M.plain(Color(0.2, 0.55, 0.7), 0.8), false)
+	# dentro: cama, sofá, mesa, cozinha americana, tapete, luz
+	var bed := Vector3(-5.6, 0.25, -5.0)
+	_lb(base, Vector3(2.0, 0.4, 2.2), bed + Vector3(0, 0.2, 0), M.wood(), true)
+	_lb(base, Vector3(1.9, 0.18, 2.1), bed + Vector3(0, 0.48, 0), M.plain(Color(0.95, 0.95, 0.97), 0.9), false)
+	_lb(base, Vector3(1.9, 0.2, 1.0), bed + Vector3(0, 0.55, 0.5), M.plain(Color(0.2, 0.55, 0.7), 0.9), false)
+	_lb(base, Vector3(2.4, 0.45, 0.9), Vector3(0.8, 0.45, -1.2), M.plain(Color(0.85, 0.8, 0.7), 0.85), true)
+	_lb(base, Vector3(2.4, 0.5, 0.2), Vector3(0.8, 0.85, -1.6), M.plain(Color(0.85, 0.8, 0.7), 0.85), false)
+	_lb(base, Vector3(1.2, 0.05, 0.7), Vector3(0.8, 0.62, 0.2), M.wood(), false)
+	_lb(base, Vector3(3.0, 0.95, 0.7), Vector3(1.8, 0.7, -5.9), M.plain(Color(0.9, 0.9, 0.92), 0.4), true)
+	_lb(base, Vector3(3.0, 0.05, 0.75), Vector3(1.8, 1.2, -5.9), M.plain(Color(0.25, 0.25, 0.27), 0.3), false)
+	_lb(base, Vector3(2.2, 0.02, 1.6), Vector3(0.8, 0.26, -0.3), M.plain(Color(0.85, 0.65, 0.35), 0.95), false)
+	var li := OmniLight3D.new()
+	li.omni_range = 8.0
+	li.light_energy = 0.5
+	li.light_color = Color(1.0, 0.85, 0.7)
+	li.position = base * Vector3(-2.0, H - 0.3, -2.0)
+	add_child(li)
+	# garagem coberta ao lado (2 vagas em fila)
+	var gx := 6.6
+	for pz in [-6.0, 2.6]:
+		for px in [gx - 1.9, gx + 1.9]:
+			_lb(base, Vector3(0.15, 2.7, 0.15), Vector3(px, 1.35, pz), M.wood(), true)
+	_lb(base, Vector3(4.4, 0.15, 9.4), Vector3(gx, 2.75, -1.7), trim, true)
+	_lb(base, Vector3(3.8, 0.04, 9.0), Vector3(gx, 0.05, -1.7), M.concrete(Color(0.7, 0.7, 0.68)), false)
+	var gar := [[base * Vector3(gx, 0.7, 0.4), base.basis.get_euler().y], [base * Vector3(gx, 0.7, -4.2), base.basis.get_euler().y]]
+	map_houses.append(PackedVector2Array([Vector2((base * Vector3(x0, 0, z0)).x, (base * Vector3(x0, 0, z0)).z), Vector2((base * Vector3(x1, 0, z0)).x, (base * Vector3(x1, 0, z0)).z), Vector2((base * Vector3(x1, 0, z1)).x, (base * Vector3(x1, 0, z1)).z), Vector2((base * Vector3(x0, 0, z1)).x, (base * Vector3(x0, 0, z1)).z)]))
+	estates["beach"] = {"name": "Casa de praia", "price": 28000, "door": base * Vector3(-4.55, 0.3, z1 + 1.6), "sign": base * Vector3(-1.5, 1.4, z1 + 2.62), "sign_yaw": base.basis.get_euler().y,
+		"bed": base * Vector3(-4.3, 0.3, -5.0), "spawn": base * Vector3(-3.0, 0.4, -1.0), "garage": gar, "icon": "home"}
+
+## galpão-garagem: barracão aberto na frente com 6 vagas pintadas e escritório com cama de campanha
+func _garage_lot(cx: float, cz: float, inner: float) -> void:
+	var h := inner * 0.5
+	_box(Vector3(inner, 0.06, inner), Vector3(cx, 0.18, cz), M.concrete(Color(0.45, 0.45, 0.46)), false)
+	var W := inner - 6.0
+	var D := h - 1.0
+	var bz := cz + h - 1.0 - D      # frente do galpão (abre para o pátio, lado −z)
+	var bz1 := cz + h - 1.0          # fundo
+	var H := 7.0
+	var shed := M.plain(Color(0.55, 0.6, 0.66), 0.6, 0.4)
+	var dark := M.plain(Color(0.25, 0.27, 0.3), 0.5, 0.5)
+	_box(Vector3(W, H, 0.3), Vector3(cx, H * 0.5 + 0.2, bz1), shed)
+	_box(Vector3(0.3, H, D), Vector3(cx - W * 0.5, H * 0.5 + 0.2, (bz + bz1) * 0.5), shed)
+	_box(Vector3(0.3, H, D), Vector3(cx + W * 0.5, H * 0.5 + 0.2, (bz + bz1) * 0.5), shed)
+	var open_w := W - 9.0      # vão da porta (o escritório fica no canto esquerdo)
+	_box(Vector3(W - open_w, H, 0.3), Vector3(cx - W * 0.5 + (W - open_w) * 0.5, H * 0.5 + 0.2, bz), shed)
+	_box(Vector3(open_w, H - 4.6, 0.3), Vector3(cx + W * 0.5 - open_w * 0.5, 4.6 + (H - 4.6) * 0.5 + 0.2, bz), shed)
+	_box(Vector3(open_w, 0.5, 0.5), Vector3(cx + W * 0.5 - open_w * 0.5, 4.5, bz - 0.1), M.plain(Color(0.85, 0.65, 0.1), 0.6), false)
+	_box(Vector3(W + 1.0, 0.4, D + 1.0), Vector3(cx, H + 0.4, (bz + bz1) * 0.5), dark)
+	_box(Vector3(W - 0.6, 0.05, D - 0.6), Vector3(cx, 0.23, (bz + bz1) * 0.5), M.concrete(Color(0.5, 0.5, 0.52)), false)
+	for k in 4:
+		_box(Vector3(W * 0.6, 0.08, 0.4), Vector3(cx, H - 0.05, bz + D * (k + 0.5) / 4.0), M.emissive(Color(1, 0.97, 0.9), 2.2), false)
+	var li := OmniLight3D.new()
+	li.omni_range = 22.0
+	li.light_energy = 0.7
+	li.position = Vector3(cx + 4.0, H - 1.0, (bz + bz1) * 0.5)
+	add_child(li)
+	# 6 vagas (linhas amarelas), carros de frente para a porta
+	var gar: Array = []
+	var x_from := cx - W * 0.5 + 9.0
+	var bay := (W - 9.0) / 6.0
+	for k in 6:
+		var px := x_from + bay * (k + 0.5)
+		gar.append([Vector3(px, 0.7, bz1 - 4.2), PI])
+		_box(Vector3(0.12, 0.02, 7.0), Vector3(x_from + bay * k, 0.26, bz1 - 4.2), M.plain(Color(0.95, 0.8, 0.1), 0.7), false)
+	_box(Vector3(0.12, 0.02, 7.0), Vector3(x_from + bay * 6, 0.26, bz1 - 4.2), M.plain(Color(0.95, 0.8, 0.1), 0.7), false)
+	# escritório (canto esquerdo): paredes, porta, mesa, cama de campanha, armário
+	var ox0 := cx - W * 0.5
+	var ox1 := ox0 + 8.0
+	_wall_x(ox0, ox1, bz + 6.0, 0.2, 3.0, [], dark)
+	_wall_z(bz, bz + 6.0, ox1, 0.2, 3.0, [[bz + 3.0, 1.4]], dark)
+	_box(Vector3(8.0, 0.2, 6.0), Vector3(ox0 + 4.0, 3.3, bz + 3.0), dark)
+	_table(Vector3(ox0 + 2.0, 0.2, bz + 1.6), Vector2(1.6, 0.8), Color(0.45, 0.35, 0.25))
+	_chair(Vector3(ox0 + 2.0, 0.2, bz + 2.4), PI)
+	var cot := Vector3(ox0 + 5.8, 0.2, bz + 4.6)
+	_box(Vector3(2.1, 0.35, 0.9), cot + Vector3(0, 0.2, 0), M.plain(Color(0.3, 0.35, 0.25), 0.8), true)
+	_box(Vector3(2.0, 0.12, 0.85), cot + Vector3(0, 0.42, 0), M.plain(Color(0.6, 0.6, 0.55), 0.9), false)
+	_box(Vector3(0.6, 1.9, 0.5), Vector3(ox0 + 0.6, 1.15, bz + 4.8), M.plain(Color(0.4, 0.42, 0.45), 0.4, 0.7), true)
+	var li2 := OmniLight3D.new()
+	li2.omni_range = 6.0
+	li2.light_energy = 0.5
+	li2.position = Vector3(ox0 + 4.0, 2.8, bz + 3.0)
+	add_child(li2)
+	# bancada de ferramentas no fundo
+	_box(Vector3(3.0, 0.95, 0.8), Vector3(cx + W * 0.5 - 2.0, 0.68, bz1 - 0.7), M.wood(), true)
+	_box(Vector3(3.0, 1.2, 0.06), Vector3(cx + W * 0.5 - 2.0, 2.0, bz1 - 0.2), M.plain(Color(0.3, 0.3, 0.32), 0.5, 0.6), false)
+	estates["garage"] = {"name": "Galpão-garagem", "price": 36000, "door": Vector3(cx + 3.0, 0.3, bz - 3.5), "sign": Vector3(cx - W * 0.5 + 4.5, 2.6, bz - 0.2), "sign_yaw": PI,
+		"bed": cot + Vector3(0, 0.1, -1.0), "spawn": Vector3(ox0 + 4.0, 0.4, bz + 3.0), "garage": gar, "icon": "home"}
+
 const STORE_BLOCKS := {Vector2i(4, 4): "guns", Vector2i(2, 2): "cars", Vector2i(3, 4): "clothes", Vector2i(1, 3): "food", Vector2i(3, 2): "shop24", Vector2i(5, 4): "tuning", Vector2i(5, 2): "shop24b"}
 const STORE_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "ROUPAS", "food": "LANCHONETE", "shop24": "LOJA 24H", "shop24b": "LOJA 24H", "tuning": "OFICINA TUNING"}
 const STORE_COLS := {"guns": Color(0.95, 0.15, 0.1), "cars": Color(0.2, 0.75, 1.0), "clothes": Color(0.95, 0.45, 0.85), "food": Color(1.0, 0.7, 0.15), "shop24": Color(0.3, 0.9, 0.4), "shop24b": Color(0.3, 0.9, 0.4), "tuning": Color(1.0, 0.55, 0.1)}
@@ -554,6 +773,13 @@ func _store(r: Rect2, type: String) -> void:
 			cnt = Vector3(cx, 0.3, (z0 + z1) * 0.5)
 			clerk = Vector3(x0 + 2.0, 0.3, z1 - 2.0)
 	_store_info[type] = {"door": Vector3(cx, 0.3, z0 - 1.2), "counter": cnt, "clerk": clerk, "center": Vector3(cx, 0.3, (z0 + z1) * 0.5), "x0": x0, "x1": x1, "z0": z0, "z1": z1}
+	# negócios que podem ser comprados (Lote 28): cofre no canto dos fundos
+	if type in ["food", "shop24", "tuning"]:
+		var sp := Vector3(x1 - 1.0, 0.2, z1 - 0.9)
+		_box(Vector3(0.9, 1.1, 0.8), sp + Vector3(0, 0.55, 0), M.plain(Color(0.22, 0.24, 0.26), 0.35, 0.8), true)
+		_box(Vector3(0.6, 0.6, 0.04), sp + Vector3(0, 0.6, -0.42), M.plain(Color(0.32, 0.34, 0.36), 0.3, 0.9), false)
+		_box(Vector3(0.14, 0.14, 0.06), sp + Vector3(0.12, 0.62, -0.46), M.plain(Color(0.85, 0.75, 0.3), 0.3, 0.9), false)
+		_store_info[type]["safe"] = sp + Vector3(0, 0.1, -1.1)
 	# vitrine por dentro (o que se vê da rua)
 	match type:
 		"guns":
@@ -879,7 +1105,7 @@ func _landmarks() -> void:
 	shops = []
 	for t in _store_info:
 		var si: Dictionary = _store_info[t]
-		shops.append({"type": t, "pos": si.door, "counter": si.counter, "clerk": si.clerk, "center": si.center, "name": STORE_NAMES[t], "col": STORE_COLS[t], "box": Rect2(si.x0, si.z0, si.x1 - si.x0, si.z1 - si.z0)})
+		shops.append({"type": t, "pos": si.door, "counter": si.counter, "clerk": si.clerk, "center": si.center, "name": STORE_NAMES[t], "col": STORE_COLS[t], "box": Rect2(si.x0, si.z0, si.x1 - si.x0, si.z1 - si.z0), "safe": si.get("safe", Vector3.INF)})
 	for spec in [[police_pos, blue, "P"]]:
 		var p: Vector3 = spec[0] + Vector3(2.5, 0, 0)
 		_box(Vector3(0.15, 4.0, 0.15), p + Vector3(0, 2.0, 0), pole, true)
@@ -1710,6 +1936,13 @@ func _construction(cx: float, cz: float, inner: float) -> void:
 # ---------------------------------------------------------------- galpões e contêineres
 func _warehouses(cx: float, cz: float, inner: float) -> void:
 	var h := inner * 0.5
+	if cx > 150.0 and not estates.has("garage"):
+		# galpão-garagem à venda: gasta os mesmos 7 sorteios do galpão comum (o resto do mapa não muda)
+		rng.randf()
+		for k in 6:
+			rng.randi()
+		_garage_lot(cx, cz, inner)
+		return
 	_box(Vector3(inner, 0.06, inner), Vector3(cx, 0.18, cz), M.concrete(Color(0.45, 0.45, 0.46)), false)
 	var shed := M.plain(Color.from_hsv(rng.randf_range(0.0, 0.7), 0.25, 0.6), 0.7, 0.3)
 	_box(Vector3(inner - 4.0, 8.0, h), Vector3(cx, 4.2, cz + h * 0.5), shed, true)
@@ -2123,7 +2356,13 @@ func _districts() -> void:
 	_road(Vector3(210, 0, -530), Vector3(isl.end.x - 8.0, 0, -530), 8.0)
 	for k in 3:
 		var hc := Vector3(isl.position.x + 30.0 + k * 22.0, 0.0, -512.0)
-		_house(Transform3D(Basis(Vector3.UP, PI), hc), 18.0, k == 1)
+		if k == 2:
+			# casa de praia à venda (mesmos 4 sorteios da casa comum)
+			for q in 4:
+				rng.randf()
+			_beach_house(Transform3D(Basis(Vector3.UP, PI), hc))
+		else:
+			_house(Transform3D(Basis(Vector3.UP, PI), hc), 18.0, k == 1)
 
 ## SERRA (noroeste): trilhas (faixa de terra pintada sobre o relevo, sem caixas), um riacho que nasce
 ## num laguinho e desce até o mar ao norte (a leste da base do exército), com margens de terra e água

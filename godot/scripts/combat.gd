@@ -1181,6 +1181,8 @@ func _respawn(pos: Vector3, text: String) -> void:
 	clear_police()
 	# acorda em outra hora do dia (pode ser de dia ou de noite)
 	main.tod = rng.randf_range(0.0, 24.0)
+	if main.estate:
+		main.estate.sync_time()
 	main.reset_world()
 	main._msg(text)
 

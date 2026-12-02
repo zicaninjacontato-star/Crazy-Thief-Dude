@@ -81,8 +81,8 @@ Relato do usuário jogando o build 63. Ordem: **bugs → ajustes simples → coi
 
 ## 4. O que fazer com o dinheiro
 
-- **Imóveis à venda** (placa "VENDE-SE"): apartamento no terraço, casa de praia na ilha do sul, galpão-garagem para 6 carros. Cada um vira ponto de save, de renascer e garagem.
-- **Negócios**: oficina do Tio, lanchonete, loja 24h e boate.
+- ✅ **Imóveis à venda** (placa "VENDE-SE"): apartamento no terraço, casa de praia na ilha do sul, galpão-garagem para 6 carros. Cada um vira ponto de save, de começar o jogo e garagem. *(Lote 28a)*
+- ✅ **Negócios**: oficina do Tio, lanchonete e loja 24h *(Lote 28a)*; boate (falta, junto com "bar/boate com dança").
   - Rendem **$ por dia de jogo**; o dinheiro é buscado no cofre do negócio.
   - **Eventos** de vez em quando: gangue ataca (defender) ou assalto (perseguir).
 - **Coleções**: tesouros das ilhotas, carros raros escondidos, fotos de lugares com o celular.

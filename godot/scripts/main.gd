@@ -265,6 +265,7 @@ var incidents = null
 var airport = null
 var islets = null
 var armybase = null
+var estate = null      # imóveis e negócios (Lote 28)
 
 # ---------------------------------------------------------------- celular: 190 / 192 / 666
 ## polícia (190) ou ambulância (192) vem até onde você está; a ambulância cura; depois vão embora
@@ -625,6 +626,9 @@ func new_game() -> void:
 	my_car_mods = {}
 	if my_car and is_instance_valid(my_car):
 		TUNING.apply(my_car, {})
+	if estate:
+		estate.reset()
+	combat.reset_player_state(spawn_point())
 	ui.save_game()
 
 func load_game() -> void:
@@ -671,6 +675,9 @@ func load_game() -> void:
 	my_car_mods = mm if mm is Dictionary else {}
 	if my_car and is_instance_valid(my_car):
 		TUNING.apply(my_car, my_car_mods)
+	if estate:
+		estate.from_dict(d.get("estate", {}))
+		combat.reset_player_state(spawn_point())
 	owned_cars = d.get("cars", [])
 	for i in owned_cars.size():
 		var oc: Dictionary = owned_cars[i]
@@ -690,7 +697,15 @@ func spawn_owned_car(kind: String, col: Color, _near_shop: bool) -> void:
 
 func _place_owned(kind: String, col: Color, i: int) -> void:
 	var base: Vector3 = my_car.global_position
-	var c = _spawn_car(base + Vector3(0, 0, 8.0 + i * 6.5), 0.0, col, false, kind)
+	var at: Vector3 = base + Vector3(0, 0, 8.0 + i * 6.5)
+	var yaw := 0.0
+	# guardado numa garagem de imóvel comprado (Lote 28)
+	if estate and i < owned_cars.size() and owned_cars[i].has("g"):
+		var sl: Array = estate.slot_pos(owned_cars[i].g, int(owned_cars[i].get("s", 0)))
+		if not sl.is_empty():
+			at = sl[0]
+			yaw = sl[1]
+	var c = _spawn_car(at, yaw, col, false, kind)
 	c.set_meta("owned", true)
 	c.set_meta("oi", i)
 	c.unlocked = true
@@ -833,6 +848,9 @@ func _spawn_extras() -> void:
 	armybase = preload("res://scripts/armybase.gd").new()
 	add_child(armybase)
 	armybase.setup(self)
+	estate = preload("res://scripts/estate.gd").new()
+	add_child(estate)
+	estate.setup(self)
 
 ## batida de qualquer veículo
 func _on_crash(c, dv: float) -> void:
@@ -1042,6 +1060,9 @@ func _on_vehicle_destroyed(c) -> void:
 const SHOP_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "LOJA DE ROUPAS"}
 var act_target = null      # corpo ou carro da ação atual
 func _shop_action() -> void:
+	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
+		estate.do_action(shop_action, act_target)
+		return
 	match shop_action:
 		"enter":
 			for sh in city.shops:
@@ -1931,6 +1952,32 @@ func finish_exit(c, pos: Vector3) -> void:
 		seated.queue_free()
 		seated = null
 	combat._equip()
+	_garage_store(c)
+
+## Lote 28: sair do carro numa vaga livre de um imóvel comprado = carro guardado (vira seu)
+func _garage_store(c) -> void:
+	if estate == null or not (c is VehicleBody3D) or c == my_car or c.dead or c.get("police") == true or c.has_meta("job") or c.has_meta("uber") or c.has_meta("robber"):
+		return
+	var sl: Array = estate.slot_near(c.global_position)
+	if sl.is_empty():
+		return
+	for k in owned_cars.size():
+		if owned_cars[k].get("g", "") == sl[0] and int(owned_cars[k].get("s", -1)) == sl[1] and (not c.has_meta("oi") or int(c.get_meta("oi")) != k):
+			_msg("Essa vaga já tem um carro guardado", true)
+			return
+	var kd: String = c.get("variant") if c.get("variant") else c.kind
+	if not c.has_meta("oi"):
+		owned_cars.append({"kind": kd, "color": c.get_meta("paint0", c.paint_c.to_html()), "mods": c.mods.duplicate()})
+		c.set_meta("owned", true)
+		c.set_meta("oi", owned_cars.size() - 1)
+		c.unlocked = true
+	var i: int = c.get_meta("oi")
+	if i < owned_cars.size():
+		owned_cars[i]["g"] = sl[0]
+		owned_cars[i]["s"] = sl[1]
+	traffic_sys.release(c)
+	_msg("Carro guardado na garagem: %s" % city.estates[sl[0]].name, true)
+	ui.save_game()
 
 ## sai na hora (sem animação): batida de moto, morte, derrubada, missão
 func eject_player(_impulse: Vector3) -> void:
@@ -2447,6 +2494,8 @@ func _process(dt: float) -> void:
 	_horror_tick(dt)
 	if incidents:
 		incidents.tick(dt)
+	if estate:
+		estate.tick(dt)
 	_enter_hold_tick(dt)
 	_bus_ride_tick(dt)
 	_moto_tip_tick(dt)
@@ -2731,6 +2780,15 @@ func _process(dt: float) -> void:
 			elif player.global_position.distance_to(rt.exit) < 2.4:
 				shop_action = "roof_out"
 				act_target = rt
+	# imóveis à venda/comprados e cofres dos negócios (Lote 28)
+	if player.vehicle == null and not combat.dead and shop_action == "" and estate and interior == "":
+		var ea: Array = estate.action_at(player.global_position)
+		if ea[0] != "":
+			shop_action = ea[0]
+			act_target = ea[1]
+	# negócio próprio não se assalta
+	if shop_action == "rob" and estate and shop_near in estate.biz and estate.biz[shop_near].owned:
+		shop_action = "snack"
 	# no ônibus: SENTAR perto de um banco / LEVANTAR sentado
 	if not bus_ride.is_empty():
 		shop_action = "bus_stand" if bus_ride.sit >= 0 else ("bus_sit" if _bus_near_seat() >= 0 else "")
@@ -2757,7 +2815,10 @@ func _process(dt: float) -> void:
 				ce = true
 				break
 	hud.can_enter = ce
-	hud.shop_label = {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
+	var est_lbl: String = ""
+	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
+		est_lbl = estate.label(shop_action, act_target)
+	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
 	var pk: String = player.vehicle.kind if player.vehicle else ""
 	hud.gas_name = "SUBIR" if pk == "heli" else "ACEL"
 	hud.brk_name = "DESCER" if pk == "heli" else "FREIO"
@@ -2784,6 +2845,8 @@ func _process(dt: float) -> void:
 		if is_instance_valid(a) and not a.dead:
 			bl.append({"pos": a.global_position, "col": Color(0.35, 0.45, 0.2), "near": true, "icon": a.kind})
 	bl.append_array(gangs.blips())
+	if estate and interior == "":
+		bl.append_array(estate.blips())
 	used_cars = used_cars.filter(func(uc): return is_instance_valid(uc) and not uc.get("dead"))
 	for uc in used_cars:
 		if uc != player.vehicle:
@@ -2797,6 +2860,8 @@ func _process(dt: float) -> void:
 		var rtgt := Vector3.INF
 		if missions.obj_pos != Vector3.INF:
 			rtgt = missions.obj_pos
+		elif estate and estate.target() != Vector3.INF:
+			rtgt = estate.target()
 		elif hud.map_waypoint != Vector3.INF:
 			rtgt = hud.map_waypoint
 			if Vector2(rtgt.x - player.global_position.x, rtgt.z - player.global_position.z).length() < 12.0:
@@ -2820,6 +2885,8 @@ func _process(dt: float) -> void:
 		if msg_t <= 0: hud.hint.text = ""
 	elif shop_near == "loot" and loot_target != null:
 		hud.hint.text = gangs.loot_hint(loot_target)
+	elif est_lbl != "":
+		hud.hint.text = estate.hint(shop_action, act_target)
 	elif shop_action in ["enter", "exit", "buy", "eat", "rob", "snack", "sleep", "tune"]:
 		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning"}.get(shop_near, "") + " · toque em " + hud.shop_label
 	else:
@@ -3804,6 +3871,83 @@ func _test9(v: String) -> void:
 			var to := tt - pp
 			cam_yaw = atan2(to.x, to.z) + PI
 			cam_pitch = float(OS.get_environment("PITCH")) if OS.get_environment("PITCH") != "" else 0.2
+	if v == "estate":
+		# Lote 28: EST=pent|beach|garage|biz  EVENT=gang|rob  BACK= distância da câmera
+		var eid := OS.get_environment("EST")
+		if frames == 4:
+			for k in city.estates:
+				print("ESTP ", k, " door=", city.estates[k].door.snapped(Vector3.ONE * 0.1), " bed=", city.estates[k].bed.snapped(Vector3.ONE * 0.1), " garage=", city.estates[k].garage.size())
+			god = true
+		if eid in city.estates:
+			var e: Dictionary = city.estates[eid]
+			var out: Vector3 = e.door - e.spawn
+			out.y = 0
+			out = out.normalized()
+			if frames == 5:
+				player.global_position = e.door
+			if frames == 12:
+				player.global_position = e.door + out * float(OS.get_environment("BACK") if OS.get_environment("BACK") != "" else "0")
+			if frames < 14:
+				cam_yaw = atan2(-out.x, -out.z) + PI
+				cam_pitch = 0.15
+			if frames == 10:
+				print("EST action=", shop_action, " label=", hud.shop_label, " hint=", hud.hint.text)
+				money = 99999
+				_shop_action()
+				print("EST owned=", estate.owned, " home=", estate.home, " money=", money, " spawn=", spawn_point().snapped(Vector3.ONE * 0.1))
+			if frames == 16 and eid == "pent":
+				player.global_position = e.door
+			if frames == 18 and eid == "pent":
+				print("EST up action=", shop_action)
+				_shop_action()
+			if frames == 120 and eid == "pent":
+				print("EST roof pos=", player.global_position.snapped(Vector3.ONE * 0.1), " action=", shop_action)
+				cam_yaw = atan2(e.spawn.x - player.global_position.x, e.spawn.z - player.global_position.z) + PI
+			if frames == 30 and eid != "pent":
+				# carro na 1ª vaga -> guardado; salva, apaga e carrega
+				var sl: Array = e.garage[0]
+				var c = _spawn_car(sl[0], sl[1], Color(0.8, 0.1, 0.1), false, "sport")
+				_garage_store(c)
+				print("EST cars=", owned_cars)
+			if frames == 40 and eid != "pent":
+				ui.save_game()
+				load_game()
+				print("EST load owned=", estate.owned, " home=", estate.home, " pos=", player.global_position.snapped(Vector3.ONE * 0.1), " cars=", _owned_nodes().map(func(c): return c.global_position.snapped(Vector3.ONE * 0.1)), " slot=", e.garage[0][0].snapped(Vector3.ONE * 0.1))
+			if frames == 42 and eid != "pent":
+				player.global_position = e.door + out * 9.0
+				cam_yaw = atan2(-out.x, -out.z) + PI
+		if eid == "biz":
+			var sh: Dictionary = shop_of("food")
+			if frames == 5:
+				player.global_position = sh.safe
+			if frames == 10:
+				print("BIZ action=", shop_action, " label=", hud.shop_label, " hint=", hud.hint.text)
+				money = 99999
+				_shop_action()
+				print("BIZ owned=", estate.biz.food)
+			if frames == 12:
+				tod += 6.0
+			if frames == 14:
+				print("BIZ cash after 6h=", snappedf(estate.biz.food.cash, 1), " label=", hud.shop_label)
+				_shop_action()
+				print("BIZ money=", money, " cash=", estate.biz.food.cash)
+			if frames == 16:
+				cam_yaw = atan2(sh.safe.x - sh.center.x, sh.safe.z - sh.center.z)
+				player.global_position = sh.center
+			var evk := OS.get_environment("EVENT")
+			if evk != "" and frames == 20:
+				estate.start_event("food", evk)
+				player.global_position = sh.pos + Vector3(0, 0, -14.0)
+				cam_yaw = 0.0
+			if evk != "" and frames > 20 and frames % 30 == 0:
+				var evs: Dictionary = estate.ev
+				print("EVT ", frames, " ", evs.get("kind", "-"), " t=", snappedf(evs.get("t", 0.0), 0.1), " units=", evs.get("units", []).filter(func(q): return is_instance_valid(q) and q.hp > 0.0).size(), " car=", (evs.car.global_position.distance_to(player.global_position) if evs.get("car") != null and is_instance_valid(evs.car) else -1), " money=", money)
+			if evk == "gang" and frames == 150:
+				for q in estate.ev.get("units", []):
+					if is_instance_valid(q):
+						q.damage(999.0, Vector3.ZERO, false)
+			if evk == "rob" and frames == 150 and estate.ev.get("car") != null:
+				estate.ev.car.take_damage(200.0)
 	if v == "copexit":
 		if frames == 6:
 			wanted = 2
@@ -6445,6 +6589,8 @@ func repair_vehicle(c) -> void:
 		c.hp = 100.0
 
 func spawn_point() -> Vector3:
+	if estate and estate.spawn() != Vector3.INF:
+		return estate.spawn()
 	return city.safehouse.get("spawn", player.global_position)
 
 func shop_of(t: String) -> Dictionary:
