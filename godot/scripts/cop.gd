@@ -140,7 +140,13 @@ func damage(amount: float, dir: Vector3, gore: bool, src: PhysicsBody3D = null, 
 				velocity += Vector3(dir.x, 0, dir.z).normalized() * 2.0
 	FX.blood_burst(get_tree().current_scene, global_position + Vector3(0, 1.3, 0), dir, 10)
 	if hp <= 0.0:
-		_die(dir * (4.0 if amount < 60.0 else 9.0) + Vector3(0, 1.5, 0), src, gore and amount > 60.0)
+		var hd := Vector3(dir.x, 0, dir.z).normalized()
+		var mn0 = get_tree().current_scene
+		var w0: String = mn0.combat.weapon if (src == null and mn0.get("combat")) else "pistol"
+		var push: float = body.shot_push(w0)
+		_die(hd * push * 0.5, src, gore and amount > 60.0)
+		if body.ragdolled:
+			body.shot_physics(hd, push, zone)      # cai pesado (antes voava para trás)
 		return true
 	pref = maxf(5.0, pref - 2.0)    # ferido: avança
 	return false

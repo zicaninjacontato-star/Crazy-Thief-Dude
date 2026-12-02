@@ -26,6 +26,7 @@ var aiming := false
 var punch_t := 0.0
 var punch_kind := 0      # 0 direto direita, 1 direto esquerda, 2 chute
 var swimming := false
+var crawling := false      # ferido na perna: deitado de bruços, se arrastando com os braços
 var moto_pose := false
 var pedal := -1.0        # bicicleta: fase do pedal (<0 = não pedala)
 var guard := false       # guarda alta (modo luta)
@@ -918,6 +919,9 @@ func _animate_core(speed: float, dt: float) -> void:
 	if swimming:
 		_swim(speed, dt, th, sh, up, fo)
 		return
+	if crawling:
+		_crawl(speed, dt, th, sh, up, fo)
+		return
 	_wr = 9.0
 	var wt := clampf(speed / 1.4, 0.0, 1.0)
 	_w = lerpf(_w, wt, minf(1.0, dt * 7.0))
@@ -1331,6 +1335,23 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 
 var swim_vy := 0.0
 var _sp := 1.3
+## rastejando de bruços: os braços alcançam à frente e puxam o corpo; as pernas se arrastam
+## (uma dobra de vez em quando, a ferida fica esticada)
+func _crawl(speed: float, dt: float, th: Array, sh: Array, up: Array, fo: Array) -> void:
+	var mv := clampf(speed / 0.5, 0.0, 1.0)
+	phase += dt * 2.6 * maxf(mv, 0.15)
+	bones.hips.rotation.x = 1.42
+	bones.hips.position.y = 0.13
+	bones.chest.rotation.x = -0.12
+	bones.chest.rotation.z = sin(phase) * 0.1 * mv
+	bones.head.rotation.x = -0.85
+	for k in 2:
+		var a := sin(phase + k * PI)
+		up[k].rotation = Vector3(3.5 + a * 0.45 * maxf(mv, 0.2), 0, (0.32 if k == 0 else -0.32))
+		fo[k].rotation.x = -0.25 - maxf(0.0, a) * 0.6 * mv
+		th[k].rotation.x = 0.04 + (maxf(0.0, -a) * 0.45 * mv if k == 0 else 0.0)
+		sh[k].rotation.x = 0.06 + (maxf(0.0, -a) * 0.8 * mv if k == 0 else 0.0)
+
 func _swim(speed: float, dt: float, th: Array, sh: Array, up: Array, fo: Array) -> void:
 	var mv := clampf(speed / 2.0, 0.0, 1.0)
 	_w = lerpf(_w, mv, minf(1.0, dt * 4.0))
@@ -1742,6 +1763,36 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 
 ## ferimento visível na parte do corpo (tiro, queda, explosão): mancha de sangue presa ao osso
 ## (no ragdoll, ao corpo rígido daquele osso); wound_data guarda tudo para o corpo novo ao levantar
+## morte por tiro: corpo pesado que CAI (não voa). `push` = força da arma (espingarda maior);
+## tiro na cabeça joga cabeça/tronco para trás e as pernas cedem no lugar; sangue para todo lado
+static func shot_push(weapon: String) -> float:
+	return {"shotgun": 3.6, "rifle": 2.3, "sniper": 2.8, "smg": 1.8}.get(weapon, 1.7)
+
+func shot_physics(hd: Vector3, push: float, zone: String) -> void:
+	var head_k := {"head": 1.7, "chest": 1.0, "upperL": 0.8, "upperR": 0.8, "foreL": 0.7, "foreR": 0.7, "hips": 0.25}
+	var body_k := {"head": 0.9, "chest": 1.0, "upperL": 0.75, "upperR": 0.75, "foreL": 0.6, "foreR": 0.6, "hips": 0.55}
+	var kk: Dictionary = head_k if zone == "head" else body_k
+	for i in mini(parts.size(), RAG_ORDER.size()):
+		var p2: RigidBody3D = parts[i]
+		if not is_instance_valid(p2):
+			continue
+		var n: String = RAG_ORDER[i]
+		p2.mass *= 1.7
+		p2.gravity_scale = 1.35
+		p2.linear_damp = 0.5
+		p2.angular_damp = 4.0
+		p2.angular_velocity *= 0.12
+		p2.linear_velocity = hd * push * kk.get(n, 0.05) + Vector3(0, -0.4, 0)
+	if zone == "head" and parts.size() > 2 and is_instance_valid(parts[2]):
+		var hp0: Vector3 = parts[2].global_position
+		var w := get_tree().current_scene
+		for k in 5:
+			var a := randf() * TAU
+			FXW.blood_burst(w, hp0, (hd + Vector3(cos(a), randf_range(0.2, 0.9), sin(a)) * 0.8).normalized(), 18)
+		for k in 4:
+			FXW.splat(w, hp0 + hd * randf_range(0.6, 2.4) + Vector3(randf_range(-0.9, 0.9), 0, randf_range(-0.9, 0.9)), randf_range(0.5, 1.1))
+		FXW.wall_splat(w, hp0, hd, 4.0, [], 1.4)
+
 const RAG_ORDER := ["hips", "chest", "head", "thighL", "thighR", "shinL", "shinR", "upperL", "upperR", "foreL", "foreR"]
 var wounds := 0
 var wound_data: Array = []     # [{bn, xf (local ao osso), big}]

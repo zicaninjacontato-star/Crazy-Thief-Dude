@@ -126,11 +126,23 @@ func hit(from_body: PhysicsBody3D, vel: Vector3, gore: bool) -> void:
 				p.apply_central_impulse(vel * p.mass * 0.5)
 		_rag = body.parts
 		return
+	body.crawling = false
+	var shot := _hit_w != "" and from_body == null
 	var v := vel * 0.85 + Vector3(0, 2.5 + vel.length() * 0.18, 0)
+	var hd := Vector3(vel.x, 0, vel.z).normalized()
+	var push := 1.7
+	if shot:
+		# morte por tiro: o corpo é pesado e CAI (antes subia e voava para trás). Espingarda empurra
+		# mais forte; tiro na cabeça joga a cabeça/tronco para trás e as pernas cedem no lugar
+		push = body.shot_push(_hit_w)
+		v = hd * push * 0.5
 	var r: Array = body.ragdoll(v, from_body, gore)
 	if r.is_empty():
 		return
 	_rag = body.parts
+	if shot:
+		body.shot_physics(hd, push, _hit_zone)
+	_hit_w = ""
 	var chest: RigidBody3D = r[0]["chest"]
 	FX.blood_burst(get_tree().current_scene, chest.global_position, vel.normalized(), 30 if vel.length() > 8.0 else 16)
 	if r[1] != "":
@@ -220,20 +232,36 @@ func damage(amount: float, dir: Vector3, gore: bool, src: PhysicsBody3D = null, 
 		return false
 	amount *= {"head": 3.2, "leg": 0.55, "arm": 0.45}.get(zone, 1.0)
 	hp -= amount
+	var main0 := get_tree().current_scene
+	_hit_w = main0.combat.weapon if (main0.get("combat") and src == null) else ""
+	if _hit_w == "fist":
+		_hit_w = ""
+	_hit_zone = zone
+	if mode == "crawl":
+		FX.blood_burst(main0, global_position + Vector3(0, 0.3, 0), dir, 10)
+		if hp <= 0.0:
+			hit(src, dir * 5.0, gore and amount > 60.0)
+			return true
+		return false
 	if hp > 0.0 and amount > 5.0:
 		match zone:
 			"leg":
 				limp_t = 14.0
 				body.limp = 1.0
-				if _rng.randf() < 0.35:
-					knock(dir * 2.0 + Vector3(0, 0.5, 0), 0.0)       # a perna cede
+				var rr := _rng.randf()
+				if rr < 0.45 and mode in ["", "call", "brawl", "handsup"]:
+					FX.blood_burst(main0, global_position + Vector3(0, 0.6, 0), dir, 12)
+					start_crawl()               # cai e se arrasta pelo chão deixando rastro de sangue
+					return false
+				if rr < 0.65:
+					knock(dir * 1.2, 0.0)       # a perna cede
 					return false
 			"arm":
 				body.arm_hurt = 10.0
 			"torso":
 				position += Vector3(dir.x, 0, dir.z).normalized() * 0.35   # empurrão do impacto
 			"head":
-				knock(dir * 3.0 + Vector3(0, 1.0, 0), 0.0)
+				knock(dir * 1.4 - Vector3(0, 1.2, 0), 0.0)     # cai para trás (sem "pulo")
 				return false
 	FX.blood_burst(get_tree().current_scene, global_position + Vector3(0, 1.3, 0), dir, 10)
 	if hp <= 0.0:
@@ -253,6 +281,48 @@ func damage(amount: float, dir: Vector3, gore: bool, src: PhysicsBody3D = null, 
 	flee = 8.0
 	return false
 
+## ferido na perna: cai de bruços e se arrasta para longe do jogador, sangrando (rastro no chão).
+## Morre se continuar sangrando; tiro/soco nele no chão termina o serviço.
+var _hit_w := ""
+var _hit_zone := ""
+var _crawl_d := 0.0
+func start_crawl() -> void:
+	_end_mode()
+	mode = "crawl"
+	mode_t = _rng.randf_range(14.0, 26.0)
+	flee = 0.0
+	stagger = 0.0
+	body.crawling = true
+	var _vo = get_tree().current_scene.get("voices")
+	if _vo: _vo.say(self, "scared", 0.7)
+
+func _crawl_tick(dt: float, main: Node, pl: Node3D) -> void:
+	body.crawling = true
+	mode_t -= dt
+	hp -= dt * (0.6 if mode_t > 0.0 else 1.6)      # sangrando (parado no fim, mais rápido)
+	if hp <= 0.0:
+		_hit_w = ""
+		body.crawling = false
+		hit(null, Vector3.ZERO, false)
+		return
+	var aw: Vector3 = position - pl.global_position
+	aw.y = 0.0
+	var dn: Vector3 = aw.normalized() if aw.length() > 0.1 else Vector3(sin(body.rotation.y), 0, cos(body.rotation.y))
+	var sp := 0.0 if mode_t <= 0.0 else 0.38
+	if sp > 0.0:
+		var q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.3, 0), global_position + Vector3(0, 0.3, 0) + dn * 0.9, 1)
+		if not main.get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+			dn = Vector3(-dn.z, 0, dn.x)           # parede: vira de lado
+		position += dn * sp * dt
+		body.rotation.y = lerp_angle(body.rotation.y, atan2(dn.x, dn.z), minf(1.0, dt * 2.0))
+		_crawl_d += sp * dt
+		if _crawl_d > 0.5:
+			_crawl_d = 0.0
+			var mi = FX.splat(main, global_position - dn * 0.35, randf_range(0.32, 0.55))
+			if mi:
+				FX._capped("trail", mi, 60)
+	body.animate(sp, dt)
+
 ## testemunha: liga para a polícia enquanto se afasta (se morrer antes, ninguém avisa)
 func start_call(t: float) -> void:
 	_end_mode()
@@ -270,7 +340,7 @@ func scare() -> void:
 	if mode == "party" and not down:
 		_party_react()
 		return
-	if mode in ["cower", "leap"]:
+	if mode in ["cower", "leap", "crawl"]:
 		return
 	if not down and mode != "hostage" and mode != "handsup" and mode != "clerk" and mode != "call":
 		_end_mode()
@@ -488,6 +558,9 @@ func react_aim() -> void:
 func _mode_tick(dt: float) -> void:
 	var main := get_tree().current_scene
 	var pl = main.player
+	if mode == "crawl":
+		_crawl_tick(dt, main, pl)
+		return
 	if mode == "fish":
 		body.animate(0.0, dt)
 		return

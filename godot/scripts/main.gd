@@ -270,7 +270,7 @@ var estate = null      # imóveis e negócios (Lote 28)
 var club_sys = null    # boate (Lote 28b)
 var collect = null     # coleções (Lote 28b)
 var places = null      # posto, academia, quadra e trem (Lote 29b)
-const PLACE_ACTS := ["gym", "bb_start", "bb_shoot", "rail_up", "rail_down", "rail_on", "rail_off"]
+const PLACE_ACTS := ["gym", "bb_start", "bb_shoot", "elev_up", "elev_down", "elev_call", "rail_on", "rail_off"]
 
 # ---------------------------------------------------------------- celular: 190 / 192 / 666
 ## polícia (190) ou ambulância (192) vem até onde você está; a ambulância cura; depois vão embora
@@ -3766,6 +3766,52 @@ func _test9(v: String) -> void:
 		if frames > 5:
 			cam_yaw = PI * 0.75
 			cam_pitch = -0.2
+	if v == "shotdeath":
+		# 4 pedestres em fila: pistola no tronco, pistola na cabeça, espingarda, tiro na perna (rasteja)
+		if frames == 4:
+			player.global_position = my_car.global_position + Vector3(-5.0, 0, 12.0)
+			cam_yaw = 0.0
+			cam_pitch = -0.35
+			var sd: Array = []
+			for k in 4:
+				var pp: Vector3 = player.global_position + (Vector3(-4.5 + k * 3.0, 0, -4.0) if k < 3 else Vector3(3.0, 0, 5.0))
+				var q := _static_ped(pp, 0.0, [Color(0.2, 0.4, 0.8), Color(0.2, 0.2, 0.25), Color(0.8, 0.6, 0.45), Color(0.1, 0.08, 0.06)])
+				q._rng.seed = 11
+				sd.append(q)
+			set_meta("sd", sd)
+		if frames == 30:
+			var sd2: Array = get_meta("sd")
+			var dir := Vector3(0, 0, -1)
+			combat.weapon = "pistol"
+			sd2[0].damage(200.0, dir, false, null, "torso")
+			sd2[1].damage(200.0, dir, false, null, "head")
+			combat.weapon = "shotgun"
+			sd2[2].damage(200.0, dir, false, null, "torso")
+			combat.weapon = "pistol"
+			sd2[3]._rng.seed = 1
+			sd2[3].mode = ""
+			sd2[3].start_crawl()
+			for q in sd2:
+				q.set_meta("y0", q.global_position)
+		if frames == 32 and OS.get_environment("SDNEAR") != "":
+			var qn = get_meta("sd")[int(OS.get_environment("SDNEAR"))]
+			player.global_position = qn.global_position + Vector3(3.2, 0, 1.2)
+			set_meta("sdn", qn)
+		if frames > 32 and has_meta("sdn") and is_instance_valid(get_meta("sdn")):
+			var to2: Vector3 = get_meta("sdn").global_position - player.global_position
+			cam_yaw = atan2(to2.x, to2.z) + PI + 0.35
+			cam_pitch = -0.45
+		if frames > 30 and frames % 15 == 0:
+			var out := []
+			for q in get_meta("sd"):
+				if not is_instance_valid(q):
+					out.append("x")
+					continue
+				var hp0: Vector3 = q.body.parts[0].global_position if q.body.parts.size() > 0 and is_instance_valid(q.body.parts[0]) else q.global_position
+				var y0: Vector3 = q.get_meta("y0")
+				q.set_meta("ymax", maxf(q.get_meta("ymax", 0.0), hp0.y))
+				out.append("%s y=%.2f ymax=%.2f d=%.2f" % [q.mode, hp0.y, q.get_meta("ymax"), Vector2(hp0.x - y0.x, hp0.z - y0.z).length()])
+			print("SHD ", frames, " ", out)
 	if v == "ragshot":
 		if frames == 6:
 			var q = peds[0]
@@ -4038,22 +4084,60 @@ func _test9(v: String) -> void:
 			if frames % 40 == 0 and frames > 12:
 				print("PLC bb f=", frames, " bb=", {} if places.bb.is_empty() else {"made": places.bb.made, "balls": places.bb.balls, "phase": places.bb.phase}, " money=", money)
 		if pl == "train":
+			# Lote 31: elevador de verdade (entra, aperta, sobe), embarca, pula a viagem, depois atropelamento
 			var rs: Dictionary = city.rail.stations[1]
+			var e0: Dictionary = places.elevs[1]
 			if frames == 5:
 				player.global_position = rs.ground
-			if frames == 9:
-				print("PLC train action=", shop_action)
+				cam_yaw = atan2(-(rs.elev.basis.z).x, -(rs.elev.basis.z).z)
+			if frames == 30:
+				print("PLC elev outside act=", shop_action, " door_o=", snappedf(e0.doors[0].o, 0.01))
+				player.global_position = rs.elev * Vector3(0, e0.y0 + 0.05, 0)
+			if frames == 40:
+				print("PLC elev inside act=", shop_action)
 				_shop_action()
-			if frames == 80:
-				print("PLC train plat pos=", player.global_position.snapped(Vector3.ONE * 0.1), " tr_at=", places.tr_at, " tr_x=", snappedf(places.tr_x, 0.1))
+			if frames > 40 and frames % 40 == 0 and frames < 520:
+				print("PLC elev f=", frames, " y=", snappedf(e0.y, 0.01), " to=", e0.to, " ply=", snappedf(player.global_position.y, 0.01), " act=", shop_action, " d1=", snappedf(e0.doors[1].o, 0.01))
+			if frames == 520:
+				print("PLC elev top act=", shop_action, " ply=", snappedf(player.global_position.y, 0.01))
 				player.global_position = rs.board
-			if frames > 80 and frames % 20 == 0:
-				print("PLC train f=", frames, " act=", shop_action, " tr_at=", places.tr_at, " x=", snappedf(places.tr_x, 0.1), " riding=", places.riding)
-			if frames > 80 and shop_action == "rail_on":
+			if frames > 520 and shop_action == "rail_on" and not places.riding and not has_meta("rid"):
 				_shop_action()
-			if places.riding and frames > 200 and shop_action == "rail_off":
-				_shop_action()
-				print("PLC train off pos=", player.global_position.snapped(Vector3.ONE * 0.1))
+				set_meta("rid", frames)
+			if places.riding and frames == get_meta("rid", -99) + 30:
+				print("PLC riding hud=", hud.visible, " ui=", places._ride_ui.visible, " skip=", places._btn_skip.visible, " off=", places._btn_off.visible)
+				if OS.get_environment("NOSKIP") == "":
+					places._skip_trip()
+			if frames > 520 and frames % 40 == 0:
+				print("PLC train f=", frames, " act=", shop_action, " tr_at=", places.tr_at, " riding=", places.riding, " hud=", hud.visible, " money=", money, " pos=", player.global_position.snapped(Vector3.ONE))
+		if pl == "hit":
+			# trem atropela: jogador parado nos trilhos à frente do trem
+			if frames == 5:
+				god = false
+				var rl: Dictionary = city.rail
+				places.tr_stop = 0.0
+				places.tr_at = -1
+				places.tr_v = 12.0
+				var sx: float = places.tr_x + 30.0
+				player.global_position = city._rail_at(rl.path, rl.cum, sx) + Vector3(0, rl.y + 0.3, 0)
+			if frames % 20 == 0:
+				print("PLC hit f=", frames, " dead=", combat.dead, " hp=", hp, " tr_v=", snappedf(places.tr_v, 0.1), " py=", snappedf(player.global_position.y, 0.1))
+		if pl == "stairs":
+			var rs2: Dictionary = city.rail.stations[0]
+			var b2: Transform3D = rs2.elev
+			if frames == 5:
+				player.global_position = rs2.stairs
+			# sobe "andando" ponto a ponto pelo meio de cada lance e confere que pisa nos degraus
+			var k: int = (frames - 10) / 30
+			if frames >= 10 and (frames - 10) % 30 == 0 and k < 8:
+				var tsb: Transform3D = Transform3D(b2.basis, b2.origin - b2.basis.z * 28.0)
+				var lane: float = 0.75 if k % 2 == 0 else -0.75
+				var h: float = city.RAIL_Y / 8.0
+				player.global_position = tsb * Vector3(lane, k * h + h * 0.5 + 0.6, 0)
+			if frames >= 10 and (frames - 10) % 30 == 25 and k < 8:
+				print("PLC stairs k=", k, " y=", snappedf(player.global_position.y, 0.01), " floor=", player.is_on_floor())
+			if frames == 300:
+				player.global_position = rs2.plat
 	if v == "club":
 		# Lote 28b: CLUBV=floor|bar|out
 		var cl: Dictionary = city.club
@@ -4639,7 +4723,7 @@ func _test9(v: String) -> void:
 				h.build(Color(0.2, 0.35, 0.65), Color(0.15, 0.16, 0.2), Color(0.78, 0.56, 0.38), Color(0.1, 0.07, 0.05))
 				add_child(h)
 				h.global_position = base + Vector3(-4.4 + i * 2.2, 0, 3.0) + (Vector3(0, 0.9, 0) if mode in ["crawl", "tread", "wrec"] else Vector3.ZERO)
-				h.rotation.y = PI * 0.5 if mode in ["walk", "run", "crawl"] else 0.0
+				h.rotation.y = PI * 0.5 if mode in ["walk", "run", "crawl", "prone"] else 0.0
 				h.set_meta("t", i * (0.13 if mode in ["walk", "run", "crawl"] else (0.07 if mode == "land" else 0.28)))
 				hs.append(h)
 			set_meta("a1c", hs)
@@ -4663,13 +4747,15 @@ func _test9(v: String) -> void:
 							for q in 20:
 								h.animate(0.0, 0.03)
 							h.airborne = false
+						"prone":
+							h.crawling = true
 						"crawl", "tread":
 							h.swimming = true
 						"wrec":
 							h.swimming = true
 							h.start_water_recover(false)
 					steps = int(tt / 0.02) + (3 if mode in ["walk", "run", "crawl"] else 0) * 25 + (20 if mode in ["fall", "idle", "turn"] else 1)
-					var spd: float = {"walk": 1.4, "run": 6.0, "crawl": 3.0, "turn": 5.0}.get(mode, 0.0)
+					var spd: float = {"walk": 1.4, "run": 6.0, "crawl": 3.0, "turn": 5.0, "prone": 0.4}.get(mode, 0.0)
 					for q in steps:
 						if mode == "turn":
 							h.rotation.y += 0.05
@@ -5450,10 +5536,14 @@ func _test_views() -> void:
 		if frames % 20 == 0:
 			print("EXP ", frames, " car_dead=", my_car.dead, " hp=", snappedf(hp, 1), " down=", snappedf(combat.down_t, 0.1))
 	if v == "wanted":
+		if frames == 2 and OS.get_environment("WPOS") != "":
+			var wp: PackedStringArray = OS.get_environment("WPOS").split(",")
+			player.global_position = Vector3(float(wp[0]), 0.5, float(wp[1]))
 		if frames == 4:
-			_raise_wanted(4)
+			_raise_wanted(int(OS.get_environment("WHEAT")) if OS.get_environment("WHEAT") != "" else 4)
 			combat.weapon = "pistol"
 			god = true
+
 		if frames % 30 == 0:
 			var dmin := 999.0
 			for u in police.units:
@@ -5461,7 +5551,7 @@ func _test_views() -> void:
 			if police.units.size() > 0:
 				var u0 = police.units[0]
 				print("  U0 pos=", u0.car.global_position.snapped(Vector3.ONE), " v=", snappedf(u0.car.forward_speed(), 0.1), " thr=", u0.car.throttle, " str=", snappedf(u0.car.steer_in, 0.01), " brk=", u0.car.brake_in, " out=", u0.out, " nav=", u0.get("nav", {}).get("pts", []).size(), " back=", u0.get("nav", {}).get("back", 0.0), " eng=", u0.car.engine_force, " dead=", u0.car.dead)
-			print("WNT ", frames, " nearest=", snappedf(dmin, 1), " stars=", wanted, " units=", police.units.size(), " cops=", police.cops.size(), " heli=", police.heli != null, " hp=", snappedf(hp, 1), " seen=", police.seen)
+			print("WNT ", frames, " knows=", police.knows, " sk=", police._sk.global_position.snapped(Vector3.ONE), " pp=", player.global_position.snapped(Vector3.ONE), " nearest=", snappedf(dmin, 1), " stars=", wanted, " units=", police.units.size(), " cops=", police.cops.size(), " heli=", police.heli != null, " hp=", snappedf(hp, 1), " seen=", police.seen)
 	if v == "aimshot":
 		if frames == 4:
 			player.global_position = my_car.global_position + Vector3(-5.0, 0, 12.0)

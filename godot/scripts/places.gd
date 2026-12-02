@@ -40,6 +40,8 @@ func setup(m: Node3D) -> void:
 	for p in main.city.gas.get("pumps", []):
 		pumps.append({"node": p.node, "pos": p.pos, "hp": 60.0, "dead": false, "boom_t": -1.0})
 	_build_train()
+	_build_elevators()
+	_build_ride_ui()
 	_bar = Control.new()
 	_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -96,18 +98,17 @@ func action_at(p: Vector3) -> String:
 			return "bb_start"
 	var rl: Dictionary = main.city.rail
 	if not rl.is_empty():
+		var ea := _elev_action(p)
+		if ea != "":
+			return ea
 		for i in rl.stations.size():
 			var s: Dictionary = rl.stations[i]
-			if p.distance_to(s.ground) < 2.2:
-				return "rail_up"
-			if p.distance_to(s.plat) < 2.0:
-				return "rail_down"
 			if tr_at == i and absf(p.y - s.board.y) < 1.5 and Vector2(p.x - s.board.x, p.z - s.board.z).length() < 14.0:
 				return "rail_on"
 	return ""
 
 func label(act: String) -> String:
-	return {"gym": "TREINAR $10", "bb_start": "ARREMESSAR", "bb_shoot": "ARREMESSAR", "rail_up": "SUBIR", "rail_down": "DESCER", "rail_on": "EMBARCAR $5", "rail_off": "DESCER"}.get(act, "")
+	return {"gym": "TREINAR $10", "bb_start": "ARREMESSAR", "bb_shoot": "ARREMESSAR", "elev_up": "SUBIR", "elev_down": "DESCER", "elev_call": "CHAMAR ELEVADOR", "rail_on": "EMBARCAR $5", "rail_off": "DESCER"}.get(act, "")
 
 func hint(act: String) -> String:
 	match act:
@@ -118,7 +119,8 @@ func hint(act: String) -> String:
 			return "%s · força %d/100 (soco mais forte)" % ["Saco de pancada" if st != null and st.kind == "bag" else "Halteres", int(strength)]
 		"bb_start": return "Quadra · 5 arremessos grátis, $20 por cesta (5 de 5 = +$100)"
 		"bb_shoot": return "Toque quando a barra estiver no verde"
-		"rail_up": return "Trem · elevador para a plataforma"
+		"elev_up", "elev_down": return "Elevador da estação · aperte o botão"
+		"elev_call": return "Elevador da estação · ou suba pela escada"
 		"rail_on": return "Trem parado na estação · passagem $5"
 		"rail_off": return "Trem parado: desça nesta estação"
 	return ""
@@ -128,12 +130,8 @@ func do_action(act: String) -> void:
 		"gym": _start_train()
 		"bb_start": _start_bb()
 		"bb_shoot": _shoot_ball()
-		"rail_up", "rail_down":
-			var s: Dictionary = _nearest_station(main.player.global_position)
-			var up: bool = act == "rail_up"
-			main.ui.cinematic("ESTAÇÃO " + s.name.to_upper(), "subindo de elevador..." if up else "descendo...", func():
-				main.player.global_position = s.plat if up else s.ground + Vector3(0, 0, -1.5)
-				main.player.velocity = Vector3.ZERO)
+		"elev_up", "elev_down", "elev_call":
+			_elev_press(main.player.global_position)
 		"rail_on": _get_on()
 		"rail_off": _get_off(tr_at)
 
@@ -556,6 +554,7 @@ func _get_on() -> void:
 	pl.collision_layer = 0
 	pl.collision_mask = 0
 	main.cine_cam = true
+	main.hud.visible = false          # viagem: sem HUD, só os botões do trem
 
 func _get_off(i: int) -> void:
 	riding = false
@@ -569,6 +568,7 @@ func _get_off(i: int) -> void:
 		pl.global_position = rl.stations[i].board
 	pl.velocity = Vector3.ZERO
 	main.cine_cam = false
+	main.hud.visible = true
 
 func _ride_cam() -> void:
 	var cam: Camera3D = main.cam
@@ -583,9 +583,13 @@ func _ride_cam() -> void:
 # ---------------------------------------------------------------- tick
 func tick(dt: float) -> void:
 	_train_move(dt)
+	_elev_tick(dt)
 	if riding:
 		main.player.global_position = train_node.global_position + Vector3(0, 1.0, 0)
 		_ride_cam()
+	else:
+		_train_hits()
+	_ride_ui_tick()
 	_pumps_tick(dt)
 	if not train.is_empty():
 		_train_tick(dt)
@@ -604,3 +608,253 @@ func blips() -> Array:
 	if not _cars.is_empty():
 		out.append({"pos": _cars[0].global_position, "col": Color(0.4, 0.75, 1.0), "near": true})
 	return out
+
+# ---------------------------------------------------------------- elevadores das estações
+## cabine de verdade (AnimatableBody3D) dentro do poço: SUBIR/DESCER dentro dela, CHAMAR nas
+## portas. As portas do poço (painéis com colisão) só abrem com a cabine parada naquele andar.
+var elevs: Array = []
+func _build_elevators() -> void:
+	var rl: Dictionary = main.city.rail
+	if rl.is_empty():
+		return
+	var cm := M_plain(Color(0.72, 0.74, 0.78))
+	var dm := M_plain(Color(0.42, 0.46, 0.52))
+	for s in rl.stations:
+		var base: Transform3D = s.elev
+		var cab := AnimatableBody3D.new()
+		cab.sync_to_physics = false
+		main.add_child(cab)
+		for part in [[Vector3(2.7, 0.14, 2.7), Vector3(0, -0.07, 0), true], [Vector3(0.08, 2.4, 2.7), Vector3(1.32, 1.2, 0), true],
+				[Vector3(2.7, 2.4, 0.08), Vector3(0, 1.2, -1.32), true], [Vector3(2.7, 0.1, 2.7), Vector3(0, 2.45, 0), false]]:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = part[0]
+			mi.mesh = bm
+			mi.material_override = cm
+			mi.position = part[1]
+			cab.add_child(mi)
+			if part[2]:
+				var cs := CollisionShape3D.new()
+				var bx := BoxShape3D.new()
+				bx.size = part[0]
+				cs.shape = bx
+				cs.position = part[1]
+				cab.add_child(cs)
+		# painel com botões
+		var pn := MeshInstance3D.new()
+		var pb := BoxMesh.new()
+		pb.size = Vector3(0.05, 0.5, 0.25)
+		pn.mesh = pb
+		pn.material_override = M_plain(Color(0.15, 0.15, 0.17))
+		pn.position = Vector3(1.26, 1.3, 0.9)
+		cab.add_child(pn)
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(1.0, 0.95, 0.85)
+		lamp.light_energy = 0.8
+		lamp.omni_range = 3.0
+		lamp.position = Vector3(0, 2.2, 0)
+		lamp.shadow_enabled = false
+		cab.add_child(lamp)
+		var y0: float = s.ground.y
+		var y1: float = rl.y
+		cab.global_transform = base * Transform3D(Basis(), Vector3(0, y0, 0))
+		var doors := []
+		for d in 2:
+			var db := StaticBody3D.new()
+			main.add_child(db)
+			var dmi := MeshInstance3D.new()
+			var dsz := Vector3(1.5, 2.4, 0.06) if d == 0 else Vector3(0.06, 2.4, 1.5)
+			var dbm := BoxMesh.new()
+			dbm.size = dsz
+			dmi.mesh = dbm
+			dmi.material_override = dm
+			db.add_child(dmi)
+			var dcs := CollisionShape3D.new()
+			var dbx := BoxShape3D.new()
+			dbx.size = dsz
+			dcs.shape = dbx
+			db.add_child(dcs)
+			doors.append({"b": db, "cs": dcs, "c": (Vector3(0, y0 + 1.2, 1.5) if d == 0 else Vector3(-1.5, y1 + 1.2, 0)), "sl": (Vector3(1.2, 0, 0) if d == 0 else Vector3(0, 0, 1.2)), "o": 0.0})
+		elevs.append({"st": s, "base": base, "cab": cab, "y0": y0, "y1": y1, "y": y0, "to": y0, "wait": 0.0, "doors": doors, "lamp": lamp})
+	_elev_tick(0.0)
+
+## jogador dentro da cabine?
+func _in_cab(e: Dictionary, p: Vector3) -> bool:
+	var lp: Vector3 = e.base.affine_inverse() * p
+	return absf(lp.x) < 1.3 and absf(lp.z) < 1.3 and absf(p.y - e.y) < 1.2
+
+func _elev_action(p: Vector3) -> String:
+	for e in elevs:
+		var moving: bool = e.to != e.y
+		if _in_cab(e, p):
+			if moving:
+				return ""
+			return "elev_down" if e.y > (e.y0 + e.y1) * 0.5 else "elev_up"
+		var bot: Vector3 = e.base * Vector3(0, e.y0, 2.4)
+		var top: Vector3 = e.base * Vector3(-2.3, e.y1, 0)
+		if p.distance_to(bot) < 1.8 and (e.y != e.y0 or moving):
+			return "elev_call"
+		if p.distance_to(top) < 1.8 and (e.y != e.y1 or moving):
+			return "elev_call"
+	return ""
+
+func _elev_press(p: Vector3) -> void:
+	for e in elevs:
+		if _in_cab(e, p):
+			e.to = e.y0 if e.y > (e.y0 + e.y1) * 0.5 else e.y1
+			e.wait = 1.0          # fecha a porta antes de andar
+			main.audio.play("click")
+			return
+		var bot: Vector3 = e.base * Vector3(0, e.y0, 2.4)
+		var top: Vector3 = e.base * Vector3(-2.3, e.y1, 0)
+		if p.distance_to(bot) < 2.0:
+			e.to = e.y0
+			e.wait = 0.6
+			main.audio.play("click")
+			return
+		if p.distance_to(top) < 2.0:
+			e.to = e.y1
+			e.wait = 0.6
+			main.audio.play("click")
+			return
+
+func _elev_tick(dt: float) -> void:
+	var pl = main.player
+	var pp: Vector3 = pl.global_position
+	for e in elevs:
+		var near: bool = pp.distance_squared_to(e.base.origin) < 60.0 * 60.0
+		e.lamp.visible = near
+		if not near and e.to == e.y:
+			continue
+		var carry: bool = _in_cab(e, pp) and pl.vehicle == null
+		var moving: bool = e.to != e.y
+		if moving:
+			if e.wait > 0.0:
+				e.wait -= dt
+			else:
+				# sobe/desce a 2,4 m/s com rampa nas pontas
+				var dist: float = absf(e.to - e.y)
+				var v := minf(2.4, 0.6 + dist * 1.2)
+				var ny: float = move_toward(e.y, e.to, v * dt)
+				var dy: float = ny - e.y
+				e.y = ny
+				if carry:
+					pl.global_position.y += dy
+					if pl.velocity.y < 0.0:
+						pl.velocity.y = 0.0
+				if e.y == e.to:
+					main.audio.play("click")
+		e.cab.global_transform = e.base * Transform3D(Basis(), Vector3(0, e.y, 0))
+		# portas: abrem com a cabine parada no andar delas
+		for d in 2:
+			var dr: Dictionary = e.doors[d]
+			var lvl: float = e.y0 if d == 0 else e.y1
+			var want: float = 1.0 if (e.to == e.y and absf(e.y - lvl) < 0.01 and e.wait <= 0.0) else 0.0
+			if e.to != e.y and e.wait > 0.0:
+				want = 0.0
+			dr.o = move_toward(dr.o, want, dt * 1.6)
+			dr.b.global_transform = e.base * Transform3D(Basis(), dr.c + dr.sl * dr.o)
+			dr.cs.disabled = dr.o > 0.9
+
+# ---------------------------------------------------------------- viagem de trem: botões próprios
+var _ride_ui: Control
+var _btn_off: Button
+var _btn_skip: Button
+var _ride_lbl: Label
+func _build_ride_ui() -> void:
+	var cl := CanvasLayer.new()
+	cl.layer = 6
+	main.add_child(cl)
+	_ride_ui = Control.new()
+	_ride_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ride_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ride_ui.visible = false
+	cl.add_child(_ride_ui)
+	_ride_lbl = Label.new()
+	_ride_lbl.add_theme_font_size_override("font_size", 26)
+	_ride_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	_ride_lbl.add_theme_constant_override("outline_size", 8)
+	_ride_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_ride_lbl.position = Vector2(-300, 24)
+	_ride_lbl.size = Vector2(600, 40)
+	_ride_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ride_ui.add_child(_ride_lbl)
+	_btn_skip = _mk_btn("PULAR VIAGEM $30", Vector2(-420, -110))
+	_btn_skip.pressed.connect(_skip_trip)
+	_btn_off = _mk_btn("DESCER", Vector2(-420, -200))
+	_btn_off.pressed.connect(func(): if riding and tr_at >= 0: _get_off(tr_at))
+
+func _mk_btn(t: String, off: Vector2) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.add_theme_font_size_override("font_size", 26)
+	b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	b.position = off
+	b.size = Vector2(380, 74)
+	b.custom_minimum_size = Vector2(380, 74)
+	b.focus_mode = Control.FOCUS_NONE
+	_ride_ui.add_child(b)
+	return b
+
+func _ride_ui_tick() -> void:
+	if _ride_ui == null:
+		return
+	_ride_ui.visible = riding
+	if not riding:
+		return
+	var rl: Dictionary = main.city.rail
+	var vs: Vector2 = _ride_ui.get_viewport_rect().size
+	_btn_skip.position = Vector2(vs.x - 410, vs.y - 100)
+	_btn_off.position = Vector2(vs.x - 410, vs.y - 190)
+	_btn_off.visible = tr_at >= 0
+	_btn_skip.visible = tr_at < 0 or tr_stop > 1.5
+	if tr_at >= 0:
+		_ride_lbl.text = "ESTAÇÃO %s · próxima: %s" % [rl.stations[tr_at].name.to_upper(), rl.stations[tr_next].name.to_upper()]
+	else:
+		_ride_lbl.text = "Próxima estação: " + rl.stations[tr_next].name.to_upper()
+
+## pula a viagem: o trem chega na próxima estação e você desce
+func _skip_trip() -> void:
+	if not riding:
+		return
+	if main.money < 30:
+		main._msg("Pular a viagem custa $30", true)
+		return
+	if main.ui.get("_cine") != null:
+		return            # já está numa transição (toque duplo)
+	var rl: Dictionary = main.city.rail
+	var dest: int = tr_next
+	main.ui.cinematic("ESTAÇÃO " + rl.stations[dest].name.to_upper(), "chegando...", func():
+		if not riding:
+			return
+		main.money -= 30
+		main.audio.play("cash")
+		tr_x = rl.stations[dest].s
+		tr_v = 0.0
+		tr_at = dest
+		tr_stop = 9.0
+		tr_next = (dest + 1) % rl.stations.size()
+		_place_train()
+		_get_off(dest))
+
+## o trem atropela: jogador (e pedestres) nos trilhos na frente/do lado da composição em movimento
+func _train_hits() -> void:
+	if tr_v < 1.5 or _cars.is_empty():
+		return
+	var pl = main.player
+	if main.combat.dead or pl.vehicle != null:
+		return
+	var pp: Vector3 = pl.global_position
+	var rl: Dictionary = main.city.rail
+	if absf(pp.y - rl.y) > 4.0:
+		return
+	for c in _cars:
+		var lp: Vector3 = c.global_transform.affine_inverse() * pp
+		if absf(lp.x) < 1.9 and absf(lp.z) < 7.3 and lp.y > -0.6 and lp.y < 3.6:
+			var fwd: Vector3 = _cars[0].global_transform.basis.z
+			var side := Vector3(lp.x, 0, 0).normalized() if absf(lp.x) > 0.05 else Vector3.RIGHT
+			main.audio.play("hit")
+			FX.blood_burst(main, pp + Vector3(0, 1.0, 0), fwd, 30)
+			main.combat.knockdown(fwd * (tr_v * 1.3) + c.global_transform.basis * side * 3.0 + Vector3(0, 4.0, 0), 4.0)
+			main.combat.kill_now()
+			return

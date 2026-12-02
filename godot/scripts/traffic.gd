@@ -817,6 +817,12 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 					target = pts[0]
 				else:
 					target = lead_goal       # chegou no último cruzamento: vai direto (antes ficava rodando nele)
+			if target != lead_goal:
+				# anda na FAIXA da direita, não no eixo da rua: no eixo ficam os pilares do trem elevado
+				# e da via expressa (a viatura batia neles, manobrava para sempre e "sumia")
+				var dv := Vector2(target.x - pos.x, target.z - pos.z)
+				var ax := Vector2(signf(dv.x), 0) if absf(dv.x) > absf(dv.y) else Vector2(0, signf(dv.y))
+				target += Vector3(-ax.y * 3.0, 0, ax.x * 3.0)
 	var local: Vector3 = c.global_transform.affine_inverse() * target
 	var ang := atan2(local.x, local.z)
 	var fs: float = c.forward_speed()

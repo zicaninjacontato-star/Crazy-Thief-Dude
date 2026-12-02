@@ -1252,16 +1252,23 @@ func _rail() -> void:
 		var pc: Vector3 = m + outn * 4.3
 		_boxr(Vector3(3.6, 0.5, 34.0), Transform3D(bs2, pc + Vector3(0, RAIL_Y - 0.25, 0)), M.concrete(Color(0.78, 0.78, 0.76)), true)
 		_boxr(Vector3(0.25, 0.06, 34.0), Transform3D(bs2, pc - outn * 1.65 + Vector3(0, RAIL_Y + 0.03, 0)), M.plain(Color(0.95, 0.8, 0.1), 0.6), false)
-		_boxr(Vector3(0.12, 1.1, 34.0), Transform3D(bs2, pc + outn * 1.75 + Vector3(0, RAIL_Y + 0.55, 0)), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
+		# guarda-corpo de fora da plataforma, com vão na escada (along −17..−15.7) e no elevador (13,25..14,75)
+		for seg in [[-15.7, 13.25], [14.75, 17.0]]:
+			var sl: float = seg[1] - seg[0]
+			_boxr(Vector3(0.12, 1.1, sl), Transform3D(bs2, pc + outn * 1.75 + along_dir * ((seg[0] + seg[1]) * 0.5) + Vector3(0, RAIL_Y + 0.55, 0)), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
 		_boxr(Vector3(4.2, 0.2, 34.0), Transform3D(bs2, pc + Vector3(0, RAIL_Y + 3.25, 0)), M.plain(Color(0.2, 0.45, 0.7), 0.5), false)
 		for j in 4:
 			_boxr(Vector3(0.2, 3.2, 0.2), Transform3D(bs2, pc + outn * 1.4 + along_dir * (-15.0 + j * 10.0) + Vector3(0, RAIL_Y + 1.6, 0)), M.plain(Color(0.35, 0.35, 0.38), 0.4, 0.7), false)
 		for j in 3:
 			_boxr(Vector3(0.45, 0.45, 1.6), Transform3D(bs2, pc + outn * 1.1 + along_dir * (-8.0 + j * 8.0) + Vector3(0, RAIL_Y + 0.25, 0)), M.wood(), false)
-		# torre do elevador na calçada
+		# poço do elevador na calçada (vazado: a cabine sobe e desce de verdade, places.gd) e
+		# torre de escada do outro lado da plataforma
 		var tw: Vector3 = m + outn * 9.0 + along_dir * 14.0
-		_boxr(Vector3(3.0, RAIL_Y + 3.2, 3.0), Transform3D(bs2, tw + Vector3(0, (RAIL_Y + 3.2) * 0.5, 0)), M.plain(Color(0.55, 0.58, 0.62), 0.4, 0.4), true)
-		_boxr(Vector3(2.6, 0.4, 3.6), Transform3D(bs2, (tw + pc + along_dir * 14.0) * 0.5 + Vector3(0, RAIL_Y - 0.2, 0)), M.concrete(Color(0.78, 0.78, 0.76)), true)
+		_elevator_shaft(Transform3D(bs2, tw), RAIL_Y)
+		_boxr(Vector3(1.4, 0.4, 1.6), Transform3D(bs2, tw - outn * 2.2 + Vector3(0, RAIL_Y - 0.2, 0)), M.concrete(Color(0.78, 0.78, 0.76)), true)
+		var ts: Vector3 = m + outn * 9.0 - along_dir * 14.0
+		_stair_tower(Transform3D(bs2, ts), RAIL_Y)
+		_boxr(Vector3(1.4, 0.4, 1.3), Transform3D(bs2, ts - outn * 2.25 - along_dir * 2.35 + Vector3(0, RAIL_Y - 0.2, 0)), M.concrete(Color(0.78, 0.78, 0.76)), true)
 		var lb := Label3D.new()
 		lb.text = "ESTAÇÃO " + names[k].to_upper()
 		lb.font_size = 64
@@ -1273,9 +1280,83 @@ func _rail() -> void:
 		lb.position = tw + along_dir * 1.7 + Vector3(0, 3.4, 0)
 		add_child(lb)
 		var s_at := _rail_s_of(pts, cum, m)
-		stations.append({"s": s_at, "name": names[k], "ground": tw + along_dir * 2.4 + Vector3(0, 0.3, 0), "plat": m + outn * 5.6 + along_dir * 11.0 + Vector3(0, RAIL_Y + 0.3, 0),
-			"board": m + outn * 3.4 + Vector3(0, RAIL_Y + 0.3, 0), "out": outn})
+		stations.append({"s": s_at, "name": names[k], "ground": tw + along_dir * 2.4 + Vector3(0, 0.3, 0), "plat": tw - outn * 2.3 + Vector3(0, RAIL_Y + 0.3, 0),
+			"board": m + outn * 3.4 + Vector3(0, RAIL_Y + 0.3, 0), "out": outn, "elev": Transform3D(bs2, tw), "stairs": ts - along_dir * 3.6 + outn * 0.75 + Vector3(0, 0.3, 0)})
 	rail = {"path": pts, "cum": cum, "len": total, "y": RAIL_Y, "stations": stations}
+
+## poço do elevador (3×3 m, local: x = para fora do anel, z = ao longo): porta embaixo na face +z,
+## porta em cima (altura y) na face −x (lado da plataforma). A cabine e as portas são de places.gd.
+func _elevator_shaft(base: Transform3D, y: float) -> void:
+	var H := y + 3.2
+	var wm := M.plain(Color(0.55, 0.58, 0.62), 0.4, 0.4)
+	var gl := M.plain(Color(0.3, 0.45, 0.55), 0.2, 0.6)
+	_lb(base, Vector3(0.15, H, 3.15), Vector3(1.5, H * 0.5, 0), wm)                    # fora
+	_lb(base, Vector3(3.15, H, 0.15), Vector3(0, H * 0.5, -1.5), wm)                   # −z
+	# +z: porta de baixo (x −0,75..0,75, até 2,4 m)
+	_lb(base, Vector3(0.75, H, 0.15), Vector3(-1.125, H * 0.5, 1.5), wm)
+	_lb(base, Vector3(0.75, H, 0.15), Vector3(1.125, H * 0.5, 1.5), wm)
+	_lb(base, Vector3(1.5, H - 2.4, 0.15), Vector3(0, 2.4 + (H - 2.4) * 0.5, 1.5), wm)
+	# −x: porta de cima (z −0,75..0,75, de y a y+2,4)
+	_lb(base, Vector3(0.15, H, 0.75), Vector3(-1.5, H * 0.5, -1.125), wm)
+	_lb(base, Vector3(0.15, H, 0.75), Vector3(-1.5, H * 0.5, 1.125), wm)
+	_lb(base, Vector3(0.15, y, 1.5), Vector3(-1.5, y * 0.5, 0), wm)
+	_lb(base, Vector3(0.15, H - y - 2.4, 1.5), Vector3(-1.5, y + 2.4 + (H - y - 2.4) * 0.5, 0), wm)
+	_lb(base, Vector3(3.2, 0.25, 3.2), Vector3(0, H, 0), wm)
+	# moldura colorida das portas e placa "ELEVADOR"
+	_lb(base, Vector3(1.8, 0.2, 0.05), Vector3(0, 2.5, 1.6), gl, false)
+	_lb(base, Vector3(0.05, 0.2, 1.8), Vector3(-1.6, y + 2.5, 0), gl, false)
+
+## torre de escada em U (3,3 × 6,3 m; local: x = para fora do anel, z = ao longo): 8 lances de y/8,
+## patamares nas pontas, parede no meio, rampa invisível de colisão em cada lance. Entrada embaixo
+## pela face −z (lado de fora), saída em cima pela face −x (patamar da ponta −z, lado da plataforma).
+func _stair_tower(base: Transform3D, y: float) -> void:
+	var H := y + 3.2
+	var nf := 8
+	var h := y / nf
+	var run := 3.4
+	var ns := 10
+	var wm := M.concrete(Color(0.7, 0.7, 0.68))
+	var stepm := M.concrete(Color(0.6, 0.6, 0.6))
+	var nose := M.plain(Color(0.85, 0.75, 0.2), 0.6)
+	for k in nf:
+		var lane: float = 0.75 if k % 2 == 0 else -0.75
+		var dirz: float = 1.0 if k % 2 == 0 else -1.0
+		var y0 := k * h
+		for j in ns:
+			var zz: float = dirz * (-run * 0.5 + (j + 0.5) * run / ns)
+			var top: float = y0 + (j + 1) * h / ns
+			_lb(base, Vector3(1.38, h / ns + 0.03, run / ns + 0.02), Vector3(lane, top - h / ns * 0.5, zz), stepm, false)
+			_lb(base, Vector3(1.38, 0.02, 0.04), Vector3(lane, top + 0.005, zz + dirz * run / ns * 0.46), nose, false)
+		var ang := atan2(h, run)
+		var ln := sqrt(h * h + run * run)
+		_col_box(Vector3(1.38, 0.1, ln), base * Transform3D(Basis(Vector3.RIGHT, -ang * dirz), Vector3(lane, y0 + h * 0.5 - 0.03, 0)))
+		# patamar na ponta de chegada (largura toda)
+		_lb(base, Vector3(3.0, 0.16, 1.3), Vector3(0, y0 + h - 0.08, dirz * (run * 0.5 + 0.65)), wm)
+		# embaixo do lance: laje inclinada visível (sem vão vazado)
+		_boxr(Vector3(1.38, 0.08, ln), base * Transform3D(Basis(Vector3.RIGHT, -ang * dirz), Vector3(lane, y0 + h * 0.5 - 0.12, 0)), wm, false)
+	_lb(base, Vector3(0.1, H, run), Vector3(0, H * 0.5, 0), wm)                        # parede do meio
+	_lb(base, Vector3(0.15, H, 6.3), Vector3(1.575, H * 0.5, 0), wm)                   # fora (+x)
+	_lb(base, Vector3(3.3, H, 0.15), Vector3(0, H * 0.5, 3.075), wm)                   # +z
+	# −z: entrada embaixo no lado +x (x 0..1,5, até 2,4 m)
+	_lb(base, Vector3(1.5, H, 0.15), Vector3(-0.825, H * 0.5, -3.075), wm)
+	_lb(base, Vector3(1.65, H - 2.4, 0.15), Vector3(0.825, 2.4 + (H - 2.4) * 0.5, -3.075), wm)
+	# −x: saída em cima no patamar da ponta −z (z −3..−1,7, de y a y+2,4)
+	_lb(base, Vector3(0.15, H, 4.7), Vector3(-1.575, H * 0.5, 0.8), wm)
+	_lb(base, Vector3(0.15, y, 1.6), Vector3(-1.575, y * 0.5, -2.35), wm)
+	_lb(base, Vector3(0.15, H - y - 2.4, 1.6), Vector3(-1.575, y + 2.4 + (H - y - 2.4) * 0.5, -2.35), wm)
+	_lb(base, Vector3(3.3, 0.25, 6.4), Vector3(0, H, 0), wm)
+	# luzes no teto de cada patamar (emissivo, sem luz real)
+	for k in nf:
+		_lb(base, Vector3(0.6, 0.04, 0.3), Vector3(0, (k + 1) * h + 2.6, (1.0 if k % 2 == 0 else -1.0) * 2.4), M.emissive(Color(1, 0.97, 0.9), 1.5), false)
+	var lb := Label3D.new()
+	lb.text = "ESCADA"
+	lb.font_size = 48
+	lb.pixel_size = 0.008
+	lb.modulate = Color(0.95, 0.85, 0.3)
+	lb.outline_size = 8
+	lb.shaded = false
+	add_child(lb)
+	lb.global_transform = base * Transform3D(Basis(Vector3.UP, PI), Vector3(0.75, 2.85, -3.2))
 
 ## ponto do anel a uma distância s do início
 static func _rail_at(pts: Array, cum: Array, s: float) -> Vector3:

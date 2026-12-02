@@ -341,7 +341,8 @@ func _spawn_point(pp: Vector3, min_d := 90.0) -> Array:
 	for k in 24:
 		var road: float = (rng.randi_range(0, city.N) - city.N * 0.5) * city.CELL
 		var along := clampf((pp.z if k % 2 == 0 else pp.x) + rng.randf_range(-160.0, 160.0), -ext, ext)
-		var pos := Vector3(road, 0.8, along) if k % 2 == 0 else Vector3(along, 0.8, road)
+		var lane: float = 3.2 if (k / 2) % 2 == 0 else -3.2      # numa faixa, nunca no eixo (pilares)
+		var pos := Vector3(road + lane, 0.8, along) if k % 2 == 0 else Vector3(along, 0.8, road + lane)
 		var d := Vector2(pos.x - pp.x, pos.z - pp.z).length()
 		var score := -absf(d - (min_d + 30.0))
 		if d < min_d:
@@ -455,20 +456,24 @@ func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 			if on_foot:
 				vmax = clampf((dg - 8.0) * 0.7 if not off_road else (dg - 2.0) * 0.8, 0.0, vmax)
 			main.traffic_sys.chase(c, goal, lead, u.nav, dt, vmax)
-			# travada de verdade (parede, prédio, outro carro) e longe: some e volta pela rua fora da vista
-			if c.linear_velocity.length() < 1.0 and d > 22.0:
-				u.stk = u.get("stk", 0.0) + dt
-				if u.stk > 7.0 and hidden_from_player(c.global_position):
-					u.stk = 0.0
-					var sp: Array = _spawn_point(pp, 90.0)
-					if not sp.is_empty():
-						c.global_position = sp[0]
-						c.rotation = Vector3(0, sp[1], 0)
-						c.linear_velocity = Vector3.ZERO
-						c.angular_velocity = Vector3.ZERO
-						u.nav = {}
-			else:
+			# travada de verdade (parede, pilar, prédio, outro carro) e longe: some e volta pela rua fora da vista.
+			# Mede o PROGRESSO a cada 5 s (antes só contava "parada": a viatura que ia e voltava em
+			# manobra presa num pilar nunca era reposicionada e a polícia "sumia")
+			u.pg_t = u.get("pg_t", 0.0) + dt
+			if u.pg_t > 5.0:
+				var moved: float = c.global_position.distance_to(u.get("pg_p", c.global_position + Vector3(99, 0, 0)))
+				u.pg_p = c.global_position
+				u.pg_t = 0.0
+				u.stk = u.get("stk", 0.0) + 5.0 if (moved < 6.0 and d > 22.0) else 0.0
+			if u.get("stk", 0.0) >= 5.0 and (hidden_from_player(c.global_position) or (u.stk >= 15.0 and d > 60.0)):
 				u.stk = 0.0
+				var sp: Array = _spawn_point(pp, 90.0)
+				if not sp.is_empty():
+					c.global_position = sp[0]
+					c.rotation = Vector3(0, sp[1], 0)
+					c.linear_velocity = Vector3.ZERO
+					c.angular_velocity = Vector3.ZERO
+					u.nav = {}
 			# parou no ponto da rua mais perto do jogador escondido: desce e vai a pé
 			if off_road and dg < 7.0 and c.linear_velocity.length() < 1.5 and d < 70.0:
 				u.stop_t = u.get("stop_t", 0.0) + dt
