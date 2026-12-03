@@ -181,7 +181,7 @@ func _update_lamps() -> void:
 		_lamp_mm.set_instance_color(li, LAMP_ON[L[2]] if on else LAMP_OFF[L[2]])
 
 ## carro bateu no poste do semáforo: o poste (com a caixa) vira um destroço com física e cai
-func break_pole(pl: Dictionary, push: Vector3) -> void:
+func break_pole(pl: Dictionary, push: Vector3, hitter: PhysicsBody3D = null) -> void:
 	if not pl.alive:
 		return
 	pl.alive = false
@@ -198,6 +198,8 @@ func break_pole(pl: Dictionary, push: Vector3) -> void:
 	rb.collision_layer = 0
 	rb.collision_mask = 1
 	rb.add_to_group("tmp")
+	if hitter != null and is_instance_valid(hitter):
+		rb.add_collision_exception_with(hitter)
 	main.add_child(rb)
 	rb.global_position = pl.p + Vector3(0, 2.2, 0)
 	var pm := MeshInstance3D.new()
@@ -256,7 +258,7 @@ func _poles_tick(dt: float) -> void:
 			if lp.y > 1.2 or lp.y < -4.0:
 				continue          # poste lá em cima (carro no túnel) ou embaixo (via expressa)
 			if absf(lp.x) < hs.x + 0.35 and absf(lp.z) < hs.z + 0.35 + c.linear_velocity.length() * 0.06:
-				break_pole(pl, c.linear_velocity)
+				break_pole(pl, c.linear_velocity, c)
 				c.linear_velocity *= 0.8
 				if c.has_method("take_damage"):
 					c.take_damage(4.0)

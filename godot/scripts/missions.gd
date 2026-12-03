@@ -65,7 +65,34 @@ const ROUTES := [
 	[[1, 2], [4, 2], [4, 1], [6, 1], [6, 5], [4, 5], [4, 6], [1, 6]],
 	[[2, 1], [5, 1], [5, 3], [2, 3], [2, 5], [6, 5], [6, 6], [1, 6], [1, 1]],
 	[[1, 3], [3, 3], [3, 1], [6, 1], [6, 6], [2, 6], [2, 4], [1, 4]],
+	[[2, 2], [5, 2], [5, 5], [2, 5]],
+	[[1, 1], [2, 1], [2, 2], [3, 2], [3, 3], [4, 3], [4, 4], [5, 4], [5, 5], [6, 5], [6, 6], [1, 6]],
 ]
+const ROUTE_NAMES := ["Circuito do Centro", "Zigue-zague", "Volta da Cidade", "Avenidas", "Quadrado Rápido", "Escadinha"]
+const CUSTOM_PRICE := 600
+var route_sel := -1
+var custom_route: Array = []
+
+## depois de escolher o carro: escolhe o trajeto (ou cria um, mais caro)
+func _choose_route() -> void:
+	var names: Array = []
+	for i in ROUTE_NAMES.size():
+		var L := 0.0
+		var r: Array = ROUTES[i]
+		for k in r.size():
+			L += (absf(r[k][0] - r[(k + 1) % r.size()][0]) + absf(r[k][1] - r[(k + 1) % r.size()][1])) * main.city.CELL
+		names.append("%s · %.1f km" % [ROUTE_NAMES[i], L / 1000.0])
+	main.ui.show_race_routes(names, CUSTOM_PRICE, func(i):
+		route_sel = i
+		custom_route = []
+		_start("race"),
+		func(r):
+			if main.money < CUSTOM_PRICE:
+				main._msg("Criar trajeto custa $%d" % CUSTOM_PRICE, true)
+				return
+			main.money -= CUSTOM_PRICE
+			custom_route = r
+			_start("race"))
 
 func setup(m: Node3D) -> void:
 	main = m
@@ -283,11 +310,11 @@ func offer_options(g: Dictionary) -> Array:
 	if id == "race":
 		var veh = main.player.vehicle
 		if veh != null:
-			out.append(["Certeza que quer iniciar com esse veículo? SIM", true, func(): rent_i = -1; _start("race")])
+			out.append(["Certeza que quer iniciar com esse veículo? SIM", true, func(): rent_i = -1; _choose_route()])
 		for i in RENT.size():
 			var it: Dictionary = RENT[i]
 			var ii := i
-			out.append(["Alugar %s · $%d" % [it.name, it.price], main.money >= it.price, func(): rent_i = ii; _start("race")])
+			out.append(["Alugar %s · $%d" % [it.name, it.price], main.money >= it.price, func(): rent_i = ii; _choose_route()])
 	else:
 		out.append(["INICIAR", true, func(): _start(id)])
 	return out
@@ -544,6 +571,10 @@ var _nitro_used := false
 func _race_start() -> void:
 	var route: Array = ROUTES[route_i % ROUTES.size()]
 	route_i += 1
+	if not custom_route.is_empty():
+		route = custom_route
+	elif route_sel >= 0:
+		route = ROUTES[route_sel % ROUTES.size()]
 	checkpoints = []
 	for q in route:
 		checkpoints.append(_node(q))
@@ -785,6 +816,19 @@ func _draft_fx(c, cur: float) -> void:
 			m.position.z = -hz2 - ln * 0.5
 
 
+## ponto i do trajeto deslocado para a faixa da direita do trecho que chega nele (e um pouco
+## para dentro da curva seguinte, para não cortar a esquina)
+func lane_point(i: int, off: float) -> Vector3:
+	var n := checkpoints.size()
+	var b: Vector3 = checkpoints[i % n]
+	var a: Vector3 = checkpoints[(i - 1 + n) % n]
+	var c: Vector3 = checkpoints[(i + 1) % n]
+	var d1 := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
+	var d2 := Vector3(c.x - b.x, 0, c.z - b.z).normalized()
+	var r1 := Vector3(-d1.z, 0, d1.x)
+	var r2 := Vector3(-d2.z, 0, d2.x)
+	return b + (r1 + r2).normalized() * off if (r1 + r2).length() > 0.1 else b + r1 * off
+
 ## desvia de carros da rua à frente: desloca o alvo para o lado livre
 func _dodge(rc, tgt: Vector3) -> Vector3:
 	var b: Basis = rc.global_transform.basis
@@ -812,6 +856,29 @@ func _dodge(rc, tgt: Vector3) -> Vector3:
 		if ahead < best:
 			best = ahead
 			lat = side
+	# pilares do trem elevado/via expressa no meio da rua: passa pelo lado em que já está
+	var pb := 99.0
+	var plat := 0.0
+	var pwp := Vector3.ZERO
+	var p2 := Vector2(rc.global_position.x, rc.global_position.z)
+	for pl in main.city.pillars:
+		var dv: Vector2 = pl - p2
+		if dv.length_squared() > look * look:
+			continue
+		var d3 := Vector3(dv.x, 0, dv.y)
+		var ah := d3.dot(fwd)
+		if ah < 1.0 or ah > look:
+			continue
+		var sd := d3.dot(rt)
+		if absf(sd) > 2.4:
+			continue
+		if ah < pb:
+			pb = ah
+			plat = sd
+			pwp = Vector3(pl.x, rc.global_position.y, pl.y)
+	if pb < best:
+		var pp := -signf(plat) if absf(plat) > 0.2 else 1.0
+		return pwp + rt * pp * 3.4 + fwd * 2.0
 	if best > 90.0:
 		return tgt
 	var push := -signf(lat) if absf(lat) > 0.3 else 1.0
@@ -908,7 +975,15 @@ func _race_tick(dt: float, veh) -> void:
 			r.car = _racer_car(r, sp[0], sp[1])
 			r.car.hold = false
 			continue
-		drive_to(rc, _dodge(rc, tgt), nxt, race_top * r.skill)
+		# corre numa faixa (à direita do eixo; cada piloto numa distância), não no eixo da rua, onde
+		# ficam os pilares do trem elevado e da via expressa
+		var ln: float = r.get("lane", 0.0)
+		if ln == 0.0:
+			ln = rng.randf_range(2.6, 4.2)
+			r.lane = ln
+		var ltgt := lane_point(r.cp, ln)
+		var lnxt := lane_point(r.cp + 1, ln)
+		drive_to(rc, _dodge(rc, ltgt), lnxt, race_top * r.skill)
 		if Vector2(rc.global_position.x - tgt.x, rc.global_position.z - tgt.z).length() < 9.0:
 			r.cp += 1
 			if r.cp % n == 0:

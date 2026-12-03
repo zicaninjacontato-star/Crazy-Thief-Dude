@@ -1239,6 +1239,7 @@ func _rail() -> void:
 		var on_line: bool = absf(absf(p.x) - RAIL_R) < 0.5 or absf(absf(p.z) - RAIL_R) < 0.5
 		if on_line and not near_x and absf(p.x - EXP_X) > 9.0:
 			_box(Vector3(1.4, RAIL_Y - 0.8, 1.4), Vector3(p.x, (RAIL_Y - 0.8) * 0.5, p.z), conc, true)
+			pillars.append(Vector2(p.x, p.z))
 		s += 16.0
 	# estações no meio de cada lado (plataforma e elevador do lado de fora do anel)
 	var stations: Array = []
@@ -1392,7 +1393,8 @@ const HOSPITAL_BLOCK := Vector2i(1, 4)     # hospital de 3 andares com heliponto
 const GANG_BLOCK := Vector2i(5, 6)       # esconderijo da Gangue Rosa (o da Verde fica ao sul, x −90)
 var _store_info := {}        # tipo -> {door, counter, clerk, center, x0, x1, z0, z1}
 var station_cars: Array = []     # vagas da garagem da polícia [pos, yaw]
-var station := {}                # pontos da delegacia: cela, saída da garagem, heliponto, porta
+var station := {}
+var pillars: Array = []          # Vector2 dos pilares no meio das ruas (trem elevado, via expressa): a IA desvia                # pontos da delegacia: cela, saída da garagem, heliponto, porta
 var safehouse := {}              # casa segura: spawn, cama, porta
 
 ## loja de um andar: paredes, vitrine de vidro na frente (sul) e um interior de verdade visto de fora
@@ -1682,7 +1684,7 @@ func props_near(p: Vector3) -> Array:
 	return out
 
 ## derruba um poste/árvore: some da MultiMesh e vira corpo rígido empurrado pela batida
-func break_prop(i: int, vel: Vector3) -> void:
+func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	var pr: Dictionary = props[i]
 	if not pr.alive:
 		return
@@ -1740,9 +1742,38 @@ func break_prop(i: int, vel: Vector3) -> void:
 		var old = _fallen.pop_front()
 		if is_instance_valid(old):
 			old.queue_free()
-	rb.global_position = p + Vector3(0, 0.02, 0)
-	var dir := Vector3(vel.x, 0, vel.z)
-	rb.apply_impulse(dir * rb.mass * 0.45, Vector3(0, 2.5, 0))
+	rb.global_position = p + Vector3(0, 0.05, 0)
+	# quebra como o semáforo: o poste/tronco parte na base e TOMBA para a frente do carro (antes levava
+	# um impulso enorme e saía voando para longe/sumia). Não colide com carros (camada 0), só com o chão.
+	rb.collision_layer = 0
+	if hitter != null and is_instance_valid(hitter):
+		rb.add_collision_exception_with(hitter)      # não cai em cima do capô e vai junto com o carro
+	rb.angular_damp = 0.8
+	rb.linear_damp = 0.3
+	var hv := Vector3(vel.x, 0, vel.z).limit_length(14.0)
+	rb.linear_velocity = hv * (0.4 if pr.type == "lamp" else 0.22) + Vector3(0, 0.6, 0)
+	rb.angular_velocity = (Vector3(hv.z, 0, -hv.x).normalized() * randf_range(1.4, 2.6)) if hv.length() > 0.1 else Vector3(1.5, 0, 0)
+	# toco que fica no chão (tronco lascado / base do poste)
+	var stump := MeshInstance3D.new()
+	var cy := CylinderMesh.new()
+	cy.top_radius = 0.12 if pr.type == "lamp" else 0.2
+	cy.bottom_radius = 0.14 if pr.type == "lamp" else 0.26
+	cy.height = 0.45 if pr.type == "lamp" else 0.7
+	cy.radial_segments = 6
+	stump.mesh = cy
+	stump.material_override = pmm.pole.material_override if pr.type == "lamp" else pmm.trunk.material_override
+	get_parent().add_child(stump)
+	stump.add_to_group("tmp")
+	stump.global_position = p + Vector3(0, cy.height * 0.5, 0)
+	stump.rotation = Vector3(randf_range(-0.15, 0.15), randf() * TAU, randf_range(-0.15, 0.15))
+	pr.stump = stump
+	# parado: congela (não fica rolando); some depois de 60 s
+	get_tree().create_timer(8.0).timeout.connect(func():
+		if is_instance_valid(rb) and rb.linear_velocity.length() < 0.6:
+			rb.freeze = true)
+	get_tree().create_timer(60.0).timeout.connect(func():
+		if is_instance_valid(rb):
+			rb.queue_free())
 	rb.get_tree().create_timer(60.0).timeout.connect(rb.queue_free)
 
 ## reinício do mundo: postes e árvores derrubados voltam ao lugar
@@ -1751,6 +1782,8 @@ func restore_props() -> void:
 		if pr.alive:
 			continue
 		pr.alive = true
+		if pr.has("stump") and is_instance_valid(pr.stump):
+			pr.stump.queue_free()
 		var p: Vector3 = pr.pos
 		if pr.type == "lamp":
 			pmm.pole.multimesh.set_instance_transform(pr.idx, pr.xf0[0])
@@ -3496,6 +3529,7 @@ func _expressway() -> void:
 				near_x = true
 		if not near_x:
 			_box(Vector3(1.0, h - 0.7, 1.6), Vector3(x, (h - 0.7) * 0.5, zp), conc, true)
+			pillars.append(Vector2(x, zp))
 			_box(Vector3(w, 0.8, 1.8), Vector3(x, h - 1.1, zp), conc, false)       # travessa embaixo do tabuleiro
 		zp += 16.0
 	# rampas nas duas pontas (descem 60 m) e um trecho de rua até a avenida do sul

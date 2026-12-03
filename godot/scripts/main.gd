@@ -270,6 +270,7 @@ var estate = null      # imóveis e negócios (Lote 28)
 var club_sys = null    # boate (Lote 28b)
 var collect = null     # coleções (Lote 28b)
 var places = null      # posto, academia, quadra e trem (Lote 29b)
+var fire = null        # molotov, gente e carros pegando fogo (Lote 32)
 const PLACE_ACTS := ["gym", "bb_start", "bb_shoot", "elev_up", "elev_down", "elev_call", "rail_on", "rail_off"]
 
 # ---------------------------------------------------------------- celular: 190 / 192 / 666
@@ -618,6 +619,8 @@ func new_game() -> void:
 	combat.owned = {"fist": true}
 	combat.ammo = {}
 	combat.wmods = {}
+	combat.vsel = {}
+	combat.vown = {}
 	combat.weapon = "fist"
 	tod = 10.0
 	play_s = 0.0
@@ -662,6 +665,8 @@ func load_game() -> void:
 		am[k] = int(ad[k])
 	combat.ammo = am
 	combat.wmods = d.get("wmods", {}).duplicate(true)
+	combat.vsel = d.get("vsel", {}).duplicate(true)
+	combat.vown = d.get("vown", {}).duplicate(true)
 	var w: String = d.get("weapon", "fist")
 	combat.weapon = w if ow.has(w) else "fist"
 	tod = float(d.get("time", 10.0))
@@ -875,6 +880,9 @@ func _spawn_extras() -> void:
 	places = preload("res://scripts/places.gd").new()
 	add_child(places)
 	places.setup(self)
+	fire = preload("res://scripts/fire.gd").new()
+	add_child(fire)
+	fire.setup(self)
 
 ## batida de qualquer veículo
 func _on_crash(c, dv: float) -> void:
@@ -2337,7 +2345,7 @@ func _props_tick() -> void:
 			if c.kind == "bus":
 				need *= 0.6
 			if spd >= need:
-				city.break_prop(i, v)
+				city.break_prop(i, v, c)
 				c.linear_velocity = v * (0.85 if pr.type == "lamp" else 0.6)
 				c.take_damage(4.0 if pr.type == "lamp" else 10.0)
 				audio.play("crash", pr.pos, 2.0)
@@ -2566,6 +2574,8 @@ func _process(dt: float) -> void:
 		collect.tick(dt)
 	if places:
 		places.tick(dt)
+	if fire:
+		fire.tick(dt)
 	_enter_hold_tick(dt)
 	_bus_ride_tick(dt)
 	_moto_tip_tick(dt)
@@ -2797,7 +2807,7 @@ func _process(dt: float) -> void:
 					shop_near = sh.type
 					match sh.type:
 						"food": shop_action = "eat"
-						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade"] else "snack"
+						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade", "molotov"] else "snack"
 						"tuning": shop_action = ""
 						"club": shop_action = "drink"
 						_: shop_action = "buy"
@@ -3766,6 +3776,41 @@ func _test9(v: String) -> void:
 		if frames > 5:
 			cam_yaw = PI * 0.75
 			cam_pitch = -0.2
+	if v == "molotov":
+		# Lote 32: molotov joga fogo no chão; pedestre/policial pegam fogo; carro do trânsito pega fogo
+		# (motorista sai queimando); jogador sai de carro em chamas pegando fogo
+		if frames == 4:
+			player.global_position = my_car.global_position + Vector3(-5.0, 0, 12.0)
+			cam_yaw = 0.0
+			cam_pitch = -0.3
+			var q := _static_ped(player.global_position + Vector3(0, 0, -6.0), 0.0, [Color(0.2, 0.4, 0.8), Color(0.2, 0.2, 0.25), Color(0.8, 0.6, 0.45), Color(0.1, 0.08, 0.06)])
+			q.mode = ""
+			set_meta("mq", q)
+			combat.owned["molotov"] = true
+			combat.ammo["molotov"] = 3
+			combat.weapon = "molotov"
+			combat._equip()
+		if frames == 12:
+			combat.shoot()
+		if frames == 20:
+			var a: Dictionary = traffic_sys.agents[0] if not traffic_sys.agents.is_empty() else {}
+			if not a.is_empty():
+				set_meta("mc", a.car)
+				fire.ignite_car(a.car)
+		if frames == 30:
+			fire.molotov_at(get_meta("mq").global_position)
+		if frames == 200 and OS.get_environment("EXITFIRE") != "":
+			finish_enter(my_car)
+		if frames == 210 and OS.get_environment("EXITFIRE") != "":
+			my_car.ignite(10.0)
+		if frames == 240 and OS.get_environment("EXITFIRE") != "":
+			eject_player(Vector3.ZERO)
+		if frames % 20 == 0:
+			var q2 = get_meta("mq")
+			var mc = get_meta("mc", null)
+			print("MOL ", frames, " patches=", fire.patches.size(), " burning=", fire.burning.map(func(b): return b.kind), " ped_hp=", (snappedf(q2.hp, 1) if is_instance_valid(q2) else -1), " ped_down=", (q2.down if is_instance_valid(q2) else true),
+				" car_burn=", (snappedf(mc.burn_t, 0.1) if mc and is_instance_valid(mc) else -1), " car_hp=", (snappedf(mc.hp, 1) if mc and is_instance_valid(mc) else -1), " tires=", (mc.burst.size() if mc and is_instance_valid(mc) else -1), " soot=", (mc._soot if mc and is_instance_valid(mc) else -1),
+				" php=", snappedf(hp, 1), " ammo=", combat.ammo.get("molotov", 0), " gren=", combat.grenades.size())
 	if v == "shotdeath":
 		# 4 pedestres em fila: pistola no tronco, pistola na cabeça, espingarda, tiro na perna (rasteja)
 		if frames == 4:
@@ -5582,6 +5627,12 @@ func _test_views() -> void:
 	if v == "wheel" and frames == 20:
 		combat.owned = {"fist": true, "pistol": true, "rifle": true, "rpg": true, "grenade": true}
 		combat.ammo = {"pistol": 30, "rifle": 90, "rpg": 3, "grenade": 4}
+		combat.owned["molotov"] = true
+		combat.ammo["molotov"] = 3
+		combat.vown = {"pistol": ["40", "rev", "deagle"], "rifle": ["fal"]}
+		combat.set_variant("pistol", "deagle")
+		print("VAR pistol=", combat.vid("pistol"), " dmg=", combat.wd("pistol").dmg, " mag=", combat.mag_of("pistol"), " name=", combat.wd("pistol").name)
+		print("VAR cycle=", combat.cycle_variant("pistol", 1), " ", combat.cycle_variant("pistol", 1), " ", combat.cycle_variant("pistol", -1), " rifle=", combat.cycle_variant("rifle", 1), " smg=", combat.cycle_variant("smg", 1))
 		ui.show_wheel()
 	if v == "rpg":
 		if frames == 4:
@@ -5675,7 +5726,17 @@ func _test_views() -> void:
 		if frames == 10:
 			print("RACE action=", shop_action, " near=", missions.near_giver.get("id", ""), " opts=", missions.offer_options(missions.near_giver).map(func(o): return o[0]))
 			var oi := int(OS.get_environment("RENT")) if OS.get_environment("RENT") != "" else 1
-			missions.offer_options(missions.near_giver)[oi][2].call()
+			# (a opção agora abre a escolha do trajeto; o teste escolhe direto)
+			missions.rent_i = oi
+			missions.route_sel = int(OS.get_environment("RROUTE")) if OS.get_environment("RROUTE") != "" else 0
+			if OS.get_environment("RCUSTOM") != "":
+				var rp: Array = []
+				for t in OS.get_environment("RCUSTOM").split(";"):
+					var xy := t.split(",")
+					rp.append(Vector2i(int(xy[0]), int(xy[1])))
+				missions.custom_route = ui._route_full(rp).map(func(q): return [q.x, q.y])
+				print("RACE custom=", missions.custom_route)
+			missions._start("race")
 		if frames == int(OS.get_environment("RKILL")) and missions.racers.size() > 0:
 			missions.racers[0].car.take_damage(5000.0)
 			print("RACE kill racer0")
@@ -5693,7 +5754,7 @@ func _test_views() -> void:
 			elif rt < 0.4 and OS.get_environment("NITRO") != "":
 				player.vehicle.throttle = 1.0 if (rt > 0.1 and rt < 0.2) or rt > 0.3 else 0.0
 			else:
-				missions.drive_to(player.vehicle, missions.checkpoints[missions.cp_i % n], missions.checkpoints[(missions.cp_i + 1) % n], 30.0)
+				missions.drive_to(player.vehicle, missions._dodge(player.vehicle, missions.lane_point(missions.cp_i, 3.0)), missions.lane_point(missions.cp_i + 1, 3.0), 30.0)
 		if frames % 40 == 0:
 			var rs: Array = missions.racers.map(func(r): return [r.lap, r.cp, snappedf(r.car.linear_velocity.length(), 1)] if is_instance_valid(r.car) else "x")
 			if player.vehicle:
@@ -5818,7 +5879,8 @@ func _test_views() -> void:
 			var c2 = get_meta("pc")
 			c2.throttle = 1.0
 			c2.steer_in = 0.0
-			print("PRP ", frames, " lamp_alive=", get_meta("pr").alive, " car_v=", snappedf(c2.linear_velocity.length(), 0.1), " hp=", snappedf(c2.hp, 1), " z=", snappedf(c2.global_position.z, 0.1))
+			var fl0 = city._fallen[-1] if city._fallen.size() > 0 and is_instance_valid(city._fallen[-1]) else null
+			print("PRP ", frames, " fallen=", (fl0.global_position.snapped(Vector3.ONE * 0.1) if fl0 else Vector3.ZERO), " up=", (snappedf(fl0.global_transform.basis.y.y, 0.01) if fl0 else 0.0), " pr=", get_meta("pr").pos, " lamp_alive=", get_meta("pr").alive, " car_v=", snappedf(c2.linear_velocity.length(), 0.1), " hp=", snappedf(c2.hp, 1), " z=", snappedf(c2.global_position.z, 0.1))
 	if v == "motocrash":
 		if frames == 4:
 			var mo = null
@@ -5920,6 +5982,16 @@ func _shot_tick() -> void:
 			ui._gun_custom = true
 			ui.show_guns("rifle")
 			print("GCU mag=", combat.mag_of("rifle"), " sil=", combat.wm("rifle"))
+		if OS.get_environment("GVAR") != "" and shot_view == "shop":
+			combat.owned["pistol"] = true
+			combat.ammo["pistol"] = 60
+			combat.vown["pistol"] = ["rev"]
+			combat.set_variant("pistol", OS.get_environment("GVAR"))
+			ui.show_guns("pistol")
+			if OS.get_environment("GSCROLL") != "":
+				for sc0 in ui._scrolls:
+					if is_instance_valid(sc0):
+						sc0.scroll_vertical = 999
 	if shot_view == "buy":
 		if frames == 10:
 			new_game()
@@ -6801,6 +6873,8 @@ func reset_world() -> void:
 		incidents.clear()
 	if places:
 		places.reset()
+	if fire:
+		fire.reset()
 	for c in cars:
 		if is_instance_valid(c):
 			c.queue_free()

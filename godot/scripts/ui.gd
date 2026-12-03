@@ -36,6 +36,7 @@ const GUNS := [
 	{"id": "sniper", "name": "Sniper", "price": 4000, "ammo": 15},
 	{"id": "rpg", "name": "Bazuca", "price": 8000, "ammo": 4},
 	{"id": "grenade", "name": "Granadas (5)", "price": 600, "ammo": 5},
+	{"id": "molotov", "name": "Coquetéis molotov (5)", "price": 450, "ammo": 5},
 	{"id": "ammo_pistol", "name": "Munição de pistola (+60)", "price": 80, "pack": 60},
 	{"id": "ammo_smg", "name": "Munição de submetralhadora (+150)", "price": 150, "pack": 150},
 	{"id": "ammo_shotgun", "name": "Cartuchos (+20)", "price": 120, "pack": 20},
@@ -249,14 +250,16 @@ func show_wheel() -> void:
 	var s := get_viewport().get_visible_rect().size
 	var c := s * 0.5
 	var list: Array = W.ORDER
-	var R := minf(s.y * 0.34, 230.0)
+	var R := minf(s.y * 0.42, 290.0)
 	for i in list.size():
 		var w: String = list[i]
 		var a := -PI * 0.5 + TAU * i / list.size()
 		var b := Button.new()
 		var has: bool = main.combat.owned.get(w, false)
 		var am: int = main.combat.ammo.get(w, 0)
-		b.text = W.DATA[w].name + ("" if w == "fist" else "\n%d" % am)
+		b.text = (main.combat.wd(w).name if W.DATA.has(w) else w) + ("" if w == "fist" else "\n%d" % am)
+		if main.combat.owned_variants(w).size() > 1:
+			b.text += "  ◀ ▶"
 		b.disabled = not has or (w != "fist" and am <= 0)
 		b.custom_minimum_size = Vector2(150, 90)
 		b.size = Vector2(150, 90)
@@ -268,7 +271,23 @@ func show_wheel() -> void:
 		st.border_color = Color(1, 0.85, 0.3, 0.8)
 		st.set_border_width_all(2)
 		b.add_theme_stylebox_override("normal", st)
-		b.pressed.connect(func(): main.combat.select(w); _close_wheel())
+		# deslizar o dedo para o lado em cima da arma troca o modelo (9mm → .40 → revólver...)
+		b.gui_input.connect(func(e):
+			if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
+				if e.pressed:
+					b.set_meta("x0", e.position.x)
+				elif b.has_meta("x0"):
+					var dx: float = e.position.x - float(b.get_meta("x0"))
+					b.remove_meta("x0")
+					if absf(dx) > 36.0 and main.combat.owned_variants(w).size() > 1:
+						main.combat.cycle_variant(w, 1 if dx > 0.0 else -1)
+						b.set_meta("swiped", true)
+						b.text = main.combat.wd(w).name + "\n%d" % main.combat.ammo.get(w, 0) + "  ◀ ▶")
+		b.pressed.connect(func():
+			if b.has_meta("swiped"):
+				b.remove_meta("swiped")
+				return
+			main.combat.select(w); _close_wheel())
 		wheel.add_child(b)
 	var lb := Label.new()
 	lb.text = "ARMAS"
@@ -436,6 +455,127 @@ func show_mission_offer(title: String, desc: String, opts: Array) -> void:
 		var cb: Callable = o[2]
 		_btn(box, o[0], func(): _close(); cb.call(), o[1])
 	_btn(box, "AGORA NÃO", _close)
+
+## escolha do trajeto do racha (trajetos prontos de graça; criar o seu custa mais)
+func show_race_routes(names: Array, custom_price: int, pick: Callable, custom: Callable) -> void:
+	var box := _open("ESCOLHA O TRAJETO")
+	for i in names.size():
+		var ii := i
+		_btn(box, names[i], func(): _close(); pick.call(ii))
+	_btn(box, "CRIAR MEU TRAJETO · $%d" % custom_price, func(): show_route_editor(custom_price, custom), main.money >= custom_price)
+	_btn(box, "VOLTAR", _close)
+
+## editor de trajeto: toque nos cruzamentos (grade da cidade) em ordem; trechos que não estão na mesma
+## rua ganham uma curva automática; o trajeto fecha voltando ao 1º ponto
+var _rt_pts: Array = []
+func show_route_editor(price: int, done: Callable) -> void:
+	_rt_pts = []
+	var box := _open("CRIAR TRAJETO")
+	_info(box, "Toque nos cruzamentos em ordem (mín. 3). A volta fecha no 1º ponto.", Color(0.9, 0.9, 0.6))
+	var cv := Control.new()
+	cv.custom_minimum_size = Vector2(420, 420)
+	cv.mouse_filter = Control.MOUSE_FILTER_STOP
+	box.add_child(cv)
+	var lb := _info(box, "0 pontos")
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row)
+	var go_b: Button
+	var refresh := func():
+		lb.text = "%d pontos · %.1f km por volta" % [_rt_pts.size(), _route_len(_rt_pts) / 1000.0]
+		if go_b:
+			go_b.disabled = _rt_pts.size() < 3 or main.money < price
+		cv.queue_redraw()
+	cv.draw.connect(func():
+		cv.draw_rect(Rect2(Vector2.ZERO, cv.size), Color(0.12, 0.14, 0.13))
+		for q in 8:
+			var a := _rt_xy(cv, Vector2i(q, 0))
+			var b := _rt_xy(cv, Vector2i(q, 7))
+			cv.draw_line(a, b, Color(0.35, 0.35, 0.37), 7.0)
+			var c2 := _rt_xy(cv, Vector2i(0, q))
+			var d2 := _rt_xy(cv, Vector2i(7, q))
+			cv.draw_line(c2, d2, Color(0.35, 0.35, 0.37), 7.0)
+		var full := _route_full(_rt_pts)
+		for i in full.size():
+			if i + 1 < full.size() or full.size() >= 3:
+				var col := Color(1.0, 0.75, 0.1) if i + 1 < full.size() else Color(1.0, 0.75, 0.1, 0.4)
+				cv.draw_line(_rt_xy(cv, full[i]), _rt_xy(cv, full[(i + 1) % full.size()]), col, 5.0)
+		for x in range(1, 7):
+			for y in range(1, 7):
+				cv.draw_circle(_rt_xy(cv, Vector2i(x, y)), 9.0, Color(0.7, 0.7, 0.7))
+		for i in _rt_pts.size():
+			cv.draw_circle(_rt_xy(cv, _rt_pts[i]), 13.0, Color(0.2, 0.9, 0.3) if i == 0 else Color(1, 0.75, 0.1))
+			cv.draw_string(ThemeDB.fallback_font, _rt_xy(cv, _rt_pts[i]) + Vector2(-6, 7), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0, 0, 0)))
+	cv.gui_input.connect(func(ev):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			var best := Vector2i(-1, -1)
+			var bd := 30.0
+			for x in range(1, 7):
+				for y in range(1, 7):
+					var d: float = (_rt_xy(cv, Vector2i(x, y)) - ev.position).length()
+					if d < bd:
+						bd = d
+						best = Vector2i(x, y)
+			if best.x >= 0 and (_rt_pts.is_empty() or _rt_pts[-1] != best):
+				_rt_pts.append(best)
+				refresh.call())
+	var un := Button.new()
+	un.text = "DESFAZER"
+	un.custom_minimum_size = Vector2(160, 56)
+	un.add_theme_font_size_override("font_size", 20)
+	un.pressed.connect(func():
+		if not _rt_pts.is_empty():
+			_rt_pts.pop_back()
+		refresh.call())
+	row.add_child(un)
+	var cl := Button.new()
+	cl.text = "LIMPAR"
+	cl.custom_minimum_size = Vector2(160, 56)
+	cl.add_theme_font_size_override("font_size", 20)
+	cl.pressed.connect(func():
+		_rt_pts.clear()
+		refresh.call())
+	row.add_child(cl)
+	go_b = _btn(box, "CORRER NESTE TRAJETO · $%d" % price, func():
+		var r := []
+		for q in _route_full(_rt_pts):
+			r.append([q.x, q.y])
+		_close()
+		done.call(r), false)
+	_btn(box, "VOLTAR", _close)
+	refresh.call()
+
+func _rt_xy(cv: Control, q: Vector2i) -> Vector2:
+	var m := 22.0
+	var st: float = (minf(cv.size.x, cv.size.y) - m * 2.0) / 7.0
+	return Vector2(m + q.x * st, m + (7 - q.y) * st)      # norte (+z) para cima
+
+## pontos tocados + curvas automáticas (trechos sempre por uma rua só) + volta ao 1º
+func _route_full(pts: Array) -> Array:
+	var out: Array = []
+	for i in pts.size():
+		var q: Vector2i = pts[i]
+		if not out.is_empty():
+			var pr: Vector2i = out[-1]
+			if pr.x != q.x and pr.y != q.y:
+				out.append(Vector2i(q.x, pr.y))
+		if out.is_empty() or out[-1] != q:
+			out.append(q)
+	if out.size() >= 3:
+		var last: Vector2i = out[-1]
+		var first: Vector2i = out[0]
+		if last.x != first.x and last.y != first.y:
+			out.append(Vector2i(first.x, last.y))
+	return out
+
+func _route_len(pts: Array) -> float:
+	var full := _route_full(pts)
+	var L := 0.0
+	for i in full.size():
+		var a: Vector2i = full[i]
+		var b: Vector2i = full[(i + 1) % full.size()]
+		L += (absf(a.x - b.x) + absf(a.y - b.y)) * 64.0
+	return L if full.size() >= 3 else 0.0
 
 ## placar do racha: posição, nome e tempo de cada um; CONTINUAR reinicia o mundo no estacionamento
 func show_race_results(rows: Array, prize: int, done: Callable) -> void:
@@ -947,7 +1087,7 @@ func apply_now() -> void:
 
 func save_game() -> void:
 	var c = main.combat
-	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
+	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "vsel": c.vsel, "vown": c.vown, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
 		"estate": main.estate.to_dict() if main.estate else {},
 		"coll": main.collect.to_dict() if main.collect else {},
 		"fit": main.places.to_dict() if main.places else {},
@@ -1108,7 +1248,7 @@ func _tune_set(cat: String, v) -> void:
 
 # ---------------------------------------------------------------- AMMU★NATION nova: prévia 3D + estatísticas
 const W := preload("res://scripts/weapons.gd")
-const GUN_LIST := ["pistol", "smg", "shotgun", "rifle", "sniper", "rpg", "grenade"]
+const GUN_LIST := ["pistol", "smg", "shotgun", "rifle", "sniper", "rpg", "grenade", "molotov"]
 var _gun_sel := "pistol"
 var _gun_custom := false
 var _wm_preview := {}
@@ -1180,10 +1320,16 @@ func show_guns(sel: String) -> void:
 	_btn(left, "Colete à prova de balas — $%d" % arm.price, func(): _buy_gun(arm); show_guns(_gun_sel), main.money >= arm.price and main.armor < 99.0).custom_minimum_size = Vector2(380, 54)
 	_btn(left, "SAIR", _close).custom_minimum_size = Vector2(380, 54)
 	# ---- detalhe à direita: prévia 3D girando e estatísticas
+	var rsc := ScrollContainer.new()
+	rsc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rsc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	hb.add_child(rsc)
+	_scrolls.append(rsc)
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 8)
-	hb.add_child(right)
+	rsc.add_child(right)
 	var svc := SubViewportContainer.new()
 	svc.custom_minimum_size = Vector2(560, 260)
 	svc.stretch = true
@@ -1216,21 +1362,23 @@ func show_guns(sel: String) -> void:
 	sv.add_child(we)
 	var pivot := Node3D.new()
 	sv.add_child(pivot)
-	var gun: Node3D = W.gun_mesh(sel, _wm_preview if not _wm_preview.is_empty() else c.wm(sel))
-	var length: float = {"pistol": 0.3, "smg": 0.5, "shotgun": 0.95, "rifle": 1.05, "sniper": 1.15, "rpg": 1.15, "grenade": 0.15}[sel]
-	gun.scale = Vector3.ONE * (1.25 / length if sel != "grenade" else 4.0)
+	var gmods: Dictionary = (_wm_preview if not _wm_preview.is_empty() else c.wm(sel)).duplicate()
+	gmods["v"] = c.vid(sel)
+	var gun: Node3D = W.gun_mesh(sel, gmods)
+	var length: float = {"pistol": 0.3, "smg": 0.5, "shotgun": 0.95, "rifle": 1.05, "sniper": 1.15, "rpg": 1.15, "grenade": 0.15, "molotov": 0.15}[sel]
+	gun.scale = Vector3.ONE * (1.25 / length if not sel in ["grenade", "molotov"] else 4.0)
 	# no modelo o cano é −Y e o cabo é −Z: cano para +X e cabo para baixo, centralizado
 	gun.basis = Basis(Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 1, 0)).scaled(gun.scale)
 	var holder := Node3D.new()
 	holder.rotation.x = 0.2
 	holder.add_child(gun)
-	gun.position = Vector3(-length * gun.scale.x * 0.45, 0.05, 0) if sel != "grenade" else Vector3.ZERO
+	gun.position = Vector3(-length * gun.scale.x * 0.45, 0.05, 0) if not sel in ["grenade", "molotov"] else Vector3.ZERO
 	pivot.add_child(holder)
 	var tw := pivot.create_tween().set_loops()
 	pivot.rotation.y = -0.5
 	tw.tween_property(pivot, "rotation:y", TAU - 0.5, 8.0).from(-0.5)
-	# nome e estatísticas
-	var d: Dictionary = W.DATA[sel]
+	# nome e estatísticas (do modelo em uso)
+	var d: Dictionary = c.wd(sel)
 	var nm := Label.new()
 	nm.text = d.name
 	nm.add_theme_font_size_override("font_size", 34)
@@ -1242,8 +1390,8 @@ func show_guns(sel: String) -> void:
 	var pel: int = d.get("pellets", 1)
 	var stats := [["Dano", minf(1.0, d.dmg * pel / 200.0), "%d" % int(d.dmg * pel)],
 		["Cadência", minf(1.0, (1.0 / d.rate) / 12.0), "%.1f tiros/s" % (1.0 / d.rate)],
-		["Recuo", c.RECOIL.get(sel, 0.0), "%d%%" % int(c.RECOIL.get(sel, 0.0) * 100.0)],
-		["Recarga", minf(1.0, c.RELOAD.get(sel, 0.0) / 3.0), "%.1f s" % c.RELOAD.get(sel, 0.0)],
+		["Recuo", minf(1.0, c.RECOIL.get(sel, 0.0) * c.vmult(sel, "recoil")), "%d%%" % int(c.RECOIL.get(sel, 0.0) * c.vmult(sel, "recoil") * 100.0)],
+		["Recarga", minf(1.0, c.RELOAD.get(sel, 0.0) * c.vmult(sel, "reload") / 3.0), "%.1f s" % (c.RELOAD.get(sel, 0.0) * c.vmult(sel, "reload"))],
 		["Alcance", minf(1.0, d.range / 140.0), "%d m" % int(d.range)],
 		["Pente", minf(1.0, (c.mag_of(sel) if c.MAG.has(sel) else 1) / 30.0), "%d" % (c.mag_of(sel) if c.MAG.has(sel) else 1)]]
 	for st in stats:
@@ -1281,13 +1429,46 @@ func show_guns(sel: String) -> void:
 	var am := _ammo_item(sel)
 	if not am.is_empty() and owned2:
 		_btn(right, "%s — $%d" % [am.name, am.price], func(): _buy_gun(am); show_guns(sel), main.money >= am.price and have < mx)
-	elif sel == "grenade" and owned2:
-		_btn(right, "Mais granadas (+5) — $%d" % it2.price, func():
+	elif sel in ["grenade", "molotov"] and owned2:
+		_btn(right, ("Mais granadas (+5) — $%d" if sel == "grenade" else "Mais molotovs (+5) — $%d") % it2.price, func():
 			if main.money >= it2.price and have < mx:
 				main.money -= it2.price
-				c.add_ammo("grenade", 5)
+				c.add_ammo(sel, 5)
 				main.audio.play("cash")
 			show_guns(sel), main.money >= it2.price and have < mx)
+	# modelos da classe (9mm, .40, revólver, Desert Eagle...): comprar e escolher qual usar
+	var vs: Array = W.variants(sel)
+	if owned2 and vs.size() > 1:
+		_info(right, "MODELOS · na roleta, deslize o dedo na arma para trocar", Color(1, 0.85, 0.3))
+		var vrow := HFlowContainer.new()
+		vrow.add_theme_constant_override("h_separation", 6)
+		vrow.add_theme_constant_override("v_separation", 6)
+		right.add_child(vrow)
+		for v in vs:
+			var vid0: String = v.id
+			var have_v: bool = c.owned_variants(sel).has(vid0)
+			var vb := Button.new()
+			vb.custom_minimum_size = Vector2(250, 50)
+			vb.add_theme_font_size_override("font_size", 18)
+			if have_v:
+				vb.text = v.name + ("  · EM USO" if c.vid(sel) == vid0 else "  · USAR")
+				vb.disabled = c.vid(sel) == vid0
+				vb.pressed.connect(func(): c.set_variant(sel, vid0); show_guns(sel))
+			else:
+				vb.text = "%s · $%d" % [v.name, int(v.price)]
+				vb.disabled = main.money < int(v.price)
+				vb.pressed.connect(func():
+					if main.money < int(v.price):
+						return
+					main.money -= int(v.price)
+					var ow: Array = c.vown.get(sel, [])
+					ow.append(vid0)
+					c.vown[sel] = ow
+					c.set_variant(sel, vid0)
+					main.audio.play("cash")
+					save_game()
+					show_guns(sel))
+			vrow.add_child(vb)
 	var can_mod := false
 	for mk in W.MOD_OK:
 		if W.mod_ok(sel, mk):

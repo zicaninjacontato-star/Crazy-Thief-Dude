@@ -365,6 +365,10 @@ func repair() -> void:
 			mi.remove_meta("glass_orig")
 			mi.visible = true
 	engine_hp = 100.0
+	burn_t = 0.0
+	if _burn_fire and is_instance_valid(_burn_fire):
+		_burn_fire.queue_free()
+	_burn_fire = null
 	if _smoke and is_instance_valid(_smoke):
 		_smoke.queue_free()
 	_smoke = null
@@ -452,8 +456,47 @@ func take_damage(d: float) -> void:
 	if hp < 12.0 and _fire == null:
 		_fire = FX.fire_emitter(model_root, Vector3(0, body_size.y * 0.55, body_size.z * 0.38))
 		_fire_t = 6.0
+		burn_t = maxf(burn_t, 6.0)
 	if hp <= -30.0:
 		explode()
+
+## fogo (molotov, poça em chamas): o carro queima por um tempo — a lataria escurece aos poucos,
+## pneus estouram, vidros quebram e ele perde vida (pode chegar a explodir)
+var burn_t := 0.0
+var _burn_fx_t := 0.0
+var _soot := 0
+var _burn_fire: CPUParticles3D
+func ignite(t := 12.0) -> void:
+	if dead:
+		return
+	freeze = false
+	hold_far = false
+	if _fire == null and (_burn_fire == null or not is_instance_valid(_burn_fire)):
+		_burn_fire = FX.fire_emitter(model_root, Vector3(0, body_size.y * 0.5, 0))
+	burn_t = maxf(burn_t, t)
+
+func _burn_tick(dt: float) -> void:
+	burn_t -= dt
+	take_damage(dt * 3.2)
+	_burn_fx_t -= dt
+	if _burn_fx_t <= 0.0:
+		_burn_fx_t = randf_range(1.2, 2.2)
+		var r := randf()
+		if r < 0.4:
+			var ok: Array = wheels.filter(func(w): return not (w in burst) and not (w in broken_wheels))
+			if not ok.is_empty():
+				burst_tire(ok[randi() % ok.size()])
+				get_tree().current_scene.audio.play("hit", global_position, -2.0)
+		elif r < 0.75:
+			break_glass()
+		if _soot < 6:
+			_soot += 1
+			repaint(paint_c.darkened(0.2))         # a tinta vai ficando chamuscada
+	if burn_t <= 0.0 and _burn_fire and is_instance_valid(_burn_fire):
+		_burn_fire.emitting = false
+		var bf := _burn_fire
+		get_tree().create_timer(1.5).timeout.connect(func(): if is_instance_valid(bf): bf.queue_free())
+		_burn_fire = null
 
 func explode() -> void:
 	if dead:
@@ -861,6 +904,8 @@ func _physics_process(dt: float) -> void:
 		set_meta("last_crash", dvv)
 		crashed.emit(self, dvv)
 	_lastv_prev = linear_velocity
+	if burn_t > 0.0 and not dead:
+		_burn_tick(dt)
 	if _fire_t > 0.0 and not dead:
 		_fire_t -= dt
 		if _fire_t <= 0.0:

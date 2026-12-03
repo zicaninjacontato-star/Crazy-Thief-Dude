@@ -60,7 +60,9 @@ func select(w: String) -> void:
 func _equip() -> void:
 	var p = main.player
 	if p.body and not p.body.ragdolled:
-		p.body.give_gun(W.gun_mesh(weapon, wm(weapon)))
+		var mm: Dictionary = wm(weapon).duplicate()
+		mm["v"] = vid(weapon)
+		p.body.give_gun(W.gun_mesh(weapon, mm))
 		p.body.gun_kind = weapon
 
 ## pente: balas carregadas na arma (o total fica em 'ammo'); acabou o pente = recarrega
@@ -70,16 +72,57 @@ var clip := {}
 var wmods := {}          # peças compradas por arma: {cor, pintura, mira, silenciador, pente}
 func wm(w: String) -> Dictionary:
 	return wmods.get(w, {})
-## tamanho do pente (o pente estendido leva ~70% a mais)
+## classes de arma: modelo em uso (vsel) e modelos comprados (vown) de cada arma
+var vsel := {}
+var vown := {}
+func vid(w: String) -> String:
+	var vs: Array = W.variants(w)
+	if vs.is_empty():
+		return ""
+	return str(vsel.get(w, vs[0].id))
+func owned_variants(w: String) -> Array:
+	var vs: Array = W.variants(w)
+	if vs.is_empty() or not owned.get(w, false):
+		return []
+	var have: Array = vown.get(w, [])
+	var out: Array = []
+	for v in vs:
+		if v.id == vs[0].id or have.has(v.id):
+			out.append(v.id)
+	return out
+## dados da arma com o modelo escolhido
+func wd(w: String) -> Dictionary:
+	return W.vdata(w, vid(w))
+func vmult(w: String, k: String) -> float:
+	return float(W.variant(w, vid(w)).get(k, 1.0)) if not W.variants(w).is_empty() else 1.0
+func set_variant(w: String, id: String) -> void:
+	if not owned_variants(w).has(id):
+		return
+	vsel[w] = id
+	if clip.has(w):
+		clip[w] = mini(clip[w], mag_of(w))
+	if weapon == w:
+		reload_t = 0.0
+		_equip()
+## troca para o próximo/anterior modelo comprado da arma (deslizar o dedo na roleta)
+func cycle_variant(w: String, dir: int) -> String:
+	var ow := owned_variants(w)
+	if ow.size() < 2:
+		return vid(w)
+	var i := ow.find(vid(w))
+	set_variant(w, ow[posmod(i + dir, ow.size())])
+	main.audio.play("click")
+	return vid(w)
+## tamanho do pente (o pente estendido leva ~70% a mais; cada modelo tem o seu)
 func mag_of(w: String) -> int:
-	return int(ceil(MAG[w] * (1.7 if wm(w).get("mag", false) else 1.0)))
+	return maxi(1, int(ceil(MAG[w] * vmult(w, "mag") * (1.7 if wm(w).get("mag", false) else 1.0))))
 func silenced() -> bool:
 	return wm(weapon).get("sil", false) and W.mod_ok(weapon, "sil")
 func scoped() -> bool:
 	return wm(weapon).get("scope", false) and W.mod_ok(weapon, "scope")
 ## munição máxima que dá para carregar (nada de munição infinita) e recuo de cada arma
-const MAX_AMMO := {"pistol": 120, "smg": 300, "shotgun": 48, "rifle": 270, "sniper": 30, "rpg": 8, "grenade": 10, "harpoon": 30}
-const RECOIL := {"pistol": 0.3, "smg": 0.38, "shotgun": 0.85, "rifle": 0.45, "sniper": 0.95, "rpg": 1.0, "grenade": 0.0, "harpoon": 0.2}
+const MAX_AMMO := {"pistol": 120, "smg": 300, "shotgun": 48, "rifle": 270, "sniper": 30, "rpg": 8, "grenade": 10, "molotov": 10, "harpoon": 30}
+const RECOIL := {"pistol": 0.3, "smg": 0.38, "shotgun": 0.85, "rifle": 0.45, "sniper": 0.95, "rpg": 1.0, "grenade": 0.0, "molotov": 0.0, "harpoon": 0.2}
 
 func add_ammo(w: String, n: int) -> int:
 	var before: int = ammo.get(w, 0)
@@ -97,7 +140,7 @@ func _clip(w: String) -> int:
 func reload() -> void:
 	if not MAG.has(weapon) or reload_t > 0.0 or ammo.get(weapon, 0) <= _clip(weapon) or _clip(weapon) >= mag_of(weapon):
 		return
-	reload_t = RELOAD[weapon]
+	reload_t = RELOAD[weapon] * vmult(weapon, "reload")
 	var p = main.player
 	if p.body:
 		p.body.reload_t = reload_t
@@ -105,7 +148,7 @@ func reload() -> void:
 	main.audio.play("reload", p.global_position, -2.0)
 
 func label() -> String:
-	var d: Dictionary = W.DATA[weapon]
+	var d: Dictionary = wd(weapon)
 	if weapon == "fist":
 		return d.name
 	if MAG.has(weapon):
@@ -128,7 +171,7 @@ func _process(dt: float) -> void:
 	combo_t -= dt
 	var p = main.player
 	if p.body and not p.body.ragdolled:
-		p.body.aiming = (aim_t > 0.0 or aim) and weapon != "fist" and weapon != "grenade" and p.vehicle == null
+		p.body.aiming = (aim_t > 0.0 or aim) and weapon != "fist" and weapon != "grenade" and weapon != "molotov" and p.vehicle == null
 		p.body.guard = aim and weapon == "fist" and p.vehicle == null
 	_cash_tick()
 	_projectiles(dt)
@@ -200,7 +243,7 @@ func _process(dt: float) -> void:
 	pending_shot -= dt
 	# nadando só o arpão funciona (e só debaixo d'água/na água)
 	if (fire_held or pending_shot > 0.0) and cool <= 0.0 and (not p.swimming or weapon == "harpoon") and carrying == null:
-		var auto: bool = W.DATA[weapon].auto
+		var auto: bool = wd(weapon).auto
 		pending_shot = 0.0
 		if weapon != "fist":
 			last_shot_t = Time.get_ticks_msec() / 1000.0
@@ -221,7 +264,7 @@ func shoot() -> void:
 		cool = 0.6
 		return
 	var p = main.player
-	var d: Dictionary = W.DATA[weapon]
+	var d: Dictionary = wd(weapon)
 	cool = d.rate
 	var fwd := Vector3(sin(main.cam_yaw + PI), 0, cos(main.cam_yaw + PI))
 	if weapon == "fist":
@@ -244,7 +287,7 @@ func shoot() -> void:
 		clip[weapon] = _clip(weapon) - 1
 	# recuo: a câmera sobe um pouco a cada tiro (mais forte nas armas pesadas)
 	if aim:
-		main.cam_pitch = minf(main.cam_pitch + RECOIL.get(weapon, 0.3) * 0.035, 1.0)
+		main.cam_pitch = minf(main.cam_pitch + RECOIL.get(weapon, 0.3) * vmult(weapon, "recoil") * 0.035, 1.0)
 	aim_t = 1.6
 	# silenciador: a polícia só percebe se um policial estiver bem perto
 	if not silenced() or main.police.cop_near(p.global_position, 22.0):
@@ -761,7 +804,16 @@ func _throw_grenade(fwd: Vector3) -> void:
 	sp.radius = 0.08
 	cs.shape = sp
 	rb.add_child(cs)
-	rb.add_child(W.gun_mesh("grenade"))
+	var mol: bool = weapon == "molotov"
+	rb.add_child(W.gun_mesh(weapon if mol else "grenade"))
+	if mol:
+		# molotov: quebra no 1º impacto e vira poça de fogo
+		rb.body_entered.connect(func(_b2):
+			if is_instance_valid(rb) and not rb.has_meta("broke"):
+				rb.set_meta("broke", true)
+				var bp := rb.global_position
+				rb.queue_free()
+				main.fire.molotov_at(bp))
 	main.add_child(rb)
 	rb.add_to_group("tmp")
 	rb.global_position = p.global_position + Vector3(0, 1.7, 0) + Vector3(dir.x, 0, dir.z).normalized() * 0.5
@@ -769,7 +821,7 @@ func _throw_grenade(fwd: Vector3) -> void:
 	var hs: float = lerpf(4.5, 15.0, k)
 	rb.linear_velocity = Vector3(dir.x, 0, dir.z).normalized() * hs + Vector3(0, lerpf(3.0, 7.5, k), 0)
 	rb.angular_velocity = Vector3(rng.randf_range(-6, 6), 0, rng.randf_range(-6, 6))
-	grenades.append({"n": rb, "t": 2.3})
+	grenades.append({"n": rb, "t": 6.0 if mol else 2.3, "mol": mol})
 	for q in main.peds:
 		if is_instance_valid(q) and q.global_position.distance_to(rb.global_position) < 20.0:
 			q.scare()
@@ -798,10 +850,15 @@ func _projectiles(dt: float) -> void:
 			rockets.erase(r)
 	for g in grenades.duplicate():
 		g.t -= dt
+		if not is_instance_valid(g.n):
+			grenades.erase(g)
+			continue
 		if g.t <= 0.0:
-			if is_instance_valid(g.n):
+			if g.get("mol", false):
+				main.fire.molotov_at(g.n.global_position)
+			else:
 				main.explode_at(g.n.global_position, 7.5, 200.0)
-				g.n.queue_free()
+			g.n.queue_free()
 			grenades.erase(g)
 
 func _face(pos: Vector3) -> void:
@@ -1226,7 +1283,7 @@ func _aim_dir() -> Array:
 ## o jogador está apontando uma arma para este alvo?
 func aiming_at(t) -> bool:
 	var p = main.player
-	if not aim or weapon in ["fist", "grenade"] or p.vehicle != null or dead:
+	if not aim or weapon in ["fist", "grenade", "molotov"] or p.vehicle != null or dead:
 		return false
 	var ray := _aim_ray()
 	var c: Vector3 = t.global_position + Vector3(0, 1.1, 0)
@@ -1260,7 +1317,7 @@ func _threat_tick(dt: float) -> void:
 	_thr_t = 0.15
 	var rob := false
 	# policial a pé com arma apontada para ele: saca a arma e a polícia entra em ação
-	if aim and weapon not in ["fist", "grenade"] and p.vehicle == null and not dead and main.wanted == 0:
+	if aim and weapon not in ["fist", "grenade", "molotov"] and p.vehicle == null and not dead and main.wanted == 0:
 		for cp in main.police.patrol_cops:
 			if is_instance_valid(cp) and not cp.down and aiming_at(cp):
 				cp.body.rotation.y = atan2(p.global_position.x - cp.global_position.x, p.global_position.z - cp.global_position.z)
@@ -1268,7 +1325,7 @@ func _threat_tick(dt: float) -> void:
 				main.police.knows = true
 				main.police.last_known = p.global_position
 				break
-	if aim and weapon not in ["fist", "grenade"] and p.vehicle == null and not dead:
+	if aim and weapon not in ["fist", "grenade", "molotov"] and p.vehicle == null and not dead:
 		for q in main.peds:
 			if not is_instance_valid(q) or q.down or q == hostage:
 				continue

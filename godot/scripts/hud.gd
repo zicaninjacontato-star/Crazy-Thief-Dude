@@ -735,6 +735,11 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 			root.draw_circle(c + Vector2(0, 0.15) * r, r * 0.55, col)
 			root.draw_rect(Rect2(c + Vector2(-0.2, -0.65) * r, Vector2(0.4, 0.3) * r), col)
 			root.draw_arc(c + Vector2(0.35, -0.6) * r, r * 0.2, 0, TAU, 12, col, w * 0.6)
+		"w_molotov":
+			# garrafa com pano em chamas
+			root.draw_rect(Rect2(c + Vector2(-0.35, -0.1) * r, Vector2(0.7, 0.85) * r), col)
+			root.draw_rect(Rect2(c + Vector2(-0.14, -0.5) * r, Vector2(0.28, 0.42) * r), col)
+			_poly(c, r, [[-0.25, -0.75], [0.0, -1.3], [0.25, -0.75]], Color(1.0, 0.55, 0.1))
 
 func _poly(c: Vector2, r: float, pts: Array, col: Color) -> void:
 	var out := PackedVector2Array()

@@ -58,7 +58,7 @@ var gun: Node3D
 ## arma na mão direita (apontando para frente quando o braço está esticado)
 ## ponta do cano da arma na mão (o tiro sai daqui); fallback = peito
 func muzzle_pos(fallback: Vector3) -> Vector3:
-	if gun == null or not is_instance_valid(gun) or not gun.visible or gun_kind in ["", "fist", "grenade"]:
+	if gun == null or not is_instance_valid(gun) or not gun.visible or gun_kind in ["", "fist", "grenade", "molotov"]:
 		return fallback
 	var L: float = {"pistol": 0.22, "smg": 0.42, "rifle": 0.85, "sniper": 0.85, "shotgun": 0.75, "rpg": 0.65}.get(gun_kind, 0.3)
 	var tip: Vector3 = gun.global_transform * Vector3(0, -L + 0.04, 0.03)

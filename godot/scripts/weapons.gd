@@ -13,9 +13,54 @@ const DATA := {
 	"rpg": {"name": "BAZUCA", "dmg": 200.0, "rate": 1.6, "range": 120.0, "auto": false, "spread": 0.0, "mag": 6, "rocket": true},
 	"grenade": {"name": "GRANADA", "dmg": 180.0, "rate": 1.0, "range": 30.0, "auto": false, "spread": 0.0, "mag": 8, "throw": true},
 	"harpoon": {"name": "ARPÃO", "dmg": 140.0, "rate": 1.1, "range": 26.0, "auto": false, "spread": 0.0, "mag": 10, "water": true},
+	"molotov": {"name": "MOLOTOV", "dmg": 40.0, "rate": 1.0, "range": 30.0, "auto": false, "spread": 0.0, "mag": 8, "throw": true},
 }
-const ORDER := ["fist", "pistol", "smg", "shotgun", "rifle", "sniper", "rpg", "grenade", "harpoon"]
-const ICON := {"fist": "👊", "pistol": "🔫", "smg": "SMG", "shotgun": "ESP", "rifle": "FZL", "sniper": "SNP", "rpg": "RPG", "grenade": "GRN", "harpoon": "ARP"}
+const ORDER := ["fist", "pistol", "smg", "shotgun", "rifle", "sniper", "rpg", "grenade", "molotov", "harpoon"]
+const ICON := {"fist": "👊", "pistol": "🔫", "smg": "SMG", "shotgun": "ESP", "rifle": "FZL", "sniper": "SNP", "rpg": "RPG", "grenade": "GRN", "molotov": "MOL", "harpoon": "ARP"}
+
+## CLASSES: cada arma comprada tem modelos (o 1º vem junto). Multiplicadores sobre DATA:
+## dmg, rate (tempo entre tiros), spread, range, mag (pente), reload, recoil; pellets/auto valem direto.
+const VARIANTS := {
+	"pistol": [{"id": "9mm", "name": "PISTOLA 9MM", "price": 0},
+		{"id": "40", "name": "PISTOLA .40", "price": 900, "dmg": 1.25, "rate": 1.15, "mag": 0.85, "recoil": 1.2},
+		{"id": "rev", "name": "REVÓLVER .38", "price": 1500, "dmg": 1.7, "rate": 2.0, "mag": 0.5, "reload": 1.5, "recoil": 1.5},
+		{"id": "deagle", "name": "DESERT EAGLE", "price": 3200, "dmg": 2.3, "rate": 1.9, "mag": 0.6, "recoil": 2.2, "range": 1.2}],
+	"smg": [{"id": "uzi", "name": "UZI", "price": 0},
+		{"id": "mp5", "name": "MP5", "price": 1800, "dmg": 1.15, "rate": 1.1, "spread": 0.6, "range": 1.15},
+		{"id": "vector", "name": "KRISS VECTOR", "price": 3500, "dmg": 1.0, "rate": 0.7, "mag": 1.1, "recoil": 0.8}],
+	"shotgun": [{"id": "pump", "name": "ESPINGARDA PUMP", "price": 0},
+		{"id": "double", "name": "CANO DUPLO", "price": 1600, "dmg": 1.3, "pellets": 10, "rate": 1.2, "mag": 0.34, "reload": 0.8, "range": 0.85},
+		{"id": "auto", "name": "ESPINGARDA AUTOMÁTICA", "price": 4200, "dmg": 0.85, "rate": 0.4, "auto": true, "mag": 1.35, "recoil": 0.8}],
+	"rifle": [{"id": "ak", "name": "AK-47", "price": 0},
+		{"id": "m4", "name": "M4A1", "price": 2600, "dmg": 0.9, "rate": 0.8, "spread": 0.6, "recoil": 0.75},
+		{"id": "fal", "name": "FAL", "price": 3800, "dmg": 1.5, "rate": 1.7, "mag": 0.67, "range": 1.3, "recoil": 1.3}],
+	"sniper": [{"id": "bolt", "name": "SNIPER DE FERROLHO", "price": 0},
+		{"id": "dmr", "name": "SNIPER SEMIAUTOMÁTICA", "price": 3500, "dmg": 0.6, "rate": 0.4, "mag": 2.0, "recoil": 0.7},
+		{"id": "50", "name": "BARRETT .50", "price": 7500, "dmg": 1.9, "rate": 1.5, "range": 1.4, "recoil": 1.3}],
+}
+static func variants(kind: String) -> Array:
+	return VARIANTS.get(kind, [])
+
+static func variant(kind: String, vid: String) -> Dictionary:
+	for v in VARIANTS.get(kind, []):
+		if v.id == vid:
+			return v
+	return VARIANTS[kind][0] if VARIANTS.has(kind) else {}
+
+## dados da arma já com o modelo escolhido
+static func vdata(kind: String, vid: String) -> Dictionary:
+	var d: Dictionary = DATA[kind].duplicate()
+	if not VARIANTS.has(kind):
+		return d
+	var v := variant(kind, vid)
+	d.name = v.name
+	for k in ["dmg", "rate", "spread", "range"]:
+		if v.has(k):
+			d[k] = float(d[k]) * float(v[k])
+	for k in ["pellets", "auto"]:
+		if v.has(k):
+			d[k] = v[k]
+	return d
 
 # ---------------------------------------------------------------- personalização (AMMU★NATION)
 const SKINS := ["Padrão", "Camuflado", "Ouro", "Tigre", "Neon", "Carbono", "Cromado"]
@@ -116,8 +161,53 @@ static func gun_mesh(kind: String, mods := {}) -> Node3D:
 		_b(root, Vector3(0.05, 0.06, 0.05), Vector3(0, -0.98, 0.07), M.plain(Color(0.8, 0.82, 0.85), 0.2, 0.9))
 		_b(root, Vector3(0.04, 0.05, 0.12), Vector3(0, 0.02, -0.04), grip)
 		return root
+	if kind == "molotov":
+		var gl := M.plain(Color(0.25, 0.45, 0.2), 0.15, 0.2)
+		_b(root, Vector3(0.07, 0.16, 0.07), Vector3(0, -0.06, 0.02), gl)
+		_b(root, Vector3(0.03, 0.08, 0.03), Vector3(0, -0.18, 0.02), gl)
+		_b(root, Vector3(0.025, 0.07, 0.025), Vector3(0, -0.25, 0.02), M.plain(Color(0.9, 0.85, 0.75), 0.9))
+		var fl := MeshInstance3D.new()
+		var fm := SphereMesh.new()
+		fm.radius = 0.035
+		fm.height = 0.09
+		fl.mesh = fm
+		fl.material_override = M.emissive(Color(1.0, 0.55, 0.1), 3.0)
+		fl.position = Vector3(0, -0.3, 0.02)
+		root.add_child(fl)
+		return root
+	var vv: String = str(mods.get("v", ""))
 	var length := 0.22 if kind == "pistol" else (0.42 if kind == "smg" else (0.85 if kind in ["rifle", "sniper"] else 0.75))
-	if kind == "rifle":
+	# formato de cada modelo da classe
+	match vv:
+		"40": length = 0.25
+		"rev":
+			length = 0.27
+			_b(root, Vector3(0.07, 0.07, 0.07), Vector3(0, -0.04, 0.05), dark)            # tambor
+		"deagle":
+			length = 0.3
+			_b(root, Vector3(0.06, 0.3, 0.085), Vector3(0, -0.09, 0.035), M.plain(Color(0.62, 0.63, 0.66), 0.25, 0.9))
+		"mp5":
+			length = 0.48
+			_b(root, Vector3(0.04, 0.2, 0.05), Vector3(0, 0.2, 0.02), dark)              # coronha
+		"vector":
+			length = 0.4
+			_b(root, Vector3(0.06, 0.22, 0.12), Vector3(0, -0.08, 0.0), dark)
+		"double":
+			_b(root, Vector3(0.045, 0.7, 0.045), Vector3(0.028, -0.3, 0.06), dark)       # 2º cano
+		"auto":
+			_b(root, Vector3(0.05, 0.08, 0.18), Vector3(0, -0.18, -0.08), dark)          # carregador
+		"m4":
+			length = 0.8
+			_b(root, Vector3(0.04, 0.24, 0.07), Vector3(0, 0.22, 0.01), dark)
+		"fal":
+			length = 0.98
+		"dmr":
+			length = 0.78
+			_b(root, Vector3(0.045, 0.06, 0.16), Vector3(0, -0.18, -0.08), dark)
+		"50":
+			length = 1.1
+			_b(root, Vector3(0.12, 0.05, 0.04), Vector3(0, -length + 0.12, 0.03), dark)  # freio de boca
+	if kind == "rifle" and vv != "m4":
 		_b(root, Vector3(0.045, 0.06, 0.18), Vector3(0, -0.2, -0.08), dark)
 		_b(root, Vector3(0.05, 0.26, 0.08), Vector3(0, 0.22, 0.0), M.plain(Color(0.4, 0.25, 0.12), 0.6))
 	if kind == "sniper":
