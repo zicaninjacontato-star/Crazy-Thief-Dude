@@ -37,6 +37,7 @@ var arm_pose := ""       # só os braços: "handsup" (rendido), "phone" (ligando
 var hurt_t := 0.0        # reação a um soco (cabeça e tronco jogados para trás)
 var hurt_side := 1.0
 var rag_alive := false   # o próximo ragdoll é só uma derrubada (vai levantar): músculos mais firmes
+var chute_pull := 0.0    # paraquedas: >0 puxa o freio esquerdo, <0 o direito
 var limp := 0.0          # 0..1: mancando (tiro na perna)
 var arm_hurt := 0.0      # >0: segurando o braço ferido
 var throw_t := 0.0
@@ -1115,6 +1116,14 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 		up[0].rotation = Vector3(-0.7, 0, -0.55)
 		fo[0].rotation.x = -1.7
 		bones.chest.rotation.z = 0.08
+		return
+	if arm_pose == "chute":
+		# segurando os freios do paraquedas acima da cabeça; o lado da curva puxa para baixo
+		for k4 in 2:
+			var pull: float = maxf(0.0, chute_pull) if k4 == 0 else maxf(0.0, -chute_pull)
+			up[k4].rotation = Vector3(-2.55 + pull * 1.0, 0, -0.5 if k4 == 0 else 0.5)
+			fo[k4].rotation.x = -0.45 - pull * 0.5
+		bones.head.rotation.x = -0.1
 		return
 	if arm_pose == "handsup":
 		for k3 in 2:

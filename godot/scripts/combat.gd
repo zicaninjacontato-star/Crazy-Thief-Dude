@@ -79,9 +79,24 @@ func vid(w: String) -> String:
 	var vs: Array = W.variants(w)
 	if vs.is_empty():
 		return ""
+	if w == "grenade":
+		if weapon == "molotov":
+			return "molotov"
+		if weapon == "grenade":
+			return "frag"
+		var ow := owned_variants("grenade")
+		var sel: String = str(vsel.get(w, "frag"))
+		return sel if ow.has(sel) or ow.is_empty() else ow[0]
 	return str(vsel.get(w, vs[0].id))
 func owned_variants(w: String) -> Array:
 	var vs: Array = W.variants(w)
+	if w == "grenade":
+		# granada e molotov: aparece quem você tem (e com munição)
+		var o: Array = []
+		for v in vs:
+			if owned.get(v.key, false) and ammo.get(v.key, 0) > 0:
+				o.append(v.id)
+		return o
 	if vs.is_empty() or not owned.get(w, false):
 		return []
 	var have: Array = vown.get(w, [])
@@ -95,10 +110,20 @@ func wd(w: String) -> Dictionary:
 	return W.vdata(w, vid(w))
 func vmult(w: String, k: String) -> float:
 	return float(W.variant(w, vid(w)).get(k, 1.0)) if not W.variants(w).is_empty() else 1.0
+## arma "de verdade" da classe (granada/molotov) para selecionar
+func class_key(w: String) -> String:
+	if w == "grenade":
+		return str(W.variant("grenade", vid("grenade")).get("key", "grenade"))
+	return w
 func set_variant(w: String, id: String) -> void:
 	if not owned_variants(w).has(id):
 		return
 	vsel[w] = id
+	if w == "grenade":
+		if weapon in ["grenade", "molotov"]:
+			weapon = str(W.variant("grenade", id).key)
+			_equip()
+		return
 	if clip.has(w):
 		clip[w] = mini(clip[w], mag_of(w))
 	if weapon == w:
@@ -266,6 +291,8 @@ func shoot() -> void:
 	var p = main.player
 	var d: Dictionary = wd(weapon)
 	cool = d.rate
+	if p.chute:
+		p.chute_shooting = 1.2
 	var fwd := Vector3(sin(main.cam_yaw + PI), 0, cos(main.cam_yaw + PI))
 	if weapon == "fist":
 		_punch(fwd)
@@ -863,6 +890,9 @@ func _projectiles(dt: float) -> void:
 
 func _face(pos: Vector3) -> void:
 	var p = main.player
+	if p.chute:
+		p.chute_shooting = 1.2        # de paraquedas: solta um freio e atira (o rumo do voo não muda)
+		return
 	var to: Vector3 = pos - p.global_position
 	p.body.rotation.y = atan2(to.x, to.z)
 

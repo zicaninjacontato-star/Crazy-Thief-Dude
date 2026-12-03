@@ -18,6 +18,72 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 12
 
+# ---------------------------------------------------------------- andar com o celular aberto
+## joystick próprio no canto de baixo à esquerda (o HUD fica bloqueado com o celular aberto)
+var joy := Vector2.ZERO
+var _jid := -1                  # índice do toque (-2 = mouse no PC)
+var _jc := Vector2.ZERO
+var _jui: Control = null
+func _joy_zone(p: Vector2) -> bool:
+	var s := get_viewport().get_visible_rect().size
+	return p.x < s.x * 0.36 and p.y > s.y * 0.42
+
+func _input(e: InputEvent) -> void:
+	if not is_open():
+		if _jid != -1:
+			_jid = -1
+			joy = Vector2.ZERO
+		return
+	var R := 90.0
+	if e is InputEventScreenTouch:
+		if e.pressed and _jid == -1 and _joy_zone(e.position):
+			_jid = e.index
+			_jc = e.position
+			joy = Vector2.ZERO
+			get_viewport().set_input_as_handled()
+		elif not e.pressed and e.index == _jid:
+			_jid = -1
+			joy = Vector2.ZERO
+			get_viewport().set_input_as_handled()
+	elif e is InputEventScreenDrag and e.index == _jid:
+		joy = ((e.position - _jc) / R).limit_length(1.0)
+		get_viewport().set_input_as_handled()
+	elif e is InputEventMouseButton and e.device != InputEvent.DEVICE_ID_EMULATION and e.button_index == MOUSE_BUTTON_LEFT:
+		if e.pressed and _jid == -1 and _joy_zone(e.position):
+			_jid = -2
+			_jc = e.position
+			get_viewport().set_input_as_handled()
+		elif not e.pressed and _jid == -2:
+			_jid = -1
+			joy = Vector2.ZERO
+	elif e is InputEventMouseMotion and _jid == -2 and e.device != InputEvent.DEVICE_ID_EMULATION:
+		joy = ((e.position - _jc) / R).limit_length(1.0)
+	if _jui:
+		_jui.queue_redraw()
+
+func _joy_draw() -> void:
+	if not is_open():
+		return
+	var s := get_viewport().get_visible_rect().size
+	var c := _jc if _jid != -1 else Vector2(s.x * 0.13, s.y * 0.78)
+	_jui.draw_circle(c, 90.0, Color(1, 1, 1, 0.12))
+	_jui.draw_arc(c, 90.0, 0, TAU, 40, Color(1, 1, 1, 0.45), 3.0)
+	_jui.draw_circle(c + joy * 90.0, 36.0, Color(1, 1, 1, 0.55))
+
+func _ensure_joy_ui() -> void:
+	if _jui == null:
+		_jui = Control.new()
+		_jui.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_jui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_jui.draw.connect(_joy_draw)
+		add_child(_jui)
+	move_child(_jui, get_child_count() - 1)
+	_jui.queue_redraw()
+
+func _process(_dt: float) -> void:
+	if _jui:
+		_jui.visible = is_open()
+
 func is_open() -> bool:
 	return _root != null or _shot_ui != null
 
@@ -43,10 +109,11 @@ func _frame(title: String) -> VBoxContainer:
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_root)
+	_ensure_joy_ui.call_deferred()
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.35)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed: close())
+	dim.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed and not _joy_zone(e.position): close())
 	_root.add_child(dim)
 	var s := get_viewport().get_visible_rect().size
 	var h := minf(s.y - 30.0, 700.0)
@@ -125,7 +192,8 @@ func open_home() -> void:
 	grid.add_theme_constant_override("v_separation", 12)
 	v.add_child(grid)
 	for a in [["CÂMERA", Color(0.25, 0.25, 0.3), open_camera], ["GALERIA", Color(0.55, 0.3, 0.65), open_gallery],
-			["TELEFONE", Color(0.15, 0.55, 0.25), open_dialer], ["UBER", Color(0.08, 0.08, 0.08), open_uber]]:
+			["TELEFONE", Color(0.15, 0.55, 0.25), open_dialer], ["UBER", Color(0.08, 0.08, 0.08), open_uber],
+			["GARAGEM", Color(0.7, 0.4, 0.08), open_garage]]:
 		var b := _app_btn(grid, a[0], a[1], a[2], 120.0)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var sp := Control.new()
@@ -174,6 +242,7 @@ func open_camera() -> void:
 	# visão dos olhos do personagem / selfie, e poses para a foto
 	main.phone_cam = 1
 	_pose_i = 0
+	_ensure_joy_ui.call_deferred()
 	var area := Control.new()       # arrastar o dedo gira a câmera
 	area.set_anchors_preset(Control.PRESET_FULL_RECT)
 	area.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -194,7 +263,7 @@ func open_camera() -> void:
 	pose.text = "POSE: " + POSES[0][1]
 	pose.add_theme_font_size_override("font_size", 20)
 	pose.custom_minimum_size = Vector2(220, 56)
-	pose.position = Vector2(60, s.y - 120)
+	pose.position = Vector2(s.x - 470, s.y - 120)      # canto de baixo à esquerda fica para o joystick
 	pose.pressed.connect(func():
 		_pose_i = (_pose_i + 1) % POSES.size()
 		pose.text = "POSE: " + POSES[_pose_i][1]
@@ -223,6 +292,8 @@ func _apply_pose() -> void:
 	b.hide_gun = true
 
 func _drag(e: InputEvent) -> void:
+	if _jid != -1 or (e is InputEventMouseMotion and _joy_zone(e.position - e.relative)):
+		return          # o dedo do joystick não gira a câmera
 	if e is InputEventScreenDrag or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0):
 		var rel: Vector2 = e.relative
 		main.cam_yaw -= rel.x * 0.006
@@ -364,6 +435,120 @@ func _call() -> void:
 			main.audio.play("busy", null, -2.0)
 
 # ---------------------------------------------------------------- Uber
+# ---------------------------------------------------------------- garagem: chamar um carro guardado
+const KN := {"sedan": "Sedã", "hatch": "Hatch", "suv": "SUV", "pickup": "Picape", "sport": "Esportivo", "super": "Supercarro", "van": "Van", "offroad": "Jipe", "taxi": "Táxi", "police": "Viatura", "moto": "Moto", "sportbike": "Moto esportiva", "bike": "Bicicleta", "truck": "Caminhão"}
+## carros por garagem: [[nome, [{node, i}]]]
+func _garages() -> Array:
+	var groups := {}
+	var order: Array = []
+	var home: Array = []
+	if main.my_car and is_instance_valid(main.my_car):
+		home.append({"node": main.my_car, "i": -1})
+	var by_oi := {}
+	for c in main.cars:
+		if is_instance_valid(c) and c.has_meta("oi"):
+			by_oi[int(c.get_meta("oi"))] = c
+	for i in main.owned_cars.size():
+		var oc: Dictionary = main.owned_cars[i]
+		var gname := "Casa segura"
+		if oc.has("g") and main.city.estates.has(oc.g):
+			gname = main.city.estates[oc.g].name
+		var ent := {"node": by_oi.get(i, null), "i": i, "kind": oc.get("kind", "sedan")}
+		if gname == "Casa segura":
+			home.append(ent)
+		else:
+			if not groups.has(gname):
+				groups[gname] = []
+				order.append(gname)
+			groups[gname].append(ent)
+	var out: Array = []
+	if not home.is_empty():
+		out.append(["Casa segura", home])
+	for g in order:
+		out.append([g, groups[g]])
+	return out
+
+func _deliver_price(c) -> int:
+	var d: float = c.global_position.distance_to(main.player.global_position) if c and is_instance_valid(c) else 300.0
+	return int(round((60.0 + d * 0.9) / 10.0) * 10.0)
+
+func open_garage() -> void:
+	var v := _frame("GARAGEM")
+	_label(v, "Escolha a garagem. O manobrista leva o carro até você.", 16)
+	var gs := _garages()
+	if gs.is_empty():
+		_label(v, "Nenhum carro guardado ainda.", 18, Color(1, 0.8, 0.4))
+	for g in gs:
+		var gg: Array = g
+		_app_btn(v, "%s · %d" % [gg[0], gg[1].size()], Color(0.25, 0.22, 0.18), func(): _garage_cars(gg), 58.0)
+	var sp := Control.new()
+	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(sp)
+	_app_btn(v, "VOLTAR", Color(0.2, 0.2, 0.22), open_home, 52.0)
+
+func _garage_cars(g: Array) -> void:
+	var v := _frame(g[0])
+	for e in g[1]:
+		var c = e.node
+		var kd: String = str(c.get("variant")) if c and is_instance_valid(c) and c.get("variant") not in [null, ""] else (str(c.kind) if c and is_instance_valid(c) else str(e.get("kind", "")))
+		var nm: String = KN.get(kd, kd.capitalize())
+		if e.i == -1:
+			nm += " (seu primeiro carro)"
+		if c == null or not is_instance_valid(c) or c.get("dead"):
+			_label(v, nm + " · destruído (volta ao renascer)", 16, Color(1, 0.5, 0.4))
+			continue
+		if c == main.player.vehicle:
+			_label(v, nm + " · você está nele", 16, Color(0.6, 0.9, 0.6))
+			continue
+		var pr := _deliver_price(c)
+		var ee: Dictionary = e
+		var b := _app_btn(v, "%s · $%d" % [nm, pr], Color(0.15, 0.35, 0.6), func(): _deliver(ee, pr), 56.0)
+		b.disabled = main.money < pr
+	var sp := Control.new()
+	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(sp)
+	_app_btn(v, "VOLTAR", Color(0.2, 0.2, 0.22), open_garage, 52.0)
+
+## o carro aparece numa rua perto (de preferência fora da vista) com o motor desligado e destrancado
+func _deliver(e: Dictionary, price: int) -> void:
+	var c = e.node
+	if c == null or not is_instance_valid(c) or main.money < price:
+		return
+	var pp: Vector3 = main.player.global_position
+	var best := Vector3.INF
+	for k in 16:
+		var a := TAU * k / 16.0
+		var q: Vector3 = main.road_snap(pp + Vector3(cos(a), 0, sin(a)) * (18.0 + (k % 3) * 8.0))
+		var d := Vector2(q.x - pp.x, q.z - pp.z).length()
+		if d < 9.0 or d > 45.0:
+			continue
+		if best == Vector3.INF:
+			best = q
+		if main.police.hidden_from_player(q + Vector3(0, 1, 0)):
+			best = q
+			break
+	if best == Vector3.INF:
+		main._msg("Nenhuma rua por perto para entregar o carro", true)
+		return
+	main.money -= price
+	main.audio.play("cash")
+	if c.get("hold_far") != null:
+		c.hold_far = false
+	c.freeze = false
+	var to := pp - best
+	c.global_position = Vector3(best.x, main.ground_at(best + Vector3(0, 3.0, 0), [c.get_rid()], 6.0) + 0.6, best.z)
+	c.rotation = Vector3(0, atan2(to.x, to.z), 0)
+	c.linear_velocity = Vector3.ZERO
+	c.angular_velocity = Vector3.ZERO
+	c.unlocked = true
+	if e.i >= 0 and e.i < main.owned_cars.size():
+		main.owned_cars[e.i].erase("g")       # saiu da vaga
+		main.owned_cars[e.i].erase("s")
+	main.used_cars.erase(c)
+	main.used_cars.push_front(c)
+	main.hud.banner("SEU CARRO CHEGOU", Color(0.4, 0.9, 1.0), 2.5)
+	close()
+
 func open_uber() -> void:
 	var v := _frame("Uber")
 	var m = main.missions

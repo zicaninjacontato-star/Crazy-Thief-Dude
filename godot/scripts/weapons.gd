@@ -34,6 +34,9 @@ const VARIANTS := {
 	"rifle": [{"id": "ak", "name": "AK-47", "price": 0},
 		{"id": "m4", "name": "M4A1", "price": 2600, "dmg": 0.9, "rate": 0.8, "spread": 0.6, "recoil": 0.75},
 		{"id": "fal", "name": "FAL", "price": 3800, "dmg": 1.5, "rate": 1.7, "mag": 0.67, "range": 1.3, "recoil": 1.3}],
+	# arremesso: granada e molotov na mesma classe (cada um com a sua munição; "key" = arma de verdade)
+	"grenade": [{"id": "frag", "name": "GRANADA", "price": 0, "key": "grenade"},
+		{"id": "molotov", "name": "MOLOTOV", "price": 0, "key": "molotov"}],
 	"sniper": [{"id": "bolt", "name": "SNIPER DE FERROLHO", "price": 0},
 		{"id": "dmr", "name": "SNIPER SEMIAUTOMÁTICA", "price": 3500, "dmg": 0.6, "rate": 0.4, "mag": 2.0, "recoil": 0.7},
 		{"id": "50", "name": "BARRETT .50", "price": 7500, "dmg": 1.9, "rate": 1.5, "range": 1.4, "recoil": 1.3}],

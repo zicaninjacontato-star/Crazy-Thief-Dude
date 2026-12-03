@@ -1134,7 +1134,11 @@ func _shop_action() -> void:
 			if loot_target != null:
 				gangs.take_loot(loot_target)
 		"chute":
-			player.open_chute()
+			if has_chute:
+				has_chute = false       # um só: usou, acabou (compra outro ou entra numa aeronave)
+				player.open_chute()
+		"chute_cut":
+			player.cut_chute()
 		"chest":
 			islets.open_chest(act_target)
 		"beachshop":
@@ -1780,8 +1784,9 @@ func finish_enter(best) -> Node3D:
 	player.ride = null
 	if player.chute:
 		player.close_chute()
-	if best.get("kind") in ["plane", "heli"] and not has_chute:
-		has_chute = true        # toda aeronave tem um paraquedas a bordo
+	if best.get("kind") in ["plane", "heli"] and not has_chute and not best.has_meta("chute_taken"):
+		has_chute = true        # toda aeronave tem um paraquedas a bordo (um por aeronave)
+		best.set_meta("chute_taken", true)
 		_msg("Paraquedas a bordo: pule e toque PARAQUEDAS", true)
 	player.vehicle = best
 	player.visible = false
@@ -2064,6 +2069,8 @@ func _unhandled_input(e: InputEvent) -> void:
 func _physics_process(dt: float) -> void:
 	var k := Vector2(Input.get_axis("move_l", "move_r"), Input.get_axis("move_b", "move_f"))
 	var stick: Vector2 = hud.joy
+	if phone and phone.is_open():
+		stick = phone.joy          # celular aberto (câmera ou apps): dá para continuar andando
 	var mv := Vector2(stick.x, -stick.y) if stick.length() > 0.05 else k
 	vehanim.tick(dt)
 	if frames % 2 == 0:
@@ -2846,6 +2853,8 @@ func _process(dt: float) -> void:
 	if player.vehicle == null and not combat.dead and has_chute and not player.chute and not player.is_on_floor() and not player.swimming and player.velocity.y < -3.0 and combat.down_t <= 0.0:
 		if height_above_ground() > 9.0:
 			shop_action = "chute"
+	if player.chute and not combat.dead:
+		shop_action = "chute_cut"
 	# ilhas: baú de tesouro (caverna / fundo do mar) e quiosque de mergulho na praia
 	if player.vehicle == null and not combat.dead and shop_action == "" and islets and islets.main:
 		var ch = islets.chest_near(player.global_position)
@@ -2915,7 +2924,7 @@ func _process(dt: float) -> void:
 		est_lbl = club_sys.label(shop_action)
 	elif places and shop_action in PLACE_ACTS:
 		est_lbl = places.label(shop_action)
-	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
+	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "chute_cut": "SOLTAR", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
 	var pk: String = player.vehicle.kind if player.vehicle else ""
 	hud.gas_name = "SUBIR" if pk == "heli" else "ACEL"
 	hud.brk_name = "DESCER" if pk == "heli" else "FREIO"
@@ -5632,6 +5641,8 @@ func _test_views() -> void:
 		combat.vown = {"pistol": ["40", "rev", "deagle"], "rifle": ["fal"]}
 		combat.set_variant("pistol", "deagle")
 		print("VAR pistol=", combat.vid("pistol"), " dmg=", combat.wd("pistol").dmg, " mag=", combat.mag_of("pistol"), " name=", combat.wd("pistol").name)
+		combat.weapon = "grenade"
+		print("VAR gren=", combat.owned_variants("grenade"), " vid=", combat.vid("grenade"), " -> ", combat.cycle_variant("grenade", 1), " weapon=", combat.weapon, " key=", combat.class_key("grenade"))
 		print("VAR cycle=", combat.cycle_variant("pistol", 1), " ", combat.cycle_variant("pistol", 1), " ", combat.cycle_variant("pistol", -1), " rifle=", combat.cycle_variant("rifle", 1), " smg=", combat.cycle_variant("smg", 1))
 		ui.show_wheel()
 	if v == "rpg":
@@ -5667,12 +5678,33 @@ func _test_views() -> void:
 			player.global_position = city._center(3) * Vector3(1, 0, 0) + Vector3(0, 0.3, city._center(3) - city.BLOCK * 0.5 + 1.6)
 		if v == "phone" and frames == 10:
 			phone.open_home()
+		if v == "phone" and OS.get_environment("PGAR") != "":
+			if frames == 12:
+				money = 5000
+				player.global_position = road_snap(Vector3(-100, 0, -100)) + Vector3(6, 0.3, 0)
+			if frames == 16:
+				phone.open_garage()
+				var gs: Array = phone._garages()
+				print("PGR garages=", gs.map(func(g): return [g[0], g[1].size()]), " price=", phone._deliver_price(my_car), " d0=", snappedf(my_car.global_position.distance_to(player.global_position), 1))
+				phone._deliver(gs[0][1][0], phone._deliver_price(my_car))
+			if frames == 60:
+				print("PGR after d=", snappedf(my_car.global_position.distance_to(player.global_position), 1), " money=", money, " open=", phone.is_open(), " y=", snappedf(my_car.global_position.y, 0.1))
 		if v in ["selfie", "fpphoto"] and frames == 10:
 			phone.open_camera()
 			if v == "selfie":
 				phone_cam = 2
 				phone._pose_i = int(OS.get_environment("POSE")) if OS.get_environment("POSE") != "" else 0
 				phone._apply_pose()
+		if v == "fpphoto" and OS.get_environment("PWALK") != "":
+			if frames == 32:
+				set_meta("pw0", player.global_position)
+			if frames > 32 and frames < 92:
+				phone._jid = 99
+				phone.joy = Vector2(0, -1)
+			if frames == 92:
+				phone._jid = -1
+				phone.joy = Vector2.ZERO
+				print("PWK moved=", snappedf(player.global_position.distance_to(get_meta("pw0")), 0.01), " open=", phone.is_open(), " cam=", phone_cam)
 		if v in ["selfie", "fpphoto"] and frames == 30:
 			print("PHN cam=", phone_cam, " pose=", player.body.arm_pose, " campos=", cam.global_position.snapped(Vector3.ONE * 0.1), " head=", player.body.bones.head.global_position.snapped(Vector3.ONE * 0.1))
 		if v == "phonecam" and frames == 10:
@@ -5969,6 +6001,15 @@ func _shot_tick() -> void:
 				player.global_position = base + Vector3(-9.0, 0, 14)
 				cam_yaw = -PI * 0.5 if shot_view == "cars" else -PI * 0.25
 				cam_pitch = -0.15
+	if shot_view == "shop" and OS.get_environment("GKEEP") != "":
+		if frames == 40:
+			ui._gun_lsc.scroll_vertical = 150
+			ui._gun_rsc.scroll_vertical = 220
+			print("GKP before l=", ui._gun_lsc.scroll_vertical, " r=", ui._gun_rsc.scroll_vertical)
+		if frames == 44:
+			ui.show_guns(ui._gun_sel)
+		if frames == 52:
+			print("GKP after l=", ui._gun_lsc.scroll_vertical, " r=", ui._gun_rsc.scroll_vertical)
 	if frames == 30 and shot_view == "settings":
 		ui.show_settings(ui.show_main_menu)
 	if frames == 30 and shot_view in ["shop", "cars_shop"]:
@@ -6085,9 +6126,23 @@ func _shot_tick() -> void:
 			cam_pitch = 0.3
 		if frames == 14:
 			print("CHT action=", shop_action, " h=", snappedf(height_above_ground(), 0.1), " rag=", player.body.ragdolled)
-			player.open_chute()
-		if frames > 14 and frames < 300:
-			player.move_input = Vector2(0, 1)
+			_shop_action()
+			print("CHT has_chute_after=", has_chute, " action_now=", shop_action)
+		var chm := OS.get_environment("CHMODE")
+		if frames > 14 and frames < 900:
+			var mi: Vector2 = Vector2.ZERO if chm == "flare" else (Vector2(0.6, 0.3) if chm == "turn" else Vector2(0, 1))
+			hud.joy = Vector2(mi.x, -mi.y)
+			hud.sprint = chm == "dive"
+		if frames == int(OS.get_environment("CUT")):
+			print("CHT cut action=", shop_action)
+			_shop_action()
+		if frames == int(OS.get_environment("CSHOOT")):
+			combat.owned["pistol"] = true
+			combat.ammo["pistol"] = 30
+			combat.weapon = "pistol"
+			combat._equip()
+			combat.shoot()
+			print("CHT shooting=", player.chute_shooting, " pose=", player.body.arm_pose)
 		if frames % 30 == 0:
 			print("CHT ", frames, " y=", snappedf(player.global_position.y, 0.1), " vy=", snappedf(player.velocity.y, 0.1), " chute=", player.chute, " rag=", player.body.ragdolled, " hp=", snappedf(hp, 1), " floor=", player.is_on_floor())
 	if shot_view == "base" and frames % 60 == 0 and armybase:

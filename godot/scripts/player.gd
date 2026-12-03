@@ -263,69 +263,154 @@ func _ride_tick(dt: float) -> void:
 ## paraquedas: cai devagar, guia com o analógico (para onde a câmera olha), fecha ao tocar o chão/água
 var chute := false
 var _chute_n: Node3D
+var _chute_lines: Array = []      # [MeshInstance3D, ponto na asa (local do _chute_n), mão "L"/"R"/""]
+var _chute_bank := 0.0
+var chute_shooting := 0.0         # atirando: uma mão solta o freio e segura a arma
+## paraquedas tipo asa (retangular, células com listras), linhas até os ombros e os freios nas mãos
 func open_chute() -> void:
 	if chute:
 		return
 	chute = true
-	velocity.y = maxf(velocity.y, -8.0)
+	velocity.y = maxf(velocity.y, -9.0)
 	_chute_n = Node3D.new()
 	add_child(_chute_n)
-	_chute_n.position = Vector3(0, 4.6, 0)
-	var dome := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 3.0
-	sm.height = 2.2
-	sm.is_hemisphere = true
-	sm.radial_segments = 16
-	sm.rings = 4
-	dome.mesh = sm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.95, 0.45, 0.1)
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	dome.material_override = mat
-	_chute_n.add_child(dome)
-	var lm := StandardMaterial3D.new()
-	lm.albedo_color = Color(0.9, 0.9, 0.9)
-	for k in 6:
-		var a := k * TAU / 6.0
-		var top := Vector3(cos(a) * 2.7, 0.0, sin(a) * 2.7)
-		var bot := Vector3(0, -3.2, 0)
-		var ln := MeshInstance3D.new()
+	_chute_n.position = Vector3(0, 5.2, 0)
+	var cols := [Color(0.95, 0.42, 0.08), Color(0.98, 0.85, 0.15), Color(0.95, 0.42, 0.08), Color(0.12, 0.35, 0.85), Color(0.95, 0.42, 0.08), Color(0.98, 0.85, 0.15), Color(0.95, 0.42, 0.08)]
+	var cells := 7
+	var span := 6.6
+	var arc := 0.85                      # a asa curva para baixo nas pontas
+	for k in cells:
+		var t := (k + 0.5) / cells - 0.5
+		var ang := t * arc * 2.0
+		var cell := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(0.02, 0.02, top.distance_to(bot))
-		ln.mesh = bm
+		bm.size = Vector3(span / cells + 0.02, 0.38, 2.4)
+		cell.mesh = bm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = cols[k]
+		mat.roughness = 0.8
+		cell.material_override = mat
+		var r := span * 0.75
+		cell.position = Vector3(sin(ang) * r, cos(ang) * r - r, 0)
+		cell.rotation.z = -ang
+		_chute_n.add_child(cell)
+	# linhas: das bordas da asa até os ombros (tirantes) e os freios até as mãos
+	var lm := StandardMaterial3D.new()
+	lm.albedo_color = Color(0.92, 0.92, 0.9)
+	lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_chute_lines.clear()
+	for k in 8:
+		var side := -1.0 if k < 4 else 1.0
+		var j := k % 4
+		var ang2: float = side * (0.15 + j * 0.22) * arc
+		var r2 := span * 0.75
+		var top := Vector3(sin(ang2) * r2, cos(ang2) * r2 - r2 - 0.2, -0.9 + (j % 2) * 1.6)
+		var ln := MeshInstance3D.new()
+		var lb := BoxMesh.new()
+		lb.size = Vector3(0.018, 0.018, 1.0)
+		ln.mesh = lb
 		ln.material_override = lm
 		_chute_n.add_child(ln)
-		ln.position = (top + bot) * 0.5
-		ln.look_at_from_position(ln.position, top, Vector3.UP)
-	body.arm_pose = "handsup"
+		_chute_lines.append([ln, top, "S" + ("L" if side < 0 else "R")])
+	for side in [-1.0, 1.0]:
+		var ln2 := MeshInstance3D.new()
+		var lb2 := BoxMesh.new()
+		lb2.size = Vector3(0.016, 0.016, 1.0)
+		ln2.mesh = lb2
+		ln2.material_override = lm
+		_chute_n.add_child(ln2)
+		_chute_lines.append([ln2, Vector3(side * span * 0.42, -0.6, 1.15), "L" if side < 0 else "R"])
+	body.arm_pose = "chute"
 	var mn = get_tree().current_scene
 	if mn.get("audio"):
-		mn.audio.play("whoosh", global_position, 2.0)
+		mn.audio.play("whoosh", global_position, 4.0)
 
 func close_chute() -> void:
 	chute = false
 	if _chute_n and is_instance_valid(_chute_n):
 		_chute_n.queue_free()
 	_chute_n = null
+	_chute_lines.clear()
 	if body:
 		body.arm_pose = ""
+		body.rotation.z = 0.0
 
+## linhas acompanham os ombros e as mãos (que puxam o freio do lado da curva)
+func _chute_lines_tick() -> void:
+	if _chute_n == null or body == null:
+		return
+	var inv := _chute_n.global_transform.affine_inverse()
+	var bn: Dictionary = body.bones
+	var pts := {}
+	for s2 in ["L", "R"]:
+		var up: Node3D = bn.get("upper" + s2)
+		var fo: Node3D = bn.get("fore" + s2)
+		pts["S" + s2] = inv * (up.global_position if up else global_position + Vector3(0, 1.5, 0))
+		pts[s2] = inv * ((fo.global_transform * Vector3(0, -0.3, 0)) if fo else global_position + Vector3(0, 2.0, 0))
+	for l in _chute_lines:
+		var mi: MeshInstance3D = l[0]
+		var a: Vector3 = l[1]
+		var b: Vector3 = pts[l[2]]
+		var L := a.distance_to(b)
+		if L < 0.01:
+			continue
+		mi.position = (a + b) * 0.5
+		mi.basis = Basis.looking_at((b - a) / L, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.FORWARD) * Basis.from_scale(Vector3(1, 1, L))
+
+## voo: o joystick dá a direção (relativa à câmera) e a força: solto = planeio lento e macio,
+## empurrado = voo normal; CORRER = mergulho (bem mais rápido — pousar assim machuca)
 func _chute_tick(dt: float) -> void:
 	var f := Vector3(sin(cam_yaw), 0, cos(cam_yaw))
 	var r := Vector3(-f.z, 0, f.x)
-	var want := (f * move_input.y + r * move_input.x)
-	var hv := Vector3(velocity.x, 0, velocity.z).move_toward(want.limit_length(1.0) * 7.0, dt * 4.0)
-	velocity = Vector3(hv.x, move_toward(velocity.y, -4.2, dt * 9.0), hv.z)
+	var want := (f * move_input.y + r * move_input.x).limit_length(1.0)
+	var yaw: float = body.rotation.y
+	if want.length() > 0.15:
+		yaw = lerp_angle(yaw, atan2(want.x, want.z), minf(1.0, dt * 2.6))
+	var turn := wrapf(yaw - body.rotation.y, -PI, PI) / maxf(dt, 0.001)
+	body.rotation.y = yaw
+	var fwd := Vector3(sin(yaw), 0, cos(yaw))
+	var m := want.length()
+	var dive: bool = sprint
+	var spd := 5.5 + m * 5.5 + (5.0 if dive else 0.0)          # 5,5 .. 11 (16 mergulhando)
+	var fall := 4.4 + m * 1.6 + (6.5 if dive else 0.0)         # 4,4 .. 6 (12,5 mergulhando)
+	var hv := Vector3(velocity.x, 0, velocity.z).move_toward(fwd * spd, dt * 9.0)
+	velocity = Vector3(hv.x, move_toward(velocity.y, -fall, dt * 12.0), hv.z)
+	var push := 1.0 if dive else m - 0.5
+	var vy_before := velocity.y
+	var hs_before := hv.length()
 	move_and_slide()
-	if hv.length() > 0.3:
-		body.rotation.y = lerp_angle(body.rotation.y, atan2(hv.x, hv.z), minf(1.0, dt * 3.0))
+	_chute_bank = lerpf(_chute_bank, clampf(turn * 0.25, -0.5, 0.5), minf(1.0, dt * 4.0))
 	if _chute_n:
-		_chute_n.rotation.z = lerpf(_chute_n.rotation.z, -move_input.x * 0.25, minf(1.0, dt * 3.0))
+		_chute_n.rotation.z = -_chute_bank * 0.6
+		_chute_n.rotation.x = -push * 0.18
+	body.rotation.z = -_chute_bank * 0.35
+	chute_shooting = maxf(0.0, chute_shooting - dt)
+	body.arm_pose = "" if chute_shooting > 0.0 else "chute"
+	body.chute_pull = clampf(_chute_bank * 2.2, -1.0, 1.0)
+	body.airborne = false           # pendurado no paraquedas: sem a pose de queda
 	body.animate(0.0, dt)
+	_chute_lines_tick()
 	var wy: float = world2.WATER_Y if world2 else 0.9
-	if is_on_floor() or (world2 and world2.is_water(global_position.x, global_position.z) and global_position.y < wy + 0.2):
+	var in_water: bool = world2 and world2.is_water(global_position.x, global_position.z) and global_position.y < wy + 0.2
+	if is_on_floor() or in_water or get_slide_collision_count() > 0:
 		close_chute()
+		# pouso rápido demais (mergulhando até o chão): machuca e vira ragdoll
+		var impact := sqrt(vy_before * vy_before + hs_before * hs_before * 0.35)
+		var mn = get_tree().current_scene
+		if not in_water and impact > 8.5 and mn.get("combat"):
+			mn.hp -= (impact - 8.5) * 9.0
+			mn.audio.play("bones" if mn.audio.sounds.has("bones") else "hit", global_position, 2.0)
+			mn.combat.knockdown(Vector3(hv.x, 1.0, hv.z) * 0.8, 2.6)
+
+## soltar o paraquedas no ar: cai em ragdoll (a queda conta dano)
+func cut_chute() -> void:
+	if not chute:
+		return
+	var v := velocity
+	close_chute()
+	var mn = get_tree().current_scene
+	if mn.get("combat"):
+		mn.combat.knockdown(v + Vector3(0, -1.0, 0), 3.0)
 
 func start_ride(c, pos: Vector3) -> void:
 	global_position = pos

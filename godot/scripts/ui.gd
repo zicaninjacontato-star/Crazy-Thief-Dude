@@ -249,7 +249,7 @@ func show_wheel() -> void:
 	wheel.add_child(bg)
 	var s := get_viewport().get_visible_rect().size
 	var c := s * 0.5
-	var list: Array = W.ORDER
+	var list: Array = W.ORDER.filter(func(x): return x != "molotov")      # molotov fica dentro da granada
 	var R := minf(s.y * 0.42, 290.0)
 	for i in list.size():
 		var w: String = list[i]
@@ -257,6 +257,9 @@ func show_wheel() -> void:
 		var b := Button.new()
 		var has: bool = main.combat.owned.get(w, false)
 		var am: int = main.combat.ammo.get(w, 0)
+		if w == "grenade":
+			has = has or main.combat.owned.get("molotov", false)
+			am = main.combat.ammo.get(main.combat.class_key("grenade"), 0)
 		b.text = (main.combat.wd(w).name if W.DATA.has(w) else w) + ("" if w == "fist" else "\n%d" % am)
 		if main.combat.owned_variants(w).size() > 1:
 			b.text += "  ◀ ▶"
@@ -266,7 +269,8 @@ func show_wheel() -> void:
 		b.position = c + Vector2(cos(a), sin(a)) * R - b.size * 0.5
 		b.add_theme_font_size_override("font_size", 20)
 		var st := StyleBoxFlat.new()
-		st.bg_color = Color(0.1, 0.1, 0.12, 0.85) if w != main.combat.weapon else Color(0.75, 0.55, 0.1, 0.9)
+		var cur_w: bool = w == main.combat.weapon or (w == "grenade" and main.combat.weapon == "molotov")
+		st.bg_color = Color(0.1, 0.1, 0.12, 0.85) if not cur_w else Color(0.75, 0.55, 0.1, 0.9)
 		st.set_corner_radius_all(45)
 		st.border_color = Color(1, 0.85, 0.3, 0.8)
 		st.set_border_width_all(2)
@@ -282,12 +286,12 @@ func show_wheel() -> void:
 					if absf(dx) > 36.0 and main.combat.owned_variants(w).size() > 1:
 						main.combat.cycle_variant(w, 1 if dx > 0.0 else -1)
 						b.set_meta("swiped", true)
-						b.text = main.combat.wd(w).name + "\n%d" % main.combat.ammo.get(w, 0) + "  ◀ ▶")
+						b.text = main.combat.wd(w).name + "\n%d" % main.combat.ammo.get(main.combat.class_key(w), 0) + "  ◀ ▶")
 		b.pressed.connect(func():
 			if b.has_meta("swiped"):
 				b.remove_meta("swiped")
 				return
-			main.combat.select(w); _close_wheel())
+			main.combat.select(main.combat.class_key(w)); _close_wheel())
 		wheel.add_child(b)
 	var lb := Label.new()
 	lb.text = "ARMAS"
@@ -1265,7 +1269,21 @@ func _ammo_item(id: String) -> Dictionary:
 			return it
 	return {}
 
+var _gun_lsc: ScrollContainer = null
+var _gun_rsc: ScrollContainer = null
+## volta a rolagem depois que o conteúdo novo tem tamanho (2 quadros)
+func _restore_scroll(sc: ScrollContainer, v: int) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(sc):
+		sc.scroll_vertical = v
+
 func show_guns(sel: String) -> void:
+	# a rolagem das duas colunas fica onde estava (antes, comprar algo voltava a tela para cima)
+	var keep := [-1, -1]
+	if overlay != null and is_instance_valid(_gun_lsc) and is_instance_valid(_gun_rsc):
+		keep = [_gun_lsc.scroll_vertical, _gun_rsc.scroll_vertical if _gun_sel == sel else 0]
+	_scrolls = _scrolls.filter(func(x): return is_instance_valid(x))
 	_close()
 	_gun_sel = sel
 	get_tree().paused = true
@@ -1289,6 +1307,7 @@ func show_guns(sel: String) -> void:
 	lsc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	hb.add_child(lsc)
 	_scrolls.append(lsc)
+	_gun_lsc = lsc
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(380, 0)
 	left.add_theme_constant_override("separation", 8)
@@ -1326,6 +1345,10 @@ func show_guns(sel: String) -> void:
 	rsc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	hb.add_child(rsc)
 	_scrolls.append(rsc)
+	_gun_rsc = rsc
+	if keep[0] >= 0:
+		_restore_scroll(lsc, int(keep[0]))
+		_restore_scroll(rsc, int(keep[1]))
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 8)
@@ -1438,7 +1461,7 @@ func show_guns(sel: String) -> void:
 			show_guns(sel), main.money >= it2.price and have < mx)
 	# modelos da classe (9mm, .40, revólver, Desert Eagle...): comprar e escolher qual usar
 	var vs: Array = W.variants(sel)
-	if owned2 and vs.size() > 1:
+	if owned2 and vs.size() > 1 and sel != "grenade":
 		_info(right, "MODELOS · na roleta, deslize o dedo na arma para trocar", Color(1, 0.85, 0.3))
 		var vrow := HFlowContainer.new()
 		vrow.add_theme_constant_override("h_separation", 6)
