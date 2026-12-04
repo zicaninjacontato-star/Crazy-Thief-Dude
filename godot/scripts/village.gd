@@ -41,103 +41,194 @@ static func make_old(c, rng: RandomNumberGenerator) -> void:
 	if c.get("eng_mult") != null:
 		c.eng_mult = 0.7
 
-## carros velhos estacionados na beira das ruas de terra (pontos fixos)
+## carros velhos estacionados (pontos fixos): no estacionamento de terra ao lado da rua principal
 static func parked_spots() -> Array:
-	# fora das faixas do anel (lá os carros parados atrapalhavam o trânsito e tombavam nas cercas):
-	# canto da pracinha e do campinho
-	return [[Vector3(240, 0, -586), 0.0], [Vector3(266, 0, -592), PI], [Vector3(146, 0, -583), PI * 0.5], [Vector3(180, 0, -617), -PI * 0.5]]
+	return [[Vector3(176, 0, -701), 0.0], [Vector3(184, 0, -701), 0.0], [Vector3(192, 0, -701), PI], [Vector3(200, 0, -701), PI]]
 
 static func in_village(p: Vector3) -> bool:
 	return W2.ISLAND.grow(6.0).has_point(Vector2(p.x, p.z))
 
+## (Lote 35) grade de ruas da vila: [a, b, largura, terra]. Todas se cruzam de verdade (sem pontas
+## soltas: as de fora fecham o contorno), a principal é de asfalto gasto
+const XS := [52.0, 80.0, 120.0, 165.0, 210.0, 280.0, 315.0]
+const ZS := [-530.0, -560.0, -600.0, -640.0, -680.0, -722.0]
+static func streets() -> Array:
+	return [
+		[Vector3(MAIN_X, 0, -516), Vector3(MAIN_X, 0, -722), 8.0, false],     # rua principal (da ponte ao sul)
+		[Vector3(52, 0, -530), Vector3(315, 0, -530), 8.0, false],          # rua de cima (asfalto)
+		[Vector3(52, 0, -560), Vector3(315, 0, -560), 7.0, true],
+		[Vector3(40, 0, -600), Vector3(315, 0, -600), 6.0, true],           # vai até o deque de pesca
+		[Vector3(52, 0, -640), Vector3(315, 0, -640), 7.0, true],
+		[Vector3(120, 0, -680), Vector3(315, 0, -680), 7.0, true],
+		[Vector3(165, 0, -722), Vector3(250, 0, -722), 6.0, true],          # estrada do farol
+		[Vector3(52, 0, -530), Vector3(52, 0, -640), 6.0, true],
+		[Vector3(80, 0, -530), Vector3(80, 0, -640), 6.0, true],
+		[Vector3(120, 0, -530), Vector3(120, 0, -680), 7.0, true],
+		[Vector3(165, 0, -530), Vector3(165, 0, -722), 6.0, true],
+		[Vector3(280, 0, -530), Vector3(280, 0, -716), 7.0, true],
+		[Vector3(315, 0, -530), Vector3(315, 0, -680), 6.0, true]]
+
+var occ: Array = []          # retângulos ocupados (casas, lojas, ruas, praça...)
+
+func _free(rc: Rect2) -> bool:
+	var inner := Rect2(W2.ISLAND.position + Vector2(9, 9), W2.ISLAND.size - Vector2(18, 18))
+	if not inner.encloses(rc):
+		return false
+	var cen := rc.get_center()
+	if cen.distance_to(HILL) < 41.0 + rc.size.length() * 0.35:
+		return false
+	var lh := lighthouse_pos()
+	if cen.distance_to(Vector2(lh.x, lh.z)) < 13.0 + rc.size.length() * 0.35:
+		return false
+	for o in occ:
+		if (o as Rect2).intersects(rc):
+			return false
+	return true
+
+## retângulo (no mundo) de um prédio de frente para a rua: local x ±hw, z de z0 a z1
+func _foot(base: Transform3D, hw: float, z0: float, z1: float) -> Rect2:
+	var rr := Rect2()
+	var first := true
+	for q in [Vector3(-hw, 0, z0), Vector3(hw, 0, z0), Vector3(hw, 0, z1), Vector3(-hw, 0, z1)]:
+		var wp: Vector3 = base * q
+		if first:
+			rr = Rect2(wp.x, wp.z, 0, 0)
+			first = false
+		else:
+			rr = rr.expand(Vector2(wp.x, wp.z))
+	return rr
+
+## prédio de frente para a rua: ponto da rua + normal (para fora da rua) + recuo
+static func front(p: Vector3, n: Vector3, off: float) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, atan2(n.x, n.z)), p + n * off)
+
 func build(city) -> Dictionary:
 	c = city
 	r.seed = 3434
-	var x0: float = RING.position.x
-	var x1: float = RING.end.x
-	var z0: float = RING.position.y         # sul (−640)
-	var z1: float = RING.end.y              # norte (−560)
-	# ---- ruas: principal (asfalto gasto) da ponte até o sul; anel de terra; estrada do farol
-	c._road(Vector3(MAIN_X, 0, -516), Vector3(MAIN_X, 0, -700), 8.0)
-	c._road(Vector3(x0, 0, z1), Vector3(x1, 0, z1), 7.0, true)
-	c._road(Vector3(x1, 0, z1), Vector3(x1, 0, z0), 7.0, true)
-	c._road(Vector3(x1, 0, z0), Vector3(x0, 0, z0), 7.0, true)
-	c._road(Vector3(x0, 0, z0), Vector3(x0, 0, z1), 7.0, true)
+	occ = []
+	# ---- ruas (o city desenha tudo junto no fim, com cruzamentos de piso único)
+	for st in streets():
+		c._road(st[0], st[1], st[2], st[3])
+		var a: Vector3 = st[0]
+		var b: Vector3 = st[1]
+		var hw: float = st[2] * 0.5 + 0.8
+		var rr := Rect2(minf(a.x, b.x) - hw, minf(a.z, b.z) - hw, absf(a.x - b.x) + hw * 2.0, absf(a.z - b.z) + hw * 2.0)
+		occ.append(rr)
+		_road_rects.append(rr)
 	var lh := lighthouse_pos()
-	c._road(Vector3(MAIN_X, 0, -700), Vector3(lh.x - 26.0, 0, lh.z + 6.0), 6.0, true)
-	c._road(Vector3(x0, 0, -600), Vector3(W2.ISLAND.position.x + 6.0, 0, -600), 5.0, true)    # até o deque de pesca
 	# buracos e remendos na rua principal
-	for k in 14:
-		var p := Vector3(MAIN_X + r.randf_range(-3.0, 3.0), 0.075, r.randf_range(-690.0, -530.0))
+	for k in 16:
+		var p := Vector3(MAIN_X + r.randf_range(-3.0, 3.0), 0.1, r.randf_range(-715.0, -525.0))
 		c._boxr(Vector3(r.randf_range(0.6, 1.6), 0.02, r.randf_range(0.6, 1.4)), Transform3D(Basis(Vector3.UP, r.randf() * PI), p), M.plain(Color(0.3, 0.27, 0.22), 0.95), false)
-	# ---- morro pequeno (mantido, mudou de lugar)
+	# ---- morro pequeno (mantido)
 	c.hills.append([HILL, 40.0, 16.0])
 	c._hill_mesh(HILL, 40.0)
-	# ---- comércio na rua principal (lado oeste, de frente para a rua)
-	var yw := -PI * 0.5        # fundo da loja para −x (frente olhando a rua, +x)
-	var ye := PI * 0.5
-	_shop(Transform3D(Basis(Vector3.UP, yw), Vector3(MAIN_X - 6.0, 0, -576.0)), "v_clothes", "BRECHÓ DA CIDA", Color(0.95, 0.45, 0.8), 9.0, 8.0)
-	_shop(Transform3D(Basis(Vector3.UP, yw), Vector3(MAIN_X - 6.0, 0, -590.0)), "v_guns", "ARMAS DO TIÃO", Color(0.95, 0.25, 0.15), 9.0, 8.0)
-	_shop(Transform3D(Basis(Vector3.UP, yw), Vector3(MAIN_X - 6.0, 0, -604.0)), "v_shop24", "MERCADINHO", Color(0.35, 0.9, 0.4), 10.0, 8.0)
-	_shop(Transform3D(Basis(Vector3.UP, yw), Vector3(MAIN_X - 6.0, 0, -619.0)), "v_food", "BAR DO ZÉ", Color(1.0, 0.72, 0.2), 10.0, 8.0)
-	# lado leste: oficina, posto de saúde, posto policial
-	_workshop(Transform3D(Basis(Vector3.UP, ye), Vector3(MAIN_X + 6.0, 0, -577.0)))
-	_clinic(Transform3D(Basis(Vector3.UP, ye), Vector3(MAIN_X + 6.0, 0, -600.0)))
-	_police_post(Transform3D(Basis(Vector3.UP, ye), Vector3(MAIN_X + 6.0, 0, -622.0)))
-	# ---- barracos dos dois lados do anel (frente a 7 m do eixo da rua)
-	var spots: Array = []
-	var xs := 128.0
-	while xs < x1 - 6.0:
-		if absf(xs - MAIN_X) > 14.0:
-			spots.append([Vector3(xs, 0, z1 + 7.0), 0.0])          # fora do anel, ao norte (fundo para +z)
-			spots.append([Vector3(xs, 0, z0 - 7.0), PI])           # fora do anel, ao sul
-			if xs > x0 + 12.0 and xs < x1 - 12.0:
-				spots.append([Vector3(xs, 0, z1 - 7.0), PI])       # dentro do anel
-				spots.append([Vector3(xs, 0, z0 + 7.0), 0.0])
-		xs += r.randf_range(10.5, 13.0)
-	var zs := z0 + 14.0
-	while zs < z1 - 12.0:
-		spots.append([Vector3(x0 - 7.0, 0, zs), -PI * 0.5])
-		spots.append([Vector3(x1 + 7.0, 0, zs), PI * 0.5])
-		spots.append([Vector3(x0 + 7.0, 0, zs), PI * 0.5])
-		spots.append([Vector3(x1 - 7.0, 0, zs), -PI * 0.5])
-		zs += r.randf_range(11.0, 13.5)
-	var field := Rect2(140.0, -622.0, 46.0, 44.0)           # campinho (bloco oeste)
-	var plaza := Rect2(236.0, -620.0, 36.0, 40.0)           # pracinha (bloco leste)
-	for sp in spots:
-		var p: Vector3 = sp[0]
-		if field.grow(4.0).has_point(Vector2(p.x, p.z)) or plaza.grow(4.0).has_point(Vector2(p.x, p.z)):
-			continue
-		if r.randf() < 0.12:
-			_empty_lot(Transform3D(Basis(Vector3.UP, sp[1]), p))
-		else:
-			_shack(Transform3D(Basis(Vector3.UP, sp[1]), p))
-	# casinhas soltas entre o anel e o farol / perto da ponte
-	for p2 in [Vector3(160, 0, -668), Vector3(178, 0, -672), Vector3(244, 0, -668), Vector3(262, 0, -674), Vector3(236, 0, -540), Vector3(254, 0, -542), Vector3(272, 0, -540)]:
-		_shack(Transform3D(Basis(Vector3.UP, PI if p2.z < -600 else 0.0), p2))
+	# ---- comércio espalhado pela vila (cada loja numa rua diferente)
+	var N := Vector3(0, 0, 1)
+	var S := Vector3(0, 0, -1)
+	var E := Vector3(1, 0, 0)
+	var Wd := Vector3(-1, 0, 0)
+	_shop(front(Vector3(140, 0, -530), N, 6.5), "v_clothes", "BRECHÓ DA CIDA", Color(0.95, 0.45, 0.8), 9.0, 8.0)
+	_shop(front(Vector3(298, 0, -640), S, 6.0), "v_guns", "ARMAS DO TIÃO", Color(0.95, 0.25, 0.15), 9.0, 8.0)
+	_shop(front(Vector3(MAIN_X, 0, -582), Wd, 6.5), "v_shop24", "MERCADINHO", Color(0.35, 0.9, 0.4), 10.0, 8.0)
+	_shop(front(Vector3(100, 0, -600), S, 7.0), "v_food", "BAR DO ZÉ", Color(1.0, 0.72, 0.2), 10.0, 8.0)
+	_workshop(front(Vector3(244, 0, -680), N, 6.0))
+	_clinic(front(Vector3(MAIN_X, 0, -657), E, 6.5))
+	_police_post(front(Vector3(298, 0, -560), S, 6.0))
+	# comércio de enfeite (sem balcão): padaria, barbearia, lan house, açougue, salão, depósito de gás
+	_shop(front(Vector3(MAIN_X, 0, -544), E, 6.5), "", "PADARIA PÃO QUENTE", Color(0.9, 0.6, 0.25), 9.0, 7.0)
+	_shop(front(Vector3(MAIN_X, 0, -620), Wd, 6.5), "", "BARBEARIA DO NEGO", Color(0.25, 0.5, 0.95), 8.0, 7.0)
+	_shop(front(Vector3(250, 0, -530), S, 6.5), "", "LAN HOUSE", Color(0.5, 0.95, 0.9), 9.0, 7.0)
+	_shop(front(Vector3(140, 0, -640), N, 6.0), "", "AÇOUGUE BOI GORDO", Color(0.85, 0.15, 0.15), 8.0, 7.0)
+	_shop(front(Vector3(66, 0, -560), N, 6.0), "", "SALÃO DA RÔ", Color(0.95, 0.4, 0.75), 8.0, 7.0)
+	_shop(front(Vector3(298, 0, -680), N, 6.0), "", "DEPÓSITO DE GÁS", Color(0.95, 0.85, 0.2), 8.0, 7.0)
+	# ---- campinho, pracinha com igreja, ferro-velho, estacionamento
+	var field := Rect2(126.0, -595.0, 30.0, 30.0)
+	var plaza := Rect2(220.0, -596.0, 52.0, 31.0)
+	occ.append(field.grow(1.0))
+	occ.append(plaza.grow(1.0))
 	_field(field)
 	_plaza(plaza)
-	# postes de madeira com fiação e árvores
-	for k in 12:
-		var pz := -530.0 - k * 14.0
-		# nunca no meio das ruas de terra que cruzam nem na porta da oficina (os carros batiam no poste)
-		if absf(pz - z1) < 7.0 or absf(pz - z0) < 7.0 or absf(pz + 577.0) < 6.0:
-			continue
-		_wood_pole(Vector3(MAIN_X + 4.6, 0, pz))
-	for k in 24:
-		var tp := Vector3(r.randf_range(W2.ISLAND.position.x + 8, W2.ISLAND.end.x - 50), 0, r.randf_range(W2.ISLAND.position.y + 10, W2.ISLAND.end.y - 8))
-		if RING.grow(14.0).has_point(Vector2(tp.x, tp.z)) or absf(tp.x - MAIN_X) < 10.0 or Vector2(tp.x, tp.z).distance_to(HILL) < 44.0 or Vector2(tp.x, tp.z).distance_to(Vector2(lh.x, lh.z)) < 30.0 or (tp.z > -530 and tp.x < 200):
-			continue
-		_tree(tp)
-	# ---- farol
+	var junk := Rect2(286.0, -712.0, 25.0, 27.0)
+	occ.append(junk.grow(1.5))
+	_junkyard(junk)
+	var lot := Rect2(171.0, -712.0, 34.0, 24.0)
+	occ.append(lot.grow(0.5))
+	_parking(lot)
+	# ---- farol (reserva a casa do faroleiro)
 	_lighthouse(lh)
-	# ---- pedestres: calçadas em volta do anel e dos dois blocos
+	occ.append(Rect2(lh.x - 21.0, lh.z - 8.0, 12.0, 12.0))
+	# ---- barracos: dos dois lados de todas as ruas, onde couber (a cada ~11 m)
+	for st in streets():
+		var a: Vector3 = st[0]
+		var b: Vector3 = st[1]
+		var dirv := (b - a).normalized()
+		var L := a.distance_to(b)
+		for sg in [-1.0, 1.0]:
+			var n: Vector3 = Vector3(-dirv.z, 0, dirv.x) * sg
+			var t := 9.0
+			while t < L - 6.0:
+				var w := r.randf_range(5.5, 8.0)
+				var d := r.randf_range(5.5, 7.0)
+				var base := front(a + dirv * t, n, st[2] * 0.5 + 3.6)
+				var fr := _foot(base, w * 0.5 + 0.4, -2.6, d + 0.8)
+				if _free(fr):
+					occ.append(fr)
+					if r.randf() < 0.1:
+						_empty_lot(base)
+					else:
+						_shack(base, w, d)
+					t += w + r.randf_range(2.5, 4.5)
+				else:
+					t += 2.0
+	# ---- miolo dos quarteirões: hortas, quintais, galinheiros, entulho e árvores
+	for k in 420:
+		var p := Vector2(r.randf_range(52.0, 330.0), r.randf_range(-746.0, -498.0))
+		var kind := r.randf()
+		var sz := Vector2(3.2, 3.2) if kind < 0.55 else Vector2(4.5, 3.5)
+		var rc := Rect2(p - sz * 0.5, sz)
+		if not _free(rc):
+			continue
+		occ.append(rc)
+		if kind < 0.55:
+			_tree(Vector3(p.x, 0, p.y), r.randf_range(0.8, 1.15))
+		elif kind < 0.68:
+			_garden(Vector3(p.x, 0, p.y))
+		elif kind < 0.8:
+			_shed(Vector3(p.x, 0, p.y))
+		elif kind < 0.9:
+			_rubble(Vector3(p.x, 0, p.y))
+		else:
+			_coop(Vector3(p.x, 0, p.y))
+	# ---- morro: mata fechada nas encostas e uma cruz no topo
+	for k in 70:
+		var a := r.randf() * TAU
+		var rr := sqrt(r.randf()) * 34.0
+		var hp := Vector3(HILL.x + cos(a) * rr, 0, HILL.y + sin(a) * rr)
+		if not W2.ISLAND.grow(-10.0).has_point(Vector2(hp.x, hp.z)):
+			continue
+		hp.y = c.hill_h(hp.x, hp.z) - 0.2
+		_tree(hp, r.randf_range(0.8, 1.25))
+	var top := Vector3(HILL.x, c.hill_h(HILL.x, HILL.y), HILL.y)
+	c._box(Vector3(0.35, 5.0, 0.35), top + Vector3(0, 2.3, 0), M.wood(), true)
+	c._box(Vector3(2.6, 0.35, 0.35), top + Vector3(0, 3.6, 0), M.wood(), false)
+	# ---- postes de madeira com fiação de um poste ao outro (nunca nos cruzamentos)
+	_pole_line(Vector3(MAIN_X + 4.8, 0, -520), Vector3(MAIN_X + 4.8, 0, -718), Vector3(0, 0, -1))
+	_pole_line(Vector3(60, 0, -530 - 4.6), Vector3(312, 0, -530 - 4.6), Vector3(1, 0, 0))
+	_pole_line(Vector3(60, 0, -640 + 5.0), Vector3(312, 0, -640 + 5.0), Vector3(1, 0, 0))
+	# ---- pedestres: um laço por quarteirão (pela beira das ruas)
 	c.village_loops = []
-	for lp in [[Vector3(x0 - 4.8, 0.1, z1 + 4.8), Vector3(x1 + 4.8, 0.1, z1 + 4.8), Vector3(x1 + 4.8, 0.1, z0 - 4.8), Vector3(x0 - 4.8, 0.1, z0 - 4.8)],
-			[Vector3(x0 + 4.8, 0.1, z1 - 4.8), Vector3(MAIN_X - 4.8, 0.1, z1 - 4.8), Vector3(MAIN_X - 4.8, 0.1, z0 + 4.8), Vector3(x0 + 4.8, 0.1, z0 + 4.8)],
-			[Vector3(MAIN_X + 4.8, 0.1, z1 - 4.8), Vector3(x1 - 4.8, 0.1, z1 - 4.8), Vector3(x1 - 4.8, 0.1, z0 + 4.8), Vector3(MAIN_X + 4.8, 0.1, z0 + 4.8)]]:
-		c.village_loops.append(c.walk_loops.size())
-		c.walk_loops.append(lp)
+	for i in XS.size() - 1:
+		for j in ZS.size() - 1:
+			var xa: float = XS[i] + 4.6
+			var xb: float = XS[i + 1] - 4.6
+			var za: float = ZS[j] - 4.6
+			var zb: float = ZS[j + 1] + 4.6
+			var cen := Vector2((xa + xb) * 0.5, (za + zb) * 0.5)
+			if cen.distance_to(HILL) < 44.0 or (j == ZS.size() - 2 and (i < 3 or i > 4)):
+				continue
+			c.village_loops.append(c.walk_loops.size())
+			c.walk_loops.append([Vector3(xa, 0.1, za), Vector3(xb, 0.1, za), Vector3(xb, 0.1, zb), Vector3(xa, 0.1, zb)])
 	return info
 
 # ---------------------------------------------------------------- peças
@@ -148,9 +239,7 @@ func _mat(col: Color, rough := 0.9) -> Material:
 
 ## barraco: paredes de tijolo (ou reboco desbotado com faixa), porta de madeira, janela com grade,
 ## telhado de zinco de uma água, caixa d'água azul, às vezes laje inacabada com ferros, varal, cadeira
-func _shack(base: Transform3D) -> void:
-	var w := r.randf_range(5.5, 8.0)
-	var d := r.randf_range(5.5, 7.0)
+func _shack(base: Transform3D, w: float, d: float) -> void:
 	var H := r.randf_range(2.6, 3.0)
 	var wc: Color = _wall_cols[r.randi() % _wall_cols.size()]
 	var bricky := r.randf() < 0.45
@@ -238,6 +327,7 @@ func _empty_lot(base: Transform3D) -> void:
 
 ## loja pequena: casinha com porta larga, toldo de lona, letreiro pintado, balcão e prateleiras
 func _shop(base: Transform3D, type: String, name: String, col: Color, w: float, d: float) -> void:
+	occ.append(_foot(base, w * 0.5 + 1.2, -2.0, d + 1.0))
 	var H := 3.3
 	var wc: Color = [Color(0.88, 0.84, 0.72), Color(0.78, 0.82, 0.72), Color(0.86, 0.72, 0.6)][r.randi() % 3]
 	var wall: Material = M.plaster(wc)
@@ -292,8 +382,9 @@ func _shop(base: Transform3D, type: String, name: String, col: Color, w: float, 
 	var door: Vector3 = base * Vector3(0, 0.3, -1.2)
 	var counter: Vector3 = base * (cnt_l + Vector3(0, 0.3, 0))
 	var clerk: Vector3 = base * (cnt_l + Vector3(0, 0.3, 1.0))
-	c.shops.append({"type": type, "pos": door, "counter": counter, "clerk": clerk, "center": base * Vector3(0, 0.3, zc),
-		"name": name, "col": col, "box": _aabb(base, w, d), "safe": Vector3.INF, "village": true})
+	if type != "":
+		c.shops.append({"type": type, "pos": door, "counter": counter, "clerk": clerk, "center": base * Vector3(0, 0.3, zc),
+			"name": name, "col": col, "box": _aabb(base, w, d), "safe": Vector3.INF, "village": true})
 	_minimap(base, w, d)
 
 func _aabb(base: Transform3D, w: float, d: float) -> Rect2:
@@ -319,6 +410,7 @@ func _minimap(base: Transform3D, w: float, d: float) -> void:
 func _workshop(base: Transform3D) -> void:
 	var w := 9.0
 	var d := 12.0
+	occ.append(_foot(base, w * 0.5 + 1.2, -3.0, d + 1.0))
 	var H := 4.2
 	var wall: Material = M.plaster(Color(0.6, 0.6, 0.57))
 	c._lb(base, Vector3(w, 0.12, d), Vector3(0, 0.06, d * 0.5), M.concrete(Color(0.42, 0.41, 0.4)), true)
@@ -355,6 +447,7 @@ func _workshop(base: Transform3D) -> void:
 func _clinic(base: Transform3D) -> void:
 	var w := 12.0
 	var d := 10.0
+	occ.append(_foot(base, w * 0.5 + 6.5, -2.0, d + 1.0))
 	var H := 3.4
 	var wall: Material = M.plaster(Color(0.95, 0.95, 0.92))
 	var stripe := _mat(Color(0.2, 0.55, 0.35))
@@ -405,6 +498,7 @@ func _clinic(base: Transform3D) -> void:
 func _police_post(base: Transform3D) -> void:
 	var w := 11.0
 	var d := 9.0
+	occ.append(_foot(base, w * 0.5 + 6.5, -2.0, d + 1.0))
 	var H := 3.3
 	var wall: Material = M.plaster(Color(0.88, 0.82, 0.68))
 	var trim := _mat(Color(0.3, 0.25, 0.15))
@@ -459,30 +553,153 @@ func _field(rc: Rect2) -> void:
 	for k in 4:
 		c._box(Vector3(2.4, 0.45, 0.5), cen + Vector3(rc.size.x * 0.5 + 1.0, 0.22, -9.0 + k * 6.0), M.wood(), true)
 
-## pracinha: chão de cimento rachado, árvore grande, bancos, orelhão, igrejinha
+## pracinha: chão de cimento rachado, igrejinha no lado oeste (porta para a praça), árvore grande,
+## bancos, orelhão, coreto
 func _plaza(rc: Rect2) -> void:
 	var cen := Vector3(rc.get_center().x, 0, rc.get_center().y)
 	c._box(Vector3(rc.size.x, 0.1, rc.size.y), cen + Vector3(0, 0.05, 0), M.concrete(Color(0.42, 0.41, 0.39)), true)
-	_tree(cen, 1.5)
+	# igrejinha: corpo de 7 × 11 m inteiro, telhado centrado no corpo (antes ficava pela metade)
+	var ib := Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(rc.position.x + 2.0, 0.1, cen.z))
+	var iw := _mat(Color(0.95, 0.93, 0.86))
+	var body := ib * Transform3D(Basis(), Vector3(0, 0, 5.5))       # centro do corpo
+	c._lb(body, Vector3(7.0, 4.5, 11.0), Vector3(0, 2.25, 0), iw, true)
+	c._roof(body, 7.0, 11.0, 4.5, _mat(Color(0.6, 0.3, 0.2), 0.7), 0.6, iw)
+	# torre do sino na frente (porta para a praça = +z local do corpo)
+	c._lb(body, Vector3(2.4, 8.2, 2.4), Vector3(0, 4.1, 5.0), iw, true)
+	c._roof(body * Transform3D(Basis(), Vector3(0, 0, 5.0)), 2.4, 2.4, 8.2, _mat(Color(0.6, 0.3, 0.2), 0.7), 0.7, iw)
+	c._lb(body, Vector3(0.9, 1.0, 0.1), Vector3(0, 6.6, 6.22), _mat(Color(0.15, 0.12, 0.1)), false)
+	c._lb(body, Vector3(0.12, 1.4, 0.12), Vector3(0, 10.3, 5.0), _mat(Color(0.3, 0.25, 0.2)), false)
+	c._lb(body, Vector3(0.8, 0.12, 0.12), Vector3(0, 10.6, 5.0), _mat(Color(0.3, 0.25, 0.2)), false)
+	c._lb(body, Vector3(1.4, 2.4, 0.1), Vector3(0, 1.2, 6.25), M.wood(), false)
+	for zz in [-3.0, 0.0, 3.0]:
+		for sx in [-1.0, 1.0]:
+			c._lb(body, Vector3(0.1, 1.4, 0.8), Vector3(sx * 3.52, 2.4, zz), _mat(Color(0.35, 0.55, 0.85), 0.2), false)
+	# árvore, bancos e coreto no resto da praça
+	var tc := cen + Vector3(8.0, 0, 0)
+	_tree(tc, 1.5)
 	for k in 4:
 		var a := TAU * k / 4.0 + 0.4
-		var p := cen + Vector3(cos(a), 0, sin(a)) * 5.0
+		var p := tc + Vector3(cos(a), 0, sin(a)) * 5.2
 		c._boxr(Vector3(1.8, 0.12, 0.5), Transform3D(Basis(Vector3.UP, -a), p + Vector3(0, 0.48, 0)), M.wood(), true)
 		c._boxr(Vector3(0.15, 0.45, 0.4), Transform3D(Basis(Vector3.UP, -a), p + Vector3(0, 0.22, 0)), _mat(Color(0.4, 0.4, 0.4)), false)
+	var kc := Vector3(rc.end.x - 7.0, 0.1, cen.z)
+	c._box(Vector3(6.0, 0.5, 6.0), kc + Vector3(0, 0.25, 0), M.concrete(Color(0.7, 0.7, 0.68)), true)
+	for q in 4:
+		var qa := TAU * q / 4.0 + PI * 0.25
+		c._box(Vector3(0.15, 2.6, 0.15), kc + Vector3(cos(qa) * 2.6, 1.8, sin(qa) * 2.6), _mat(Color(0.95, 0.95, 0.92)), true)
+	c._roof(Transform3D(Basis(), kc), 6.4, 6.4, 3.1, _mat(Color(0.25, 0.45, 0.3), 0.7), 0.45)
 	# orelhão
-	var op := cen + Vector3(rc.size.x * 0.5 - 2.0, 0, rc.size.y * 0.5 - 2.0)
+	var op := Vector3(rc.end.x - 2.0, 0, rc.end.y - 2.0)
 	c._box(Vector3(0.12, 2.0, 0.12), op + Vector3(0, 1.0, 0), _mat(Color(0.3, 0.3, 0.3)), true)
 	c._box(Vector3(1.0, 1.0, 1.0), op + Vector3(0, 2.1, 0), _mat(Color(0.95, 0.6, 0.1), 0.5), false)
-	# igrejinha no fundo da praça
-	var ip := Vector3(cen.x, 0, rc.position.y + 5.0)
-	var ib := Transform3D(Basis(Vector3.UP, PI), ip)
-	var iw := _mat(Color(0.95, 0.93, 0.86))
-	c._lb(ib, Vector3(7.0, 4.5, 9.0), Vector3(0, 2.25, -4.5), iw, true)
-	c._roof(ib, 7.0, 9.0, 4.5, _mat(Color(0.6, 0.3, 0.2), 0.7), 0.6, iw)
-	c._lb(ib, Vector3(2.2, 3.0, 2.2), Vector3(0, 6.0, -0.9), iw, true)
-	c._lb(ib, Vector3(0.12, 1.4, 0.12), Vector3(0, 8.2, -0.9), _mat(Color(0.3, 0.25, 0.2)), false)
-	c._lb(ib, Vector3(0.8, 0.12, 0.12), Vector3(0, 8.5, -0.9), _mat(Color(0.3, 0.25, 0.2)), false)
-	c._lb(ib, Vector3(1.4, 2.4, 0.1), Vector3(0, 1.2, 0.02), M.wood(), false)
+
+## ferro-velho: muro de chapa enferrujada, portão para a rua de cima, pilhas de carcaças, pneus,
+## sucata, guindaste e container-escritório
+func _junkyard(rc: Rect2) -> void:
+	var rust := [Color(0.45, 0.25, 0.15), Color(0.5, 0.32, 0.2), Color(0.35, 0.3, 0.28), Color(0.55, 0.4, 0.25)]
+	var cen := Vector3(rc.get_center().x, 0, rc.get_center().y)
+	c._box(Vector3(rc.size.x, 0.04, rc.size.y), cen + Vector3(0, 0.05, 0), _mat(Color(0.33, 0.3, 0.26), 0.98), false)
+	var H := 2.4
+	var sheet := M.zinc(Color(0.5, 0.38, 0.28))
+	# muro (portão de 6 m na frente, lado norte = rc.end.y)
+	c._box(Vector3(rc.size.x, H, 0.12), Vector3(cen.x, H * 0.5, rc.position.y), sheet, true)
+	c._box(Vector3(0.12, H, rc.size.y), Vector3(rc.position.x, H * 0.5, cen.z), sheet, true)
+	c._box(Vector3(0.12, H, rc.size.y), Vector3(rc.end.x, H * 0.5, cen.z), sheet, true)
+	var side := (rc.size.x - 6.0) * 0.5
+	c._box(Vector3(side, H, 0.12), Vector3(rc.position.x + side * 0.5, H * 0.5, rc.end.y), sheet, true)
+	c._box(Vector3(side, H, 0.12), Vector3(rc.end.x - side * 0.5, H * 0.5, rc.end.y), sheet, true)
+	c._sign("FERRO-VELHO", Vector3(cen.x, 3.0, rc.end.y + 0.1), 0.0, Color(1, 0.85, 0.3), 44)
+	c._box(Vector3(6.4, 0.25, 0.25), Vector3(cen.x, 2.6, rc.end.y), _mat(Color(0.3, 0.3, 0.3)), false)
+	# pilhas de carcaças (caixa de carro + cabine), algumas empilhadas
+	for k in 9:
+		var p := Vector3(r.randf_range(rc.position.x + 3.0, rc.end.x - 3.0), 0, r.randf_range(rc.position.y + 3.0, rc.end.y - 7.0))
+		if Vector2(p.x - (rc.end.x - 4.0), p.z - (rc.position.y + 4.0)).length() < 4.5:
+			continue
+		var yaw := r.randf() * PI
+		var stack := r.randi_range(1, 3)
+		for q in stack:
+			var col: Color = rust[r.randi() % rust.size()]
+			var xf := Transform3D(Basis(Vector3.UP, yaw + r.randf_range(-0.25, 0.25)) * Basis(Vector3.RIGHT, r.randf_range(-0.06, 0.06)), p + Vector3(0, 0.45 + q * 1.15, 0))
+			c._boxr(Vector3(1.8, 0.85, 4.0), xf, _mat(col, 0.95), q == 0)
+			c._boxr(Vector3(1.6, 0.4, 2.0), xf * Transform3D(Basis(), Vector3(0, 0.6, -0.2)), _mat(col.darkened(0.25), 0.9), false)
+			for wx in [-0.85, 0.85]:
+				for wz in [-1.3, 1.3]:
+					if r.randf() < 0.55:
+						c._boxr(Vector3(0.25, 0.6, 0.6), xf * Transform3D(Basis(), Vector3(wx, -0.35, wz)), _mat(Color(0.08, 0.08, 0.08)), false)
+	# pneus e sucata
+	for k in 7:
+		var tp := Vector3(r.randf_range(rc.position.x + 1.5, rc.end.x - 1.5), 0, r.randf_range(rc.position.y + 1.5, rc.position.y + 5.0))
+		for q in r.randi_range(2, 5):
+			c._box(Vector3(0.75, 0.24, 0.75), tp + Vector3(0, 0.12 + q * 0.25, 0), _mat(Color(0.07, 0.07, 0.07), 0.9), q == 0)
+	for k in 6:
+		var sp := Vector3(r.randf_range(rc.position.x + 2.0, rc.end.x - 2.0), 0, r.randf_range(rc.position.y + 2.0, rc.end.y - 6.0))
+		for q in 5:
+			c._boxr(Vector3(r.randf_range(0.3, 1.4), r.randf_range(0.1, 0.5), r.randf_range(0.3, 1.2)), Transform3D(Basis(Vector3.UP, r.randf() * PI) * Basis(Vector3.RIGHT, r.randf_range(-0.4, 0.4)), sp + Vector3(r.randf_range(-0.8, 0.8), 0.2 + q * 0.15, r.randf_range(-0.8, 0.8))), _mat(rust[r.randi() % rust.size()]), false)
+	# guindaste amarelo (coluna, braço, cabo e ímã)
+	var gp := Vector3(rc.end.x - 4.0, 0, rc.position.y + 4.0)
+	c._box(Vector3(1.6, 1.0, 1.6), gp + Vector3(0, 0.5, 0), _mat(Color(0.3, 0.3, 0.3)), true)
+	c._box(Vector3(0.6, 7.0, 0.6), gp + Vector3(0, 4.5, 0), _mat(Color(0.9, 0.7, 0.1), 0.6), true)
+	c._boxr(Vector3(0.4, 0.4, 9.0), Transform3D(Basis(Vector3.UP, -0.6) * Basis(Vector3.RIGHT, -0.25), gp + Vector3(-2.3, 8.8, 3.4)), _mat(Color(0.9, 0.7, 0.1), 0.6), false)
+	c._box(Vector3(0.04, 4.0, 0.04), gp + Vector3(-4.2, 7.6, 6.5), _mat(Color(0.1, 0.1, 0.1)), false)
+	c._box(Vector3(1.4, 0.3, 1.4), gp + Vector3(-4.2, 5.5, 6.5), _mat(Color(0.2, 0.2, 0.22)), false)
+	# container-escritório
+	var op := Vector3(rc.position.x + 4.0, 0, rc.end.y - 3.5)
+	c._box(Vector3(6.0, 2.6, 2.4), op + Vector3(0, 1.3, 0), _mat(Color(0.2, 0.42, 0.55), 0.7), true)
+	c._box(Vector3(0.9, 2.0, 0.05), op + Vector3(1.6, 1.0, 1.22), M.wood(), false)
+	_minimap(Transform3D(Basis(), Vector3(cen.x, 0, rc.position.y)), rc.size.x, rc.size.y)
+
+## estacionamento de terra com vagas pintadas a cal (os carros velhos ficam aqui)
+func _parking(rc: Rect2) -> void:
+	var cen := Vector3(rc.get_center().x, 0, rc.get_center().y)
+	c._box(Vector3(rc.size.x, 0.04, rc.size.y), cen + Vector3(0, 0.055, 0), _mat(Color(0.5, 0.42, 0.32), 0.97), false)
+	for k in 6:
+		var x: float = rc.position.x + 1.0 + k * 8.0
+		if x > rc.end.x - 0.5:
+			break
+		c._box(Vector3(0.12, 0.02, 5.0), Vector3(x, 0.08, cen.z + 2.0), _mat(Color(0.9, 0.9, 0.85)), false)
+	# mureta baixa nos fundos e placa
+	c._box(Vector3(rc.size.x, 0.6, 0.25), Vector3(cen.x, 0.3, rc.position.y + 0.2), _mat(Color(0.6, 0.6, 0.58)), true)
+	c._sign("ESTACIONAMENTO", Vector3(rc.position.x + 2.0, 2.2, rc.end.y - 0.5), 0.0, Color(1, 1, 0.9), 34)
+	c._box(Vector3(0.1, 2.0, 0.1), Vector3(rc.position.x + 2.0, 1.0, rc.end.y - 0.55), M.wood(), false)
+
+## horta com canteiros e cerquinha
+func _garden(p: Vector3) -> void:
+	for k in 3:
+		c._box(Vector3(3.6, 0.2, 0.8), p + Vector3(0, 0.1, -1.1 + k * 1.1), _mat(Color(0.38, 0.27, 0.17), 0.98), false)
+		for q in 5:
+			c._box(Vector3(0.35, 0.35, 0.35), p + Vector3(-1.4 + q * 0.7, 0.35, -1.1 + k * 1.1), _mat(Color(0.25, 0.55, 0.2).lerp(Color(0.5, 0.6, 0.2), r.randf())), false)
+	for q in 8:
+		c._box(Vector3(0.08, 0.7, 0.08), p + Vector3(-1.9 + q * 0.54, 0.35, -1.8), M.wood(), false)
+
+## puxadinho / depósito de tábuas com telhado de zinco
+func _shed(p: Vector3) -> void:
+	var yaw := r.randf() * TAU
+	var b := Transform3D(Basis(Vector3.UP, yaw), p)
+	var col: Color = _wall_cols[r.randi() % _wall_cols.size()]
+	c._lb(b, Vector3(3.4, 2.2, 2.6), Vector3(0, 1.1, 0), M.plaster(col) if r.randf() < 0.5 else M.wood(), true)
+	c._boxr(Vector3(3.9, 0.06, 3.1), b * Transform3D(Basis(Vector3.RIGHT, 0.18), Vector3(0, 2.35, 0)), M.zinc(Color(0.5, 0.48, 0.45)), false)
+	c._lb(b, Vector3(0.9, 1.9, 0.05), Vector3(0.6, 0.95, -1.32), M.wood(), false)
+	_minimap(b * Transform3D(Basis(), Vector3(0, 0, -1.3)), 3.4, 2.6)
+
+## entulho: tijolos, telhas quebradas, saco de cimento, carrinho de mão
+func _rubble(p: Vector3) -> void:
+	for k in 7:
+		c._boxr(Vector3(r.randf_range(0.3, 1.1), r.randf_range(0.15, 0.6), r.randf_range(0.3, 1.0)), Transform3D(Basis(Vector3.UP, r.randf() * PI) * Basis(Vector3.RIGHT, r.randf_range(-0.3, 0.3)), p + Vector3(r.randf_range(-1.6, 1.6), 0.18, r.randf_range(-1.2, 1.2))), _mat([Color(0.6, 0.35, 0.25), Color(0.6, 0.6, 0.58), Color(0.5, 0.45, 0.38)][r.randi() % 3]), false)
+	if r.randf() < 0.5:
+		var wb := Transform3D(Basis(Vector3.UP, r.randf() * TAU), p + Vector3(1.2, 0, 0.8))
+		c._lb(wb, Vector3(0.7, 0.35, 1.0), Vector3(0, 0.55, 0), _mat(Color(0.2, 0.45, 0.25), 0.6), false)
+		c._lb(wb, Vector3(0.12, 0.4, 0.4), Vector3(0, 0.2, 0.55), _mat(Color(0.08, 0.08, 0.08)), false)
+
+## galinheiro de tela com casinha
+func _coop(p: Vector3) -> void:
+	var b := Transform3D(Basis(Vector3.UP, r.randf() * TAU), p)
+	c._lb(b, Vector3(1.6, 1.2, 1.2), Vector3(-1.2, 0.6, 0), M.wood(), true)
+	c._boxr(Vector3(1.9, 0.06, 1.5), b * Transform3D(Basis(Vector3.RIGHT, 0.2), Vector3(-1.2, 1.3, 0)), M.zinc(Color(0.55, 0.4, 0.3)), false)
+	for q in 6:
+		var qa := TAU * q / 6.0
+		c._lb(b, Vector3(0.06, 1.1, 0.06), Vector3(0.6 + cos(qa) * 1.3, 0.55, sin(qa) * 1.3), M.wood(), false)
+	for q in 4:
+		c._lb(b, Vector3(0.3, 0.3, 0.4), Vector3(r.randf_range(-0.2, 1.4), 0.15, r.randf_range(-0.8, 0.8)), _mat(Color(0.95, 0.92, 0.85) if r.randf() < 0.6 else Color(0.55, 0.3, 0.15)), false)
 
 func _tree(p: Vector3, s := 1.0) -> void:
 	var th := r.randf_range(2.2, 3.2) * s
@@ -491,11 +708,51 @@ func _tree(p: Vector3, s := 1.0) -> void:
 	c._boxr(Vector3(3.2, 2.0, 3.2) * s, Transform3D(Basis(Vector3.UP, r.randf() * PI), p + Vector3(0, th + 0.8 * s, 0)), _mat(g), false)
 	c._boxr(Vector3(2.2, 1.4, 2.2) * s, Transform3D(Basis(Vector3.UP, r.randf() * PI), p + Vector3(0, th + 2.0 * s, 0)), _mat(g.lightened(0.08)), false)
 
-func _wood_pole(p: Vector3) -> void:
-	c._box(Vector3(0.22, 7.5, 0.22), p + Vector3(0, 3.75, 0), _mat(Color(0.38, 0.28, 0.18)), true)
-	c._box(Vector3(1.6, 0.12, 0.12), p + Vector3(0, 7.0, 0), _mat(Color(0.38, 0.28, 0.18)), false)
-	c._box(Vector3(0.03, 0.03, 14.0), p + Vector3(0.6, 6.85, -7.0), _mat(Color(0.08, 0.08, 0.08)), false)
-	c._box(Vector3(0.03, 0.03, 14.0), p + Vector3(-0.6, 6.85, -7.0), _mat(Color(0.08, 0.08, 0.08)), false)
+## linha de postes de madeira: um poste a cada ~22 m (fora dos cruzamentos) e os fios vão de um
+## poste ao seguinte, com barriga (antes cada poste tinha um fio de 14 m solto no ar)
+func _pole_line(a: Vector3, b: Vector3, dirv: Vector3) -> void:
+	var poles: Array = []
+	var L := a.distance_to(b)
+	var t := 0.0
+	while t <= L:
+		var p := a + (b - a).normalized() * t
+		var bad := false
+		for x in XS:
+			if absf(p.x - x) < 11.0 and dirv.x != 0.0:
+				bad = true
+		for z in ZS:
+			if absf(p.z - z) < 11.0 and dirv.z != 0.0:
+				bad = true
+		for o in occ:
+			if (o as Rect2).grow(-0.5).has_point(Vector2(p.x, p.z)) and not _is_road(o):
+				bad = true
+		if bad:
+			t += 2.0
+			continue
+		poles.append(p)
+		t += 22.0
+	var wood := _mat(Color(0.38, 0.28, 0.18))
+	var wire := _mat(Color(0.06, 0.06, 0.06))
+	var side := Vector3(-dirv.z, 0, dirv.x)
+	for i in poles.size():
+		var p: Vector3 = poles[i]
+		c._box(Vector3(0.22, 7.5, 0.22), p + Vector3(0, 3.75, 0), wood, true)
+		c._boxr(Vector3(1.6, 0.12, 0.12), Transform3D(Basis(Vector3.UP, atan2(side.x, side.z) + PI * 0.5), p + Vector3(0, 7.0, 0)), wood, false)
+		if i == 0:
+			continue
+		var q: Vector3 = poles[i - 1]
+		for sx in [-0.6, 0.6]:
+			var p0: Vector3 = q + side * sx + Vector3(0, 6.9, 0)
+			var p1: Vector3 = p + side * sx + Vector3(0, 6.9, 0)
+			var mid: Vector3 = (p0 + p1) * 0.5 - Vector3(0, 0.45, 0)
+			for seg in [[p0, mid], [mid, p1]]:
+				var d: Vector3 = seg[1] - seg[0]
+				var xf := Transform3D(Basis.looking_at(d.normalized(), Vector3.UP if absf(d.normalized().y) < 0.95 else Vector3.RIGHT), (seg[0] + seg[1]) * 0.5)
+				c._boxr(Vector3(0.03, 0.03, d.length()), xf, wire, false)
+
+var _road_rects: Array = []
+func _is_road(o: Rect2) -> bool:
+	return _road_rects.has(o)
 
 # ---------------------------------------------------------------- farol
 ## torre listrada de vermelho e branco (cilindros), casa do faroleiro, escada em caracol por fora
@@ -561,8 +818,8 @@ func _lighthouse(lh: Vector3) -> void:
 		var rm2 := (R + 4.9) * 0.5
 		var b := Basis(Vector3.UP, -a)
 		var p := lh + Vector3(cos(a) * rm2, gy - 0.15, sin(a) * rm2)
-		if da > -2.2 and da < 0.12:
-			continue          # abertura por onde a escada chega (sem bater a cabeça)
+		if da > -3.1 and da < 0.12:
+			continue          # abertura por onde a escada chega: a cabeça (1,9 m) passa por baixo do piso da galeria
 		c._boxr(Vector3(4.9 - R, 0.3, TAU * 4.9 / segs + 0.05), Transform3D(b, p), dark, true)
 		var gp := lh + Vector3(cos(a) * 4.8, gy + 0.55, sin(a) * 4.8)
 		c._boxr(Vector3(0.06, 1.1, 0.06), Transform3D(b, gp), metal, false)

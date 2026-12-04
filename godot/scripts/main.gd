@@ -172,7 +172,7 @@ func _ready() -> void:
 	hud.map_extra = city.extra_roads
 	hud.map_houses = city.map_houses
 	hud.map_runway = Rect2(world2.AIR_X - 170.0, -12.0, 340.0, 24.0)
-	hud.beach = Rect2(world2.BEACH_X0, world2.ISL_Z0 - 24.0, world2.SHORE_X - world2.BEACH_X0, world2.ISL_Z1 - world2.ISL_Z0 + 48.0)
+	hud.beach = Rect2(world2.BEACH_X0, world2.BEACH_S, world2.SHORE_X - world2.BEACH_X0, world2.BEACH_N - world2.BEACH_S)
 	hud.jump_pressed.connect(func(): player.vehicle.hop() if player.vehicle and player.vehicle.get("variant") == "bike" else player.jump())
 	police = Police.new()
 	add_child(police)

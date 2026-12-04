@@ -71,7 +71,13 @@ const RIM_W := 7.0                                  # o mar começa logo depois 
 
 ## a terra que termina na praia leste (linha SHORE_X): só a ilha principal/ilha do sul, não as ilhotas do mar
 static func beach_rect(r: Rect2) -> bool:
-	return r.position.x < SHORE_X - 1.0 and r.end.x >= SHORE_X - 1.0
+	# (Lote 35: a ilha da vila, ao sul, tem costão em volta toda — não é praia)
+	return r.position.x < SHORE_X - 1.0 and r.end.x >= SHORE_X - 1.0 and r.position.y >= ISL_Z0 - 1.0
+
+## a faixa de areia da praia leste continua além da ilha principal (norte e sul) até estas pontas
+const BEACH_HOUSE := Vector3(262.0, 1.1, 114.0)     # casa de praia à venda (na areia, perto do quiosque)
+const BEACH_N := ISL_Z1 + 120.0
+const BEACH_S := ISL_Z0 - 28.0     # ao sul ela termina antes do canal da ilha da vila (antes entrava na vila)
 
 ## retângulos de terra (o resto é mar)
 static func land_rects() -> Array:
@@ -135,8 +141,8 @@ func sea_dist(x: float, z: float) -> float:
 		best = minf(best, d)
 	# a faixa de areia da praia continua 120 m além da ilha (norte e sul): ali é areia, não mar
 	# (antes os carros afundavam na areia perto da ponte)
-	if x > BEACH_X0 - 2.0 and x < SHORE_X - 4.0 and z > ISL_Z0 - 118.0 and z < ISL_Z1 + 118.0:
-		best = minf(best, maxf(x - (SHORE_X - 4.0), maxf((ISL_Z0 - 118.0) - z, z - (ISL_Z1 + 118.0))))
+	if x > BEACH_X0 - 2.0 and x < SHORE_X - 4.0 and z > BEACH_S + 2.0 and z < BEACH_N - 2.0:
+		best = minf(best, maxf(x - (SHORE_X - 4.0), maxf((BEACH_S + 2.0) - z, z - (BEACH_N - 2.0))))
 	return best
 
 func is_water(x: float, z: float) -> bool:
@@ -242,7 +248,7 @@ func _beach() -> void:
 	# a borda sobe numa duna baixa acima do nível do mar e depois desce: a água encosta na areia
 	# (antes a rampa ficava toda abaixo da água e a superfície só começava 6 m depois = "buraco")
 	var rim := [[0.0, 0.0], [2.0, 0.55], [4.5, 1.05], [7.0, 0.6], [11.0, -1.5], [24.0, SEA_FLOOR], [60.0, SEA_FLOOR]]
-	_strip("x", 1.0, 0.0, east, ISL_Z0 - 120.0, ISL_Z1 + 120.0)
+	_strip("x", 1.0, 0.0, east, BEACH_S, BEACH_N)
 	for re in rim_edges():
 		var pa: Vector3 = re[0]
 		var pb: Vector3 = re[1]
@@ -261,7 +267,7 @@ func _beach() -> void:
 	_rocks()
 	# pontas da faixa da praia: rampa de areia até o fundo (antes ficava um "buraco" no fim da faixa)
 	for sg in [-1.0, 1.0]:
-		var zend: float = (ISL_Z1 + 120.0) if sg > 0.0 else (ISL_Z0 - 120.0)
+		var zend: float = BEACH_N if sg > 0.0 else BEACH_S
 		var cap := MeshInstance3D.new()
 		var cbm := BoxMesh.new()
 		cbm.size = Vector3(SHORE_X + 8.0 - BEACH_X0 + 10.0, 0.6, 27.0)
@@ -299,6 +305,8 @@ func _beach() -> void:
 	for k in 40:
 		var x := rng.randf_range(BEACH_X0 + 26.0, SHORE_X - 9.0)
 		var z := rng.randf_range(-400.0, 400.0)
+		if Vector2(x - BEACH_HOUSE.x, z - BEACH_HOUSE.z).length() < 17.0:
+			continue            # (casa de praia)
 		var c: Color = cols[k % cols.size()]
 		_box("beach", Vector3(0.06, 2.4, 0.06), Vector3(x, 2.3, z), M.plain(Color(0.9, 0.9, 0.9), 0.5), false)
 		_box("beach", Vector3(2.6, 0.12, 2.6), Vector3(x, 3.45, z), M.plain(c, 0.6), false, rng.randf() * PI)
@@ -306,6 +314,8 @@ func _beach() -> void:
 	for k in 50:
 		var x := rng.randf_range(BEACH_X0 + 6.0, BEACH_X0 + 24.0)
 		var z := rng.randf_range(-420.0, 420.0)
+		if Vector2(x - BEACH_HOUSE.x, z - BEACH_HOUSE.z).length() < 15.0:
+			continue
 		var y := clampf((x - BEACH_X0) / 22.0, 0.0, 1.0) * 1.1
 		var h := rng.randf_range(6.0, 8.5)
 		for q in 6:

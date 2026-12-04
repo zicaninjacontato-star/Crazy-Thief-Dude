@@ -60,6 +60,7 @@ func build(step: Callable = Callable()) -> void:
 		await step.call(0.55, "Bairros, morros e ponte")
 	_districts()
 	_rail()
+	_roads_flush()
 	if step.is_valid():
 		await step.call(0.62, "Juntando a cidade")
 	_flush()
@@ -2957,18 +2958,92 @@ func hill_h(x: float, z: float) -> float:
 	return h
 
 func _road(a: Vector3, b: Vector3, w: float, dirt := false) -> void:
-	var c := (a + b) * 0.5
-	var L := Vector2(a.x - b.x, a.z - b.z).length()
-	var yaw := atan2(b.x - a.x, b.z - a.z)
-	var mat: Material = M.plain(Color(0.42, 0.33, 0.22), 0.95) if dirt else M.asphalt()
-	_boxr(Vector3(w, 0.06, L), Transform3D(Basis(Vector3.UP, yaw), Vector3(c.x, 0.04 if not dirt else 0.05, c.z)), mat, false)
-	if not dirt:
-		# faixa central tracejada
+	# (Lote 35) as ruas só são desenhadas no fim (_roads_flush): cruzamentos com um piso só, sem faixa
+	# tracejada por cima de outra rua e sem duas caixas no mesmo plano (piscavam = "uma em cima da outra")
+	_rq.append([a, b, w, dirt])
+	extra_roads.append([a, b, w, Color(0.42, 0.33, 0.22) if dirt else Color(0.16, 0.16, 0.18)])
+
+var _rq: Array = []
+## desenha todas as ruas extras: pista, cruzamentos (piso único acima das duas) e faixa tracejada
+## que para antes de cada cruzamento (também onde a rua encontra a grade da cidade)
+func _roads_flush() -> void:
+	var ext := extent()
+	var segs: Array = []
+	for q in _rq:
+		segs.append([Vector2(q[0].x, q[0].z), Vector2(q[1].x, q[1].z), float(q[2]), bool(q[3])])
+	var juncs: Array = []       # [ponto, largura, yaw, terra]
+	var _add_j := func(p: Vector2, w: float, yaw: float, dirt: bool) -> void:
+		for j in juncs:
+			if (j[0] as Vector2).distance_to(p) < 2.0:
+				j[1] = maxf(j[1], w)
+				j[3] = j[3] and dirt
+				return
+		juncs.append([p, w, yaw, dirt])
+	for i in segs.size():
+		var a1: Vector2 = segs[i][0]
+		var b1: Vector2 = segs[i][1]
+		var yaw1 := atan2(b1.x - a1.x, b1.y - a1.y)
+		for j in range(i + 1, segs.size()):
+			var a2: Vector2 = segs[j][0]
+			var b2: Vector2 = segs[j][1]
+			var w := maxf(segs[i][2], segs[j][2])
+			var dirt: bool = segs[i][3] and segs[j][3]
+			var ip = Geometry2D.segment_intersects_segment(a1, b1, a2, b2)
+			if ip != null:
+				_add_j.call(ip, w, yaw1, dirt)
+				continue
+			for pr in [[a2, b2, a1], [a2, b2, b1], [a1, b1, a2], [a1, b1, b2]]:
+				var cp := Geometry2D.get_closest_point_to_segment(pr[2], pr[0], pr[1])
+				if cp.distance_to(pr[2]) < w * 0.5 + 1.0:
+					_add_j.call(cp, w, yaw1, dirt)
+		# encontro com a grade da cidade (pista de 12 m no plano de asfalto)
+		for e in [a1, b1]:
+			for g in hud_roads():
+				if absf(e.x - g) < ROADW * 0.5 + 2.0 and absf(e.y) <= ext + 2.0:
+					_add_j.call(Vector2(g, e.y), maxf(ROADW, segs[i][2]), 0.0, false)
+				if absf(e.y - g) < ROADW * 0.5 + 2.0 and absf(e.x) <= ext + 2.0:
+					_add_j.call(Vector2(e.x, g), maxf(ROADW, segs[i][2]), 0.0, false)
+	var dash_m := M.plain(Color(0.95, 0.8, 0.2), 0.6)
+	var dirt_m := M.plain(Color(0.42, 0.33, 0.22), 0.95)
+	for i in segs.size():
+		var a1: Vector2 = segs[i][0]
+		var b1: Vector2 = segs[i][1]
+		var w: float = segs[i][2]
+		var dirt: bool = segs[i][3]
+		var L := a1.distance_to(b1)
+		if L < 0.5:
+			continue
+		var yaw := atan2(b1.x - a1.x, b1.y - a1.y)
+		var c := (a1 + b1) * 0.5
+		# cada rua num degrau de altura próprio (sem dois planos iguais piscando); terra abaixo do asfalto
+		var y := (0.026 if dirt else 0.04) + float(i % 4) * 0.003
+		_boxr(Vector3(w, 0.06, L), Transform3D(Basis(Vector3.UP, yaw), Vector3(c.x, y, c.y)), dirt_m if dirt else M.asphalt(), false)
+		if dirt:
+			continue
 		var n := int(L / 6.0)
 		for k in n:
-			var p := a.lerp(b, (k + 0.5) / n)
-			_boxr(Vector3(0.2, 0.02, 2.5), Transform3D(Basis(Vector3.UP, yaw), Vector3(p.x, 0.08, p.z)), M.plain(Color(0.95, 0.8, 0.2), 0.6), false)
-	extra_roads.append([a, b, w, Color(0.42, 0.33, 0.22) if dirt else Color(0.16, 0.16, 0.18)])
+			var p := a1.lerp(b1, (k + 0.5) / n)
+			var skip := false
+			for jn in juncs:
+				if p.distance_to(jn[0]) < jn[1] * 0.5 + 2.2:
+					skip = true
+					break
+			if skip:
+				continue
+			_boxr(Vector3(0.2, 0.02, 2.5), Transform3D(Basis(Vector3.UP, yaw), Vector3(p.x, y + 0.04, p.y)), dash_m, false)
+	# piso do cruzamento (acima das duas ruas e da faixa tracejada da grade)
+	for jn in juncs:
+		var p: Vector2 = jn[0]
+		var w: float = jn[1]
+		_boxr(Vector3(w + 0.4, 0.06, w + 0.4), Transform3D(Basis(Vector3.UP, jn[2]), Vector3(p.x, 0.062, p.y)), dirt_m if jn[3] else M.asphalt(), false)
+	_rq.clear()
+
+## linhas das ruas da grade (as mesmas do minimapa)
+func hud_roads() -> Array:
+	var out := []
+	for k in N + 1:
+		out.append((k - N * 0.5) * CELL)
+	return out
 
 ## estrada de terra que acompanha o relevo (pedaços inclinados sobre o morro)
 func _dirt_path(pts: Array, w: float) -> void:
@@ -3030,13 +3105,17 @@ func _hill_mesh(c: Vector2, r: float) -> void:
 func _districts() -> void:
 	var e := extent()           # 224
 	# ---- NORTE: ruas só de casas
-	_road(Vector3(-236, 0, 300), Vector3(290, 0, 300), 12.0)
-	_road(Vector3(-40, 0, 378), Vector3(290, 0, 378), 12.0)
+	# (Lote 35) sem pontas soltas: a rua z=300 começa na saída do túnel (x −128), a z=378 numa travessa
+	# em x −52, e as duas terminam no travessa da praia (x 246)
+	_road(Vector3(-128, 0, 300), Vector3(246, 0, 300), 12.0)
+	_road(Vector3(-52, 0, 378), Vector3(246, 0, 378), 12.0)
+	_road(Vector3(-52, 0, 300), Vector3(-52, 0, 378), 11.0)
+	_road(Vector3(246, 0, 300), Vector3(246, 0, 378), 11.0)
 	for x in [-96.0, 224.0]:
-		_road(Vector3(x, 0, e + 7.0), Vector3(x, 0, 378.0 if x > 0.0 else 300.0), 12.0)
+		_road(Vector3(x, 0, e), Vector3(x, 0, 378.0 if x > 0.0 else 300.0), 12.0)
 	# x = 96: a rampa da via expressa ocupa o trecho até z = 284; a rua continua depois da rua de casas
 	_road(Vector3(96.0, 0, 300.0), Vector3(96.0, 0, 378.0), 12.0)
-	for street in [[300.0, -30.0, 285.0, true, true], [378.0, -20.0, 285.0, true, true]]:
+	for street in [[300.0, -30.0, 232.0, true, true], [378.0, -20.0, 232.0, true, true]]:
 		var zz: float = street[0]
 		var xx: float = street[1]
 		while xx < street[2]:
@@ -3054,7 +3133,7 @@ func _districts() -> void:
 			xx += 24.0
 	# (ilhotas só pelo mar: sem ponte norte — pedido do usuário no Lote 24)
 	# pedestres nas ruas de casas (norte e sul): percursos pela beira da rua, em trechos de ~70 m
-	for st in [[300.0, -30.0, 285.0], [378.0, -20.0, 285.0], [-400.0, -190.0, 160.0]]:
+	for st in [[300.0, -30.0, 240.0], [378.0, -20.0, 240.0], [-400.0, -150.0, 160.0]]:
 		var x0: float = st[1]
 		while x0 < st[2] - 20.0:
 			var x1: float = minf(x0 + 70.0, st[2])
@@ -3069,10 +3148,11 @@ func _districts() -> void:
 		_hill_mesh(hl[0], hl[1])
 	_serra()
 	# ---- SUL: rua sob o viaduto, viaduto com rampas, obra, galpões, casas
-	_road(Vector3(-236, 0, -330), Vector3(236, 0, -330), 12.0)
+	# (Lote 35) as duas ruas do sul vão de x −160 até a rua da ponte (x 210): sem pontas soltas
+	_road(Vector3(-160, 0, -330), Vector3(210, 0, -330), 12.0)
 	for x in [-160.0, 32.0, 210.0]:
-		_road(Vector3(x, 0, -e - 7.0), Vector3(x, 0, -436.0 if x == 210.0 else -330.0), 12.0)
-	_road(Vector3(-200, 0, -400), Vector3(236, 0, -400), 11.0)      # chega até a ponte (acesso pelos dois lados)
+		_road(Vector3(x, 0, -e), Vector3(x, 0, -436.0 if x == 210.0 else -330.0), 12.0)
+	_road(Vector3(-160, 0, -400), Vector3(210, 0, -400), 11.0)      # chega até a ponte (acesso pelos dois lados)
 	_road(Vector3(-160, 0, -330), Vector3(-160, 0, -400), 11.0)
 	_expressway()
 	_tunnel()
@@ -3081,7 +3161,7 @@ func _districts() -> void:
 	_warehouses(150.0, -282.0, 42.0)
 	var xx2 := -190.0
 	while xx2 < 160.0:
-		if absf(xx2 + 160.0) > 13.0:
+		if absf(xx2 + 160.0) > 13.0 and xx2 > -170.0:
 			for sg in [-1.0, 1.0]:
 				var lc2 := Vector3(xx2, 0.0, -400.0 + sg * 16.0)
 				if lc2.z < -432.0 or lc2.z > -348.0:
@@ -3091,17 +3171,9 @@ func _districts() -> void:
 		xx2 += 24.0
 	# ---- PONTE para a ilha (Lote 34: ponte velha de vila, sem o concreto branco)
 	_bridge(Vector3(210, 0, -414), Vector3(210, 0, -516), 3.2, true)
-	# ---- ILHA: VILA DO FAROL (village.gd). As 3 casas antigas continuam com os mesmos sorteios.
-	for k in 3:
-		var hc := Vector3(140.0 + k * 22.0, 0.0, -512.0)
-		if k == 2:
-			# casa de praia à venda (mesmos 4 sorteios da casa comum)
-			for q in 4:
-				rng.randf()
-			_beach_house(Transform3D(Basis(Vector3.UP, PI), hc))
-		else:
-			_house(Transform3D(Basis(Vector3.UP, PI), hc), 18.0, k == 1)
-	_road(Vector3(210, 0, -530), Vector3(W2.ISLAND.end.x - 8.0, 0, -530), 8.0)
+	# ---- ILHA: VILA DO FAROL (village.gd). (Lote 35: sem as 3 casas brancas; a casa de praia foi
+	# para a areia, ao lado do quiosque de praia)
+	_beach_house(Transform3D(Basis(Vector3.UP, PI * 0.5), W2.BEACH_HOUSE))
 	village = VILLAGE.new().build(self)
 
 ## SERRA (noroeste): trilhas (faixa de terra pintada sobre o relevo, sem caixas), um riacho que nasce

@@ -53,6 +53,32 @@ func _process(dt: float) -> void:
 
 ## teste: VSHOP=v_guns|v_tuning|... põe o jogador no balcão (ou de carro na porta da oficina) e imprime
 func _test() -> void:
+	if main.shot_view != "" and OS.get_environment("LHWALK") != "" and main.frames >= 10:
+		var k0 := int(OS.get_environment("LHWALK"))
+		var lp: Vector3 = lh.pos
+		if main.frames == 10:
+			var a0 := PI * 0.5 + TAU * 4.0 * float(k0) / 96.0
+			main.player.global_position = lp + Vector3(cos(a0) * 3.85, 0.5 + 0.25 * (k0 + 1) + 0.3, sin(a0) * 3.85)
+			main.player.velocity = Vector3.ZERO
+		var pp: Vector3 = main.player.global_position
+		var rv := Vector2(pp.x - lp.x, pp.z - lp.z)
+		var a := atan2(rv.y, rv.x)
+		var t := Vector2(-sin(a), cos(a)) + rv.normalized() * (3.85 - rv.length()) * 0.6
+		main.cam_yaw = atan2(t.x, t.y) + PI
+		main.hud.joy = Vector2(0, -0.6)
+		if main.frames % 15 == 0:
+			print("LHW ", main.frames, " y=", snappedf(pp.y, 0.01), " r=", snappedf(rv.length(), 0.01), " a=", snappedf(a, 0.01), " v=", main.player.velocity.snapped(Vector3.ONE * 0.1))
+	if main.shot_view != "" and OS.get_environment("NOFOG") != "":
+		main.base_fog = 0.0
+		main.world_env.fog_density = 0.0
+		main.cam.far = 2000.0
+	if main.shot_view != "" and OS.get_environment("DUMPROADS") != "" and main.frames == 5:
+		var f := FileAccess.open(OS.get_environment("DUMPROADS"), FileAccess.WRITE)
+		f.store_line(JSON.stringify({"grid": main.hud.map_roads, "ext": main.city.N * main.city.CELL * 0.5,
+			"extra": main.city.extra_roads.map(func(e): return [e[0].x, e[0].z, e[1].x, e[1].z, e[2], e.size() > 4 and e[4] == true]),
+			"land": main.world2.land_rects().map(func(r): return [r.position.x, r.position.y, r.size.x, r.size.y]),
+			"houses": main.city.map_houses.map(func(h): return Array(h).map(func(v): return [v.x, v.y]))}))
+		f.close()
 	if main.shot_view != "" and OS.get_environment("VCOP") != "" and main.frames % 100 == 0:
 		var us: Array = main.police.units.map(func(u): return [u.kind, is_instance_valid(u.car) and u.car.has_meta("rural"), u.car.global_position.snapped(Vector3.ONE) if is_instance_valid(u.car) else null])
 		var cs: Array = main.combat.cops.map(func(q): return q.kind if is_instance_valid(q) else "x")
