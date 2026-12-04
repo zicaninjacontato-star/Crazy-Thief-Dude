@@ -6213,7 +6213,7 @@ func _test_views() -> void:
 			ui._tune_set("wheels", 1)
 			ui._tune_buy_btn(VBoxContainer.new(), "wheels")
 			var p0 := money
-			ui._tune_old["wheels"] = ui._tune_new["wheels"]
+			ui._tune_old["wheels"] = ui._tune_new.get("wheels", ui._tune_old.get("wheels"))
 			print("TUN2 bought_wheels mods_old=", ui._tune_old.get("wheels"))
 		if frames == 90:
 			TUNING.apply(tune.car, ui._tune_old)
