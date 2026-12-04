@@ -1546,6 +1546,19 @@ func _environment() -> void:
 	add_child(sun)
 
 ## entrar/sair (com animação). Sair de carro rápido = se jogar para fora (ragdoll).
+## o veículo está no mesmo andar e sem laje/parede no meio? (no térreo do hospital dava para
+## entrar no helicóptero do heliponto ou num carro de outro andar)
+func _reachable(c) -> bool:
+	var pp: Vector3 = player.global_position
+	var hs: Vector3 = c.body_size * 0.5
+	var cb: float = c.global_position.y - hs.y          # base aproximada do veículo
+	if pp.y < cb - 1.6 or pp.y > c.global_position.y + hs.y + 1.2:
+		return false
+	var q := PhysicsRayQueryParameters3D.create(pp + Vector3(0, 1.0, 0), c.global_position + Vector3(0, hs.y * 0.6 + 0.3, 0), 1)
+	q.exclude = [player.get_rid(), c.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.is_empty() or not (hit.collider is StaticBody3D)
+
 func _toggle_car() -> void:
 	if vehanim.busy() or combat.dead or combat.down_t > 0.0 or interior != "":
 		return
@@ -1599,7 +1612,7 @@ func _toggle_car() -> void:
 		var lp: Vector3 = c.global_transform.affine_inverse() * player.global_position
 		var hs: Vector3 = c.body_size * 0.5
 		# altura também conta: no telhado do hospital o carro do túnel lá embaixo ficava "a 2 m"
-		if absf(player.global_position.y - c.global_position.y) > hs.y + 2.6:
+		if not _reachable(c):
 			continue
 		var q := Vector3(clampf(lp.x, -hs.x, hs.x), 0, clampf(lp.z, -hs.z, hs.z))
 		var d: float = Vector2(lp.x - q.x, lp.z - q.z).length()
@@ -1955,7 +1968,7 @@ func climb_boat() -> bool:
 		var lp: Vector3 = c.global_transform.affine_inverse() * player.global_position
 		var hs: Vector3 = c.body_size * 0.5
 		# altura também conta: no telhado do hospital o carro do túnel lá embaixo ficava "a 2 m"
-		if absf(player.global_position.y - c.global_position.y) > hs.y + 2.6:
+		if not _reachable(c):
 			continue
 		var q := Vector3(clampf(lp.x, -hs.x, hs.x), 0, clampf(lp.z, -hs.z, hs.z))
 		if Vector2(lp.x - q.x, lp.z - q.z).length() < 2.4:
@@ -2319,6 +2332,7 @@ func save_mods(c) -> void:
 
 ## primeira pessoa: esconde a cabeça (e o que está nela) para não tapar a visão
 var _fp_hidden := []
+var phone_zoom := 1.0       # zoom da câmera do celular (1× a 8×)
 var phone_cam := 0          # câmera do celular: 0 desligada · 1 olhos do personagem · 2 selfie
 func _fp_head(on: bool) -> void:
 	var want := []
@@ -2666,6 +2680,8 @@ func _process(dt: float) -> void:
 		want_fov = 22.0 if combat.weapon == "sniper" else (30.0 if combat.scoped() else 48.0)
 		if combat.weapon == "sniper" and combat.scoped():
 			want_fov = 14.0          # luneta melhor: mais zoom
+	if phone_cam != 0:
+		want_fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(31.0)) / phone_zoom))    # zoom do celular
 	cam.fov = lerpf(cam.fov, want_fov, minf(1.0, dt * 10.0))
 	if player.vehicle and cam_idle <= 0:
 		var fwd: Vector3 = player.vehicle.global_transform.basis.z
@@ -2939,7 +2955,7 @@ func _process(dt: float) -> void:
 	var ce := false
 	if player.vehicle == null and interior == "" and not combat.dead:
 		for c in cars:
-			if is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(player.global_position) < maxf(c.body_size.z, c.body_size.x) * 0.5 + 3.0 and not police.is_unit_car(c) and (missions.active != "race" or c == missions.job_car):
+			if is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(player.global_position) < maxf(c.body_size.z, c.body_size.x) * 0.5 + 3.0 and not police.is_unit_car(c) and (missions.active != "race" or c == missions.job_car) and _reachable(c):
 				ce = true
 				break
 	hud.can_enter = ce
@@ -3693,6 +3709,17 @@ func _test9(v: String) -> void:
 			combat.busted()
 		if frames % 20 == 0:
 			print("BST ", frames, " pos=", player.global_position.snapped(Vector3.ONE * 0.1), " cell=", city.station.cell, " busted_t=", snappedf(combat.busted_t, 0.1))
+	if v == "hosp1" and OS.get_environment("SHOOTPAT") != "" and frames in [60, 90]:
+		var tg = null
+		for sx in shootables:
+			if is_instance_valid(sx.h) and not sx.h.ragdolled and (tg == null or sx.h.global_position.distance_to(player.global_position) < tg.global_position.distance_to(player.global_position)):
+				tg = sx.h
+		var n0 := shootables.size()
+		if tg:
+			var fr: Vector3 = player.global_position + Vector3(0, 1.5, 0)
+			var tp: Vector3 = tg.to_global(Vector3(0, 1.0, 0))
+			var h: Dictionary = combat._ray_hit(fr, (tp - fr).normalized(), 40.0)
+			print("SPAT ", frames, " n=", n0, "->", shootables.size(), " hit=", h.hit, " rag=", tg.ragdolled, " stars=", wanted)
 	if v in ["hosp", "hosp1", "hosp2", "hosproof", "hospstair", "hosphut", "racelot", "alley", "roof", "swimmers", "houseped"]:
 		if frames == 4:
 			var hs: Dictionary = city.hospital
@@ -4869,7 +4896,9 @@ func _test9(v: String) -> void:
 				player.global_position = Vector3(world2.SHORE_X - 6.0, 1.5, 20.0)
 				cam_yaw = -PI * 0.5
 			elif wv == "car":
-				_spawn_car(road_snap(player.global_position) + Vector3(0, 0.6, -6.0), 0.0, Color(0.7, 0.1, 0.1), false, "sedan")
+				var wc = _spawn_car(road_snap(player.global_position) + Vector3(0, 0.6, -6.0), 0.0, Color(0.7, 0.1, 0.1), false, "sedan")
+				if OS.get_environment("WENTER") != "" and wc:
+					finish_enter(wc)
 			elif wv == "inside":
 				var dr: Vector3 = city.safehouse.door
 				player.global_position = dr + (city.safehouse.spawn - dr).normalized() * 2.5
@@ -4892,7 +4921,7 @@ func _test9(v: String) -> void:
 				cam_yaw = atan2(to2.x, to2.z) + PI
 				print("UMB ", frames, " peds_umb=", peds.filter(func(q): return is_instance_valid(q) and q._umb != null).size())
 		if frames % 30 == 0:
-			print("WTH ", frames, " state=", weather.state, " cloud=", snappedf(weather.cloud, 0.01), " rain=", snappedf(weather.rain, 0.01), " wet=", snappedf(weather.wet, 0.01), " fog=", snappedf(world_env.fog_density, 0.0001), " sun=", snappedf(sun.light_energy, 0.01), " drops=", weather._rain_p.emitting, " wetmats=", weather._wet_mats.size(), " wave=", snappedf(world2.wave_k, 0.01), " indoor=", snappedf(_indoor, 0.01), " interior=", interior, " paused=", get_tree().paused)
+			print("WTH ", frames, " state=", weather.state, " cloud=", snappedf(weather.cloud, 0.01), " rain=", snappedf(weather.rain, 0.01), " wet=", snappedf(weather.wet, 0.01), " fog=", snappedf(world_env.fog_density, 0.0001), " sun=", snappedf(sun.light_energy, 0.01), " drops=", weather._rain_p.emitting, " wetmats=", weather._wet_mats.size(), " wave=", snappedf(world2.wave_k, 0.01), " indoor=", snappedf(_indoor, 0.01), " interior=", interior, " paused=", get_tree().paused, " cov=", weather.covered(), " vk=", weather._veh_kind(), " snd=", weather._rain_snd != null, " drum=", weather._drum_cur, " dw=", weather._drum_w.keys(), " ddb=", (snappedf(weather._drum_snd.volume_db, 0.1) if weather._drum_snd else -99.0))
 	if v == "radio":
 		# 2a: gera cada faixa na hora (mede tempo e confere o sinal), salva WAV e testa o rádio no carro
 		if frames == 3 and OS.get_environment("RENDER") != "":
@@ -5632,7 +5661,7 @@ func _test_views() -> void:
 				dmin = minf(dmin, u.car.global_position.distance_to(player.global_position))
 			if police.units.size() > 0:
 				var u0 = police.units[0]
-				print("  U0 pos=", u0.car.global_position.snapped(Vector3.ONE), " v=", snappedf(u0.car.forward_speed(), 0.1), " thr=", u0.car.throttle, " str=", snappedf(u0.car.steer_in, 0.01), " brk=", u0.car.brake_in, " out=", u0.out, " nav=", u0.get("nav", {}).get("pts", []).size(), " back=", u0.get("nav", {}).get("back", 0.0), " eng=", u0.car.engine_force, " dead=", u0.car.dead)
+				print("  U0 pos=", u0.car.global_position.snapped(Vector3.ONE), " v=", snappedf(u0.car.forward_speed(), 0.1), " thr=", u0.car.throttle, " str=", snappedf(u0.car.steer_in, 0.01), " brk=", u0.car.brake_in, " out=", u0.out, " nav=", u0.get("nav", {}).get("pts", []).slice(0, 3), " back=", u0.get("nav", {}).get("back", 0.0), " eng=", u0.car.engine_force, " dead=", u0.car.dead)
 			print("WNT ", frames, " knows=", police.knows, " sk=", police._sk.global_position.snapped(Vector3.ONE), " pp=", player.global_position.snapped(Vector3.ONE), " nearest=", snappedf(dmin, 1), " stars=", wanted, " units=", police.units.size(), " cops=", police.cops.size(), " heli=", police.heli != null, " hp=", snappedf(hp, 1), " seen=", police.seen)
 	if v == "aimshot":
 		if frames == 4:
@@ -5737,7 +5766,9 @@ func _test_views() -> void:
 			print("PHN cam=", phone_cam, " pose=", player.body.arm_pose, " campos=", cam.global_position.snapped(Vector3.ONE * 0.1), " head=", player.body.bones.head.global_position.snapped(Vector3.ONE * 0.1))
 		if v == "phonecam" and frames == 10:
 			phone.open_camera()
-		if v == "phonecam" and frames == 16:
+		if v == "phonecam" and frames == 12 and OS.get_environment("PZOOM") != "":
+			phone_zoom = float(OS.get_environment("PZOOM"))
+		if v == "phonecam" and frames == 16 and OS.get_environment("PZOOM") == "":
 			phone._take_photo()
 		if v == "phonecam" and frames == 24:
 			print("PHN photos=", phone._photos().size())
@@ -6217,6 +6248,14 @@ func _shot_tick() -> void:
 ## segue pelas ruas (no máximo 2 curvas) e sai na rua mais próxima do destino
 ## ponto no meio da rua mais próxima (dentro da grade) — onde carros chamados pelo celular nascem
 func road_snap(p: Vector3) -> Vector3:
+	# rua mais próxima de QUALQUER rua (grade, distritos, pontes, vila); antes só a grade da cidade
+	# = na ilha/vila a polícia ia até a borda da cidade e ficava rodando lá
+	if _rg_pts.is_empty():
+		_rg_build()
+	var at := _rg_attach(Vector2(p.x, p.z))
+	if at[0] >= 0:
+		var ap: Vector2 = at[2]
+		return Vector3(ap.x, 0, ap.y)
 	var ext: float = city.N * city.CELL * 0.5 - 8.0
 	var q := Vector3(clampf(p.x, -ext, ext), 0, clampf(p.z, -ext, ext))
 	var roads: Array = hud.map_roads
@@ -6716,6 +6755,12 @@ func _static_ped(pos: Vector3, yaw: float, cols: Array, work := "") -> Ped:
 	return q
 
 var _extras: Array = []      # macas com feridos (Humanoid solto)
+## alvos extras que levam tiro mas não são Ped/Cop (feridos nas macas, tripulantes da lancha da
+## polícia): {"h": Humanoid, "cb": Callable(dir)} — combat._ray_hit testa o eixo do corpo
+var shootables: Array = []
+func add_shootable(h, cb: Callable) -> void:
+	shootables = shootables.filter(func(x): return is_instance_valid(x.h))
+	shootables.append({"h": h, "cb": cb})
 ## hospital (equipe, feridos nas macas, ambulâncias), ponto do racha (carros tunados, gente conversando)
 ## e os 2 gangsters da viela que passam serviços
 func _spawn_places() -> void:
@@ -6753,6 +6798,12 @@ func _spawn_places() -> void:
 				h.add_child(bd)
 				bd.position = Vector3(0.0, 1.05 if k % 4 == 0 else 0.55, 0.12)
 			_extras.append(h)
+			add_shootable(h, func(dir: Vector3):
+				# ferido baleado na maca: cai da maca, sangue e é crime (testemunhas na enfermaria)
+				FX.blood_burst(self, h.global_position + Vector3(0, 0.6, 0), dir, 14)
+				h.rag_alive = false
+				h.ragdoll(dir * 2.5 + Vector3(0, 0.6, 0))
+				_add_wanted(1))
 		# helicóptero do hospital parado no heliponto
 		var hh = _spawn_arcade("heli", hs.heli + Vector3(0, 0.6, 0), PI * 0.5, Color(0.95, 0.95, 0.96))
 		if hh:

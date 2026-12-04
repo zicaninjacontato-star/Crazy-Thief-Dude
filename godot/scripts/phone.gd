@@ -101,6 +101,7 @@ func close() -> void:
 		_shot_ui = null
 		main.hud.visible = true
 		main.phone_cam = 0
+		main.phone_zoom = 1.0
 		if main.player.body and is_instance_valid(main.player.body):
 			main.player.body.arm_pose = ""
 			main.player.body.hide_gun = false
@@ -228,7 +229,7 @@ func open_camera() -> void:
 	shoot.text = "FOTO"
 	shoot.add_theme_font_size_override("font_size", 26)
 	shoot.size = Vector2(120, 120)
-	shoot.position = Vector2(s.x - 170, s.y * 0.5 - 60)
+	shoot.position = Vector2(s.x - 205, s.y * 0.5 - 60)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(1, 1, 1, 0.85)
 	sb.set_corner_radius_all(60)
@@ -258,7 +259,7 @@ func open_camera() -> void:
 	flip.text = "SELFIE"
 	flip.add_theme_font_size_override("font_size", 22)
 	flip.custom_minimum_size = Vector2(150, 56)
-	flip.position = Vector2(s.x - 205, s.y * 0.5 - 140)
+	flip.position = Vector2(s.x - 290, s.y * 0.5 - 140)
 	flip.pressed.connect(func():
 		main.phone_cam = 2 if main.phone_cam == 1 else 1
 		flip.text = "OLHOS" if main.phone_cam == 2 else "SELFIE"
@@ -275,10 +276,37 @@ func open_camera() -> void:
 		_apply_pose())
 	_shot_ui.add_child(pose)
 	_apply_pose()
+	# zoom: barra vertical à direita + botões − / + (1× a 8×)
+	main.phone_zoom = 1.0
+	var zl := Label.new()
+	zl.text = "1.0×"
+	zl.add_theme_font_size_override("font_size", 22)
+	zl.position = Vector2(s.x - 62, s.y * 0.5 - 250)
+	var zs := VSlider.new()
+	zs.min_value = 1.0
+	zs.max_value = 8.0
+	zs.step = 0.1
+	zs.value = 1.0
+	zs.position = Vector2(s.x - 60, s.y * 0.5 - 210)
+	zs.size = Vector2(44, 250)
+	zs.value_changed.connect(func(v: float):
+		main.phone_zoom = v
+		zl.text = "%.1f×" % v)
+	for pr in [["+", -260, 1.0], ["−", 50, -1.0]]:
+		var zb := Button.new()
+		zb.text = pr[0]
+		zb.add_theme_font_size_override("font_size", 30)
+		zb.custom_minimum_size = Vector2(56, 52)
+		zb.position = Vector2(s.x - 66, s.y * 0.5 + pr[1] - (36 if pr[2] > 0 else 0))
+		var stp: float = pr[2]
+		zb.pressed.connect(func(): zs.value = clampf(zs.value * (1.5 if stp > 0 else 1.0 / 1.5), 1.0, 8.0))
+		_shot_ui.add_child(zb)
+	_shot_ui.add_child(zs)
+	_shot_ui.add_child(zl)
 	var gal := Button.new()
 	gal.text = "Galeria"
 	gal.add_theme_font_size_override("font_size", 22)
-	gal.position = Vector2(s.x - 190, s.y * 0.5 + 80)
+	gal.position = Vector2(s.x - 275, s.y * 0.5 + 80)
 	gal.pressed.connect(func(): close(); open_gallery())
 	_shot_ui.add_child(gal)
 

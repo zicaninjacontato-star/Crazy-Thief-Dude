@@ -746,37 +746,73 @@ func _visibility(dt: float, s: int, pp: Vector3) -> void:
 ## 1★: o policial pula em cima (a pé) ou abre a porta e puxa você do carro parado → PRESO.
 ## 2★+: preso se ficar encostado num policial por 2 s.
 var arresting := false
+var _arrest_cop = null
+## policial que pode prender: vivo, em pé (não caído nem levantando), sem outra animação
+func _standing(cp) -> bool:
+	return is_instance_valid(cp) and not cp.down and cp.anim == "" and cp.knocked == 0.0 \
+		and cp.body != null and is_instance_valid(cp.body) and not cp.body.ragdolled and not cp.swimming
+
+## a prisão só termina se o policial continuar em pé durante a animação (derrubado = cancela)
+func _finish_arrest(cp) -> void:
+	main.get_tree().create_timer(1.4).timeout.connect(func():
+		arresting = false
+		_arrest_cop = null
+		if not main.combat.dead and is_instance_valid(cp) and not cp.down and cp.knocked <= 0.0:
+			main.combat.busted())
+
 func _bust(dt: float, s: int, pp: Vector3) -> void:
-	if arresting or main.combat.dead or main.combat.busted_t > 0.0:
+	if arresting:
+		# derrubaram o policial no meio da prisão: cancela
+		if _arrest_cop != null and (not is_instance_valid(_arrest_cop) or _arrest_cop.down or _arrest_cop.knocked > 0.0):
+			arresting = false
+			_arrest_cop = null
+		return
+	if main.combat.dead or main.combat.busted_t > 0.0:
 		return
 	var v = main.player.vehicle
+	var on_foot: bool = v == null and absf(main.player.global_position.y - pp.y) < 0.5
 	for cp in cops:
-		if cp.down or cp.anim != "":
+		if not _standing(cp):
 			continue
 		var d: float = cp.global_position.distance_to(pp)
+		if absf(cp.global_position.y - pp.y) > 1.2:
+			continue
+		var tackle: bool = false
 		if s <= 1 and cp.arrest_only:
-			if v == null and d < 2.6:
-				arresting = true
-				cp.play_anim("tackle", 0.45, func():
-					main.combat.knockdown((pp - cp.global_position).normalized() * 3.0 + Vector3(0, 1.0, 0), 4.0)
-					main.get_tree().create_timer(1.4).timeout.connect(func(): arresting = false; main.combat.busted()))
-				return
+			tackle = v == null and d < 2.6
 			if v != null and v.linear_velocity.length() < 2.0 and v.get("kind") not in ["plane", "heli", "boat"] and cp.global_position.distance_to(v.door_world()) < 1.8:
 				arresting = true
+				_arrest_cop = cp
 				v.set_door(1.0)
 				cp.play_anim("pull", 1.0, func():
+					if not is_instance_valid(cp) or cp.down or cp.knocked > 0.0:
+						return
 					var c2 = main.player.vehicle
 					if c2:
 						main.eject_player(Vector3.ZERO)
 						c2.set_door(0.0)
 					main.combat.knockdown(cp.global_transform.basis.z * -2.0 + Vector3(0, 1.0, 0), 4.0)
-					main.get_tree().create_timer(1.4).timeout.connect(func(): arresting = false; main.combat.busted()))
+					_finish_arrest(cp))
 				return
-		elif v == null and d < 1.6:
+		elif v == null and d < 1.7:
+			# 2★+: encostado num policial em pé por ~1 s → ele parte para cima (sempre com animação)
 			bust_t += dt
-			if bust_t > 2.0:
-				bust_t = 0.0
-				main.combat.busted()
+			tackle = bust_t > 1.0
+			if not tackle:
+				return
+		if tackle and on_foot:
+			bust_t = 0.0
+			arresting = true
+			_arrest_cop = cp
+			cp.play_anim("tackle", 0.45, func():
+				if not is_instance_valid(cp) or cp.down or cp.knocked > 0.0:
+					return
+				if cp.global_position.distance_to(main.player.global_position) > 2.4:
+					arresting = false        # você escapou do bote
+					_arrest_cop = null
+					return
+				main.combat.knockdown((main.player.global_position - cp.global_position).normalized() * 3.0 + Vector3(0, 1.0, 0), 4.0)
+				_finish_arrest(cp))
 			return
 	bust_t = 0.0
 
@@ -965,6 +1001,17 @@ func _spawn_boat(pp: Vector3) -> void:
 		dh.aiming = k == 1
 		dh.animate(0, 0)
 		dh.set_far(80.0)
+		var role := "drv" if k == 0 else "gun"
+		main.add_shootable(dh, func(dir: Vector3):
+			# policial da lancha baleado: cai no mar (ragdoll), conta como policial morto;
+			# sem piloto a lancha para; sem atirador ela não atira mais
+			FX.blood_burst(main, dh.global_position + Vector3(0, 1.0, 0), dir, 14)
+			if is_instance_valid(b):
+				b.set_meta("dead_" + role, true)
+			dh.rag_alive = false
+			dh.ragdoll(dir * 3.0 + Vector3(0, 1.2, 0))
+			main.cop_kills += 1
+			cop_attacked(dh.global_position))
 	units.append({"car": b, "kind": "boat", "out": false, "crew": 0, "cool": 1.5})
 	main._msg("Lancha da polícia!")
 
@@ -974,9 +1021,12 @@ func _boat_chase(u: Dictionary, dt: float, s: int, pp: Vector3, d: float) -> voi
 	var want := atan2(to.x, to.z)
 	b.steer_in = clampf(wrapf(want - b.yaw, -PI, PI) * 1.6, -1.0, 1.0)
 	b.throttle = 1.0 if d > 22.0 else (0.35 if d > 10.0 else 0.0)
+	if b.has_meta("dead_drv"):
+		b.throttle = 0.0        # piloto morto: a lancha fica à deriva
+		b.steer_in = 0.0
 	# atirador na lancha
 	u.cool = u.get("cool", 1.5) - dt
-	if u.cool <= 0.0 and d < 60.0:
+	if u.cool <= 0.0 and d < 60.0 and not b.has_meta("dead_gun"):
 		u.cool = rng.randf_range(0.9, 1.6)
 		var from: Vector3 = b.global_position + Vector3(0, 1.6, 0)
 		var hitp := rng.randf() < 0.3 + s * 0.04

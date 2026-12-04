@@ -810,7 +810,9 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 			st.t = 1.5
 			# a rota começa no cruzamento À FRENTE da viatura (senão ela volta e fica rodando)
 			var ahead: Vector3 = pos + c.global_transform.basis.z * 22.0
-			st.pts = route(ahead, goal)
+			# GPS completo (grade + ruas extras + pontes + vila); antes só a grade = não seguia até a ilha
+			var rp: PackedVector3Array = main.route_path(ahead, goal) if main.has_method("route_path") else PackedVector3Array()
+			st.pts = Array(rp) if rp.size() > 1 else route(ahead, goal)
 			while st.pts.size() > 1:
 				var lp: Vector3 = c.global_transform.affine_inverse() * st.pts[0]
 				if lp.z < 2.0 or Vector2(st.pts[0].x - pos.x, st.pts[0].z - pos.z).length() < 10.0:

@@ -118,6 +118,16 @@ func setup(k: String, paint: Color) -> void:
 	bx.size = Vector3(minf(body_size.x, 2.4), 1.2, body_size.z * 0.8) if subkind != "ship" else Vector3(8.6, 4.0, 40.0)
 	cs.shape = bx
 	cs.position = Vector3(0, 0.8, 0)
+	if kind == "heli":
+		# só a cabine + cauda fina (antes uma caixa de 7 m que barrava quem andava ao lado da cauda)
+		bx.size = Vector3(2.1, 1.7, 4.0)
+		cs.position = Vector3(0, 1.15, 0.4)
+		var tl := CollisionShape3D.new()
+		var tb := BoxShape3D.new()
+		tb.size = Vector3(0.4, 0.5, 4.6)
+		tl.shape = tb
+		tl.position = Vector3(0, 1.75, -3.6)
+		add_child(tl)
 	add_child(cs)
 	preload("res://scripts/car.gd").optimize_visuals(model_root, 0.0)
 
@@ -184,19 +194,26 @@ func add_gunners() -> void:
 		h.animate(0, 0)
 		gunners.append({"h": h, "hp": 90.0, "side": side, "cool": randf_range(0.5, 1.5)})
 	# hélice com colisão (tiro na hélice derruba)
+	# fica num corpo próprio na camada 16 (só os raios de tiro enxergam): antes o disco da hélice
+	# e a caixa da cabine eram colisão do helicóptero e barravam quem andava perto dele
+	var hb := StaticBody3D.new()
+	hb.collision_layer = 16
+	hb.collision_mask = 0
+	hb.set_meta("veh", self)
+	add_child(hb)
 	var rs := CollisionShape3D.new()
 	var cyl := CylinderShape3D.new()
 	cyl.radius = 4.6
 	cyl.height = 0.35
 	rs.shape = cyl
 	rs.position = Vector3(0, 2.85, 0.2)
-	add_child(rs)
+	hb.add_child(rs)
 	var cab := CollisionShape3D.new()
 	var cb := BoxShape3D.new()
 	cb.size = Vector3(2.2, 1.2, 3.0)
 	cab.shape = cb
 	cab.position = Vector3(0, 1.9, 0.6)
-	add_child(cab)
+	hb.add_child(cab)
 
 ## tiro acertou o helicóptero em pos: atirador da porta, piloto (pelo vidro) ou hélice
 func hit_at(pos: Vector3, dmg: float) -> String:

@@ -536,15 +536,37 @@ func _ray_hit(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 			head = dy > 1.5
 			# parte do corpo atingida: cabeça, pernas, braços (laterais na altura do tronco) ou tronco
 			zone = "head" if dy > 1.5 else ("leg" if dy < 0.9 else ("arm" if horiz > 0.22 else "torso"))
-	var q := PhysicsRayQueryParameters3D.create(from, from + dir * length, 1)
+	# alvos extras (feridos deitados nas macas, tripulantes da lancha): eixo do corpo em 5 pontos
+	var shot_x = null
+	for sx in main.shootables:
+		var hh = sx.h
+		if not is_instance_valid(hh) or hh.ragdolled or not hh.is_visible_in_tree():
+			continue
+		for kk in 5:
+			var bp: Vector3 = hh.to_global(Vector3(0, 0.25 + 0.35 * kk, 0))
+			var tt2 := (bp - from).dot(dir)
+			if tt2 < 0.3 or tt2 > best_t:
+				continue
+			if (from + dir * tt2).distance_to(bp) < 0.3:
+				best_t = tt2
+				shot_x = sx
+				who = null
+				break
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * length, 1 | 16)
 	q.exclude = [main.player.get_rid()]
 	var r := main.get_world_3d().direct_space_state.intersect_ray(q)
 	if not r.is_empty():
 		var rd: float = from.distance_to(r.position)
 		if rd < best_t:
 			var col = r.collider
+			if col != null and col.has_meta("veh"):
+				col = col.get_meta("veh")      # hélice/cabine do helicóptero (camada só de tiro)
 			var car = col if col != null and col.has_method("take_damage") else null
 			return {"pos": r.position, "who": null, "car": car, "hit": true, "normal": r.normal, "col": col}
+	if shot_x != null and who == null:
+		main.shootables.erase(shot_x)
+		shot_x.cb.call(dir)
+		return {"pos": from + dir * best_t, "who": null, "car": null, "hit": true, "head": false, "zone": "torso"}
 	return {"pos": from + dir * best_t, "who": who, "car": null, "hit": who != null, "head": head, "zone": zone}
 
 # ---------------------------------------------------------------- soco em combo

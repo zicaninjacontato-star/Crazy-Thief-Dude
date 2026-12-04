@@ -284,13 +284,16 @@ func _rain_tick(_dt: float) -> void:
 		_rain_snd.play()
 	if _rain_snd:
 		# dentro de um lugar (teto em cima: casa, loja, debaixo da ponte) ou no carro: abafado
-		var under: bool = inside or main.interior != "" or covered()
-		var muffle: bool = under or main.player.vehicle != null
-		var vol := rain * (0.45 if under else 1.0) * (0.75 if main.player.vehicle else 1.0)
+		var vk := _veh_kind()
+		var in_veh: bool = vk != "" and vk != "moto"      # moto: sem efeito nenhum
+		var under: bool = inside or main.interior != "" or (vk == "" and covered())
+		var muffle: bool = under or in_veh
+		var vol := rain * (0.45 if under else 1.0) * (0.6 if in_veh else 1.0)
 		_rain_snd.volume_db = linear_to_db(maxf(0.0005, vol * 0.7))
 		if _lp != null and _lp_on != muffle:
 			_lp_on = muffle
 			AudioServer.set_bus_effect_enabled(_rain_bus, 0, muffle)
+		_drum_tick(vk if in_veh else "", rain)
 
 ## grade de cobertura em volta da CÂMERA (é onde a chuva cai), fixa no mundo em células de 3 m:
 ## de cada célula sai um raio para cima a partir do nível do jogador (ou do carro); a altura do teto
@@ -349,11 +352,123 @@ func _cover_tick() -> void:
 	_cov_org = org
 	_rain_mat.set_shader_parameter("org", Vector3(org.x, COV_BASE, org.y))
 
-## está debaixo de algum teto (ponte, marquise, loja)? — usa o cache da grade
+## está debaixo de algum teto (ponte, marquise, loja)? — raio reto para cima a partir da cabeça
+## (antes usava a célula de 3 m da grade: perto de uma parede a célula "via" o topo da parede e o
+## som ficava abafado como se estivesse dentro de casa)
+var _cov_q_t := 0.0
+var _cov_q := false
 func covered() -> bool:
+	var now := Time.get_ticks_msec() * 0.001
+	if now - _cov_q_t < 0.2:
+		return _cov_q
+	_cov_q_t = now
 	var rp: Vector3 = _ref_pos()
-	var hy: float = _cov_cache.get(Vector2i(int(floorf(rp.x / COV_CELL)), int(floorf(rp.z / COV_CELL))), COV_BASE)
-	return hy > rp.y + 2.2
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(rp + Vector3(0, 1.9, 0), rp + Vector3(0, 60.0, 0), 1)
+	q.exclude = [main.player.get_rid()]
+	_cov_q = false
+	for k in 3:
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			break
+		if hit.collider is StaticBody3D:
+			_cov_q = true
+			break
+		q.exclude = q.exclude + [hit.rid]
+	return _cov_q
+
+## tipo do veículo do jogador para o som da chuva: "" a pé, "moto", "car", "plane", "heli", "boat"
+func _veh_kind() -> String:
+	var v = main.player.vehicle
+	if v == null or not is_instance_valid(v):
+		return ""
+	var k: String = str(v.get("kind")) if v.get("kind") != null else "car"
+	if k in ["moto", "bike"]:
+		return "moto"
+	if k in ["plane", "jet"]:
+		return "plane"
+	if k in ["heli", "attack"]:
+		return "heli"
+	if k == "boat":
+		return "boat"
+	return "car"
+
+## batucada da chuva na lataria: gotas = pulsos curtos ressonantes, com timbre por veículo
+## (carro: lata média + baque; avião: chapa fina aguda; helicóptero: bolha de acrílico;
+## barco: fibra/madeira grave). Gerado numa thread na 1ª vez que precisa (2 s em laço).
+const DRUM := {
+	"car": [2300.0, 380.0, 420.0, 0.022, 0.55],
+	"plane": [3600.0, 900.0, 520.0, 0.014, 0.45],
+	"heli": [1700.0, 260.0, 380.0, 0.03, 0.6],
+	"boat": [700.0, 160.0, 300.0, 0.045, 0.7]}
+var _drum_snd: AudioStreamPlayer
+var _drum_w := {}
+var _drum_job := {}
+var _drum_cur := ""
+func _drum_tick(vk: String, r: float) -> void:
+	if _drum_snd == null:
+		_drum_snd = AudioStreamPlayer.new()
+		_drum_snd.volume_db = -60.0
+		add_child(_drum_snd)
+	if vk != "" and not _drum_w.has(vk) and not _drum_job.has(vk):
+		_drum_job[vk] = WorkerThreadPool.add_task(_gen_drum.bind(vk))
+	for k in _drum_job.keys():
+		if WorkerThreadPool.is_task_completed(_drum_job[k]):
+			WorkerThreadPool.wait_for_task_completion(_drum_job[k])
+			_drum_job.erase(k)
+	if vk == "" or not _drum_w.has(vk) or r < 0.05:
+		if _drum_snd.playing:
+			_drum_snd.volume_db = move_toward(_drum_snd.volume_db, -60.0, 2.0)
+			if _drum_snd.volume_db <= -59.0:
+				_drum_snd.stop()
+				_drum_cur = ""
+		return
+	if _drum_cur != vk:
+		_drum_cur = vk
+		_drum_snd.stream = _drum_w[vk]
+		_drum_snd.volume_db = -40.0
+		_drum_snd.play()
+	_drum_snd.volume_db = move_toward(_drum_snd.volume_db, linear_to_db(clampf(r, 0.1, 1.0) * 0.8), 1.5)
+
+func _gen_drum(vk: String) -> void:
+	var sp: Array = DRUM[vk]
+	var rate := 22050
+	var n := rate * 2
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(vk)
+	var drops := int(sp[2] * 1.3)
+	for d in drops:
+		var t0 := rng.randi_range(0, n - 1)
+		var f: float = sp[0] * rng.randf_range(0.7, 1.35)
+		var fl: float = sp[1] * rng.randf_range(0.8, 1.2)
+		var dec: float = sp[3] * rng.randf_range(0.6, 1.4)
+		var amp := rng.randf_range(0.15, 1.0) * (1.0 if rng.randf() < 0.9 else 2.2)
+		var len := int(dec * 4.0 * rate)
+		for i in len:
+			var t := float(i) / rate
+			var e := exp(-t / dec)
+			var v: float = (sin(TAU * f * t) * 0.6 + sin(TAU * fl * t) * sp[4]) * e * amp
+			buf[(t0 + i) % n] += v      # passa do fim = volta ao começo (laço sem corte)
+	var peak := 0.001
+	for v in buf:
+		peak = maxf(peak, absf(v))
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var g := 0.85 / peak
+	for i in n:
+		data.encode_s16(i * 2, int(clampf(buf[i] * g, -1.0, 1.0) * 32000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	call_deferred("_drum_done", vk, w)
+
+func _drum_done(vk: String, w: AudioStreamWAV) -> void:
+	_drum_w[vk] = w
 
 ## festa no terraço: com chuva todo mundo vai embora (some); parou de chover, a festa volta
 ## (só quando o jogador não está em cima de um dos terraços, para ninguém "aparecer" na frente dele)
