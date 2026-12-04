@@ -65,6 +65,8 @@ func punch_mult() -> float:
 	return 1.0 + strength / 100.0 * 0.7
 
 func busy() -> bool:
+	if main.get("minis") and main.minis.busy():
+		return true
 	return not train.is_empty() or riding or (not bb.is_empty() and bb.phase != "done")
 
 ## mundo reiniciado (morte/prisão): bombas novas, sem jogo de basquete, fora do trem
@@ -79,14 +81,20 @@ func reset() -> void:
 				if c is CollisionShape3D:
 					c.disabled = false
 	_end_bb(false)
-	train = {}
+	_end_train(false)
 	if riding:
 		_get_off(0)
 
 # ---------------------------------------------------------------- ações
 func action_at(p: Vector3) -> String:
+	if main.get("minis") and not riding and train.is_empty() and bb.is_empty():
+		var ma: String = main.minis.action_at(p)
+		if ma != "" or main.minis.game != "":
+			return ma
 	if riding:
 		return "rail_off" if tr_at >= 0 else ""
+	if not train.is_empty():
+		return "gym_hit" if int(train.get("rep", 0)) < GYM_REPS else ""
 	if not bb.is_empty():
 		return "bb_shoot" if bb.phase == "aim" else ""
 	var sp: Dictionary = main.city.sports
@@ -108,15 +116,20 @@ func action_at(p: Vector3) -> String:
 	return ""
 
 func label(act: String) -> String:
-	return {"gym": "TREINAR $10", "bb_start": "ARREMESSAR", "bb_shoot": "ARREMESSAR", "elev_up": "SUBIR", "elev_down": "DESCER", "elev_call": "CHAMAR ELEVADOR", "rail_on": "EMBARCAR $5", "rail_off": "DESCER"}.get(act, "")
+	if act.begins_with("mg_"):
+		return main.minis.label(act)
+	return {"gym": "TREINAR $10", "gym_hit": "AGORA!", "bb_start": "ARREMESSAR", "bb_shoot": "ARREMESSAR", "elev_up": "SUBIR", "elev_down": "DESCER", "elev_call": "CHAMAR ELEVADOR", "rail_on": "EMBARCAR $5", "rail_off": "DESCER"}.get(act, "")
 
 func hint(act: String) -> String:
+	if act.begins_with("mg_"):
+		return main.minis.hint(act)
 	match act:
 		"gym":
 			var st = _station(main.player.global_position)
 			if st != null and st.kind == "tread":
 				return "Esteira · fôlego %d/100 (corre mais rápido)" % int(stamina)
 			return "%s · força %d/100 (soco mais forte)" % ["Saco de pancada" if st != null and st.kind == "bag" else "Halteres", int(strength)]
+		"gym_hit": return "Toque quando o marcador passar no verde (%d/%d)" % [int(train.get("rep", 0)) + 1, GYM_REPS]
 		"bb_start": return "Quadra · 5 arremessos grátis, $20 por cesta (5 de 5 = +$100)"
 		"bb_shoot": return "Toque quando a barra estiver no verde"
 		"elev_up", "elev_down": return "Elevador da estação · aperte o botão"
@@ -126,8 +139,12 @@ func hint(act: String) -> String:
 	return ""
 
 func do_action(act: String) -> void:
+	if act.begins_with("mg_"):
+		main.minis.do_action(act)
+		return
 	match act:
 		"gym": _start_train()
+		"gym_hit": gym_hit()
 		"bb_start": _start_bb()
 		"bb_shoot": _shoot_ball()
 		"elev_up", "elev_down", "elev_call":
@@ -161,7 +178,7 @@ func _start_train() -> void:
 		return
 	main.money -= 10
 	main.audio.play("cash")
-	train = {"kind": st.kind, "t": 0.0, "st": st, "hit": 0.0}
+	train = {"kind": st.kind, "t": 0.0, "st": st, "hit": 0.0, "rep": 0, "good": 0.0, "zc": rng.randf_range(0.3, 0.75), "ph": 0.0, "pw": 0.0}
 	var pl = main.player
 	pl.global_position = st.pos
 	pl.velocity = Vector3.ZERO
@@ -170,37 +187,91 @@ func _start_train() -> void:
 	if st.kind == "curl":
 		pl.body.arm_pose = "curl"
 
+## Lote 35: cada aparelho é um minijogo de timing (igual ao basquete): 8 repetições, toque em AGORA!
+## quando o marcador passa na faixa verde (que muda de lugar a cada repetição). O ganho depende dos acertos.
+const GYM := {"tread": [4.2, 0.17], "bag": [3.7, 0.15], "curl": [3.1, 0.13]}   # velocidade, largura da faixa
+const GYM_REPS := 8
+
 func _train_tick(dt: float) -> void:
 	var pl = main.player
 	train.t += dt
 	pl.velocity = Vector3.ZERO
 	pl.global_position = Vector3(train.st.pos.x, pl.global_position.y, train.st.pos.z)
 	pl.body.rotation.y = train.st.yaw
+	if main.combat.dead or main.wanted > 0:
+		_end_train(false)
+		return
+	var g: Array = GYM[train.kind]
+	train.ph = float(train.get("ph", 0.0)) + dt * float(g[0]) * (1.0 + float(train.get("rep", 0)) * 0.06)
+	train.pw = 0.5 - 0.5 * cos(train.ph)
+	train.fb = maxf(0.0, float(train.get("fb", 0.0)) - dt)
+	_bar.queue_redraw()
+	# animação: só se mexe quando acerta (a esteira acelera, o saco apanha, o halter sobe)
+	train.anim = maxf(0.0, float(train.get("anim", 0.0)) - dt)
 	match train.kind:
 		"tread":
-			pl.force_anim = 5.5          # corre no lugar
+			pl.force_anim = 5.5 if train.anim > 0.0 else 2.2
 		"bag":
-			train.hit -= dt
-			if train.hit <= 0.0:
-				train.hit = 0.42
-				pl.body.punch_t = 0.3
-				pl.body.punch_kind = int(train.t / 0.42) % 2
-				main.audio.play("punch", pl.global_position, -4.0)
-	if train.t >= 6.0:
-		var k: String = train.kind
-		pl.force_anim = 0.0
-		pl.body.arm_pose = ""
-		pl.body.hide_gun = false
-		train = {}
-		main.tod = fmod(main.tod + 0.5, 24.0)
-		if k == "tread":
-			stamina = minf(100.0, stamina + 4.0)
-			main.hud.banner("FÔLEGO %d/100" % int(stamina), Color(0.4, 0.9, 1.0), 1.8)
-		else:
-			strength = minf(100.0, strength + 4.0)
-			main.hud.banner("FORÇA %d/100" % int(strength), Color(1.0, 0.6, 0.2), 1.8)
-		apply_stats()
-		main.hp = minf(100.0, main.hp + 5.0)
+			if train.anim > 0.0:
+				train.hit -= dt
+				if train.hit <= 0.0:
+					train.hit = 0.3
+					pl.body.punch_t = 0.3
+					pl.body.punch_kind = int(train.t / 0.3) % 2
+	if int(train.get("rep", 0)) >= GYM_REPS and train.fb <= 0.0:
+		_end_train(true)
+
+func gym_hit() -> void:
+	if train.is_empty() or int(train.get("rep", 0)) >= GYM_REPS:
+		return
+	var g: Array = GYM[train.kind]
+	var zc: float = train.get("zc", 0.6)
+	var ok: bool = absf(float(train.pw) - zc) < float(g[1]) * 0.5
+	var near: bool = absf(float(train.pw) - zc) < float(g[1])
+	train.rep = int(train.get("rep", 0)) + 1
+	var pl = main.player
+	if ok:
+		train.good = float(train.get("good", 0.0)) + 1.0
+		train.anim = 0.9
+		train.hit = 0.0
+		train.msg = "PERFEITO!"
+		main.audio.play("punch" if train.kind == "bag" else "step_road", pl.global_position, -2.0)
+	elif near:
+		train.good = float(train.get("good", 0.0)) + 0.5
+		train.anim = 0.45
+		train.msg = "QUASE"
+	else:
+		train.msg = "ERROU"
+		main.audio.play("click", pl.global_position, -6.0)
+	if train.kind == "curl" and train.anim > 0.0:
+		pl.body.arm_pose = "curl"
+		pl.body.pose_t = 0.0
+	train.fb = 0.55 if int(train.rep) < GYM_REPS else 1.0
+	train.zc = rng.randf_range(0.25, 0.8)
+
+func _end_train(done: bool) -> void:
+	if train.is_empty():
+		return
+	var pl = main.player
+	var k: String = train.kind
+	var good: float = float(train.get("good", 0.0))
+	pl.force_anim = 0.0
+	pl.body.arm_pose = ""
+	pl.body.hide_gun = false
+	train = {}
+	_bar.queue_redraw()
+	if not done:
+		return
+	main.tod = fmod(main.tod + 0.5, 24.0)
+	var gain := snappedf(good * 0.6, 0.1)
+	if k == "tread":
+		stamina = minf(100.0, stamina + gain)
+		main.hud.banner("%d/%d · FÔLEGO %d/100" % [int(good), GYM_REPS, int(stamina)], Color(0.4, 0.9, 1.0), 2.2)
+	else:
+		strength = minf(100.0, strength + gain)
+		main.hud.banner("%d/%d · FORÇA %d/100" % [int(good), GYM_REPS, int(strength)], Color(1.0, 0.6, 0.2), 2.2)
+	apply_stats()
+	main.hp = minf(100.0, main.hp + 5.0)
 
 # ---------------------------------------------------------------- posto: bombas explodem
 func hit_pump(node, dmg: float) -> void:
@@ -411,6 +482,11 @@ func _end_bb(pay: bool) -> void:
 	_bar.queue_redraw()
 
 func _draw_bar() -> void:
+	if not train.is_empty():
+		var g: Array = GYM[train.kind]
+		var ttl := "ESTEIRA" if train.kind == "tread" else ("SACO DE PANCADA" if train.kind == "bag" else "HALTERES")
+		timing_bar(_bar, float(train.pw), float(train.get("zc", 0.6)), float(g[1]), "%s · %d/%d · acertos: %s" % [ttl, mini(int(train.rep) + 1, GYM_REPS), GYM_REPS, str(snappedf(float(train.get("good", 0.0)), 0.5))], str(train.get("msg", "")) if float(train.get("fb", 0.0)) > 0.0 else "")
+		return
 	if bb.is_empty() or bb.phase != "aim":
 		return
 	var s := _bar.size
@@ -424,6 +500,22 @@ func _draw_bar() -> void:
 	var mx: float = r.position.x + w * float(bb.pw)
 	_bar.draw_rect(Rect2(mx - 3, r.position.y - 6, 6, r.size.y + 12), Color(1, 1, 1))
 	_bar.draw_string(ThemeDB.fallback_font, Vector2(r.position.x, r.position.y - 12), "FORÇA · bolas: %d · cestas: %d" % [int(bb.balls), int(bb.made)], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1))
+
+## barra de timing genérica (academia e minijogos): marcador em pw (0..1), faixa verde em zc com largura zw
+static func timing_bar(cv: Control, pw: float, zc: float, zw: float, title: String, fb := "", y_frac := 0.72) -> void:
+	var s := cv.size
+	var w := 380.0
+	var r := Rect2(s.x * 0.5 - w * 0.5, s.y * y_frac, w, 26)
+	cv.draw_rect(r.grow(3), Color(0, 0, 0, 0.7))
+	cv.draw_rect(r, Color(0.25, 0.25, 0.28))
+	cv.draw_rect(Rect2(r.position.x + w * (zc - zw), r.position.y, w * zw * 2.0, r.size.y), Color(0.9, 0.75, 0.2, 0.6))
+	cv.draw_rect(Rect2(r.position.x + w * (zc - zw * 0.5), r.position.y, w * zw, r.size.y), Color(0.2, 0.85, 0.3))
+	var mx: float = r.position.x + w * clampf(pw, 0.0, 1.0)
+	cv.draw_rect(Rect2(mx - 3, r.position.y - 6, 6, r.size.y + 12), Color(1, 1, 1))
+	cv.draw_string(ThemeDB.fallback_font, Vector2(r.position.x, r.position.y - 12), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1))
+	if fb != "":
+		var col := Color(0.3, 1.0, 0.4) if fb.begins_with("PERF") or fb.begins_with("GOL") or fb.begins_with("DEF") else (Color(1.0, 0.85, 0.3) if fb.begins_with("QUASE") else Color(1.0, 0.35, 0.3))
+		cv.draw_string(ThemeDB.fallback_font, Vector2(r.position.x, r.position.y + 62), fb, HORIZONTAL_ALIGNMENT_CENTER, w, 34, col)
 
 # ---------------------------------------------------------------- trem
 func _build_train() -> void:

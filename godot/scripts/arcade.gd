@@ -497,10 +497,10 @@ func _boat_phys(dt: float) -> void:
 			ai_i = (ai_i + 1) % ai_path.size()
 		var want := atan2(to.x, to.z)
 		steer_in = clampf(wrapf(want - yaw, -PI, PI) * 1.5, -1.0, 1.0)
-		throttle = 0.6
+		throttle = float(get_meta("race_thr", 0.6))    # corrida de jet ski (minigames.gd)
 	var drive := not dead and (driver != null or ai_target != null or throttle != 0.0)
 	engine_on = drive
-	var vmax := 30.0 if subkind == "jetski" else (10.0 if subkind == "ship" else 26.0)
+	var vmax := (30.0 if subkind == "jetski" else (10.0 if subkind == "ship" else 26.0)) * float(get_meta("vmax_k", 1.0))
 	var acc := throttle * (14.0 if subkind == "jetski" else (2.5 if subkind == "ship" else 11.0)) if drive else 0.0
 	v += acc * dt
 	v -= v * (0.35 if absf(throttle) > 0.05 else 0.9) * dt * (0.3 if subkind == "ship" else 1.0)

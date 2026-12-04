@@ -1286,6 +1286,23 @@ func _blip(p: Vector2, bl: Dictionary, k: float) -> void:
 			root.draw_arc(p, r * 0.7, 0, TAU, 14, w, lw)
 			root.draw_line(p + Vector2(-0.7, 0) * r, p + Vector2(0.7, 0) * r, w, lw)
 			root.draw_line(p + Vector2(0, -0.7) * r, p + Vector2(0, 0.7) * r, w, lw)
+		"bowl":      # pino de boliche
+			root.draw_circle(p + Vector2(0, -0.45) * r, r * 0.22, w)
+			root.draw_circle(p + Vector2(0, 0.25) * r, r * 0.4, w)
+			root.draw_rect(Rect2(p + Vector2(-0.12, -0.35) * r, Vector2(0.24, 0.4) * r), w)
+		"goal":      # gol
+			root.draw_line(p + Vector2(-0.8, 0.6) * r, p + Vector2(-0.8, -0.5) * r, w, lw * 1.3)
+			root.draw_line(p + Vector2(-0.8, -0.5) * r, p + Vector2(0.8, -0.5) * r, w, lw * 1.3)
+			root.draw_line(p + Vector2(0.8, -0.5) * r, p + Vector2(0.8, 0.6) * r, w, lw * 1.3)
+			root.draw_circle(p + Vector2(0, 0.35) * r, r * 0.22, w)
+		"fish":      # peixe
+			root.draw_circle(p + Vector2(-0.15, 0) * r, r * 0.45, w)
+			root.draw_colored_polygon(PackedVector2Array([p + Vector2(0.2, 0) * r, p + Vector2(0.8, -0.45) * r, p + Vector2(0.8, 0.45) * r]), w)
+		"jetski":    # jet ski (bandeira de chegada)
+			root.draw_line(p + Vector2(-0.5, 0.8) * r, p + Vector2(-0.5, -0.7) * r, w, lw * 1.2)
+			root.draw_rect(Rect2(p + Vector2(-0.5, -0.7) * r, Vector2(1.1, 0.7) * r), w)
+		"arcade":    # controle
+			root.draw_rect(Rect2(p + Vector2(-0.7, -0.35) * r, Vector2(1.4, 0.7) * r), w)
 		"train":     # trem de frente
 			root.draw_rect(Rect2(p + Vector2(-0.55, -0.65) * r, Vector2(1.1, 1.1) * r), w)
 			root.draw_line(p + Vector2(-0.4, 0.75) * r, p + Vector2(-0.6, 0.95) * r, w, lw)

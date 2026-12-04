@@ -990,7 +990,28 @@ func _show_clothes() -> void:
 	_info(box, "Dinheiro: $%d · Total: $%d" % [main.money, cost], Color(0.4, 1, 0.4) if main.money >= cost else Color(1, 0.4, 0.4))
 	var o: Dictionary = main.player.outfit
 	if str(o.get("style", "")) != "":
-		_btn(box, "Tirar a roupa de praia/mergulho", func(): _set_outfit("style", ""))
+		_btn(box, "Voltar à roupa normal (tirar praia/mergulho/farda/jaleco)", func(): _set_outfit("style", ""))
+	# uniformes de trabalho (Lote 35): compra na hora; com eles, entrar numa viatura/ambulância libera o serviço
+	var uni := func(style: String, price: int) -> void:
+		if o.get("bought_" + style, false):
+			price = 0
+		if main.money < price:
+			main._msg("Dinheiro insuficiente", true)
+			return
+		main.money -= price
+		o["bought_" + style] = true
+		o.style = style
+		_orig_outfit["bought_" + style] = true
+		_orig_outfit.style = style
+		main.player.rebuild_body()
+		main.combat._equip()
+		if price > 0:
+			main.audio.play("cash")
+		save_game()
+		_show_clothes()
+	var stl: String = str(o.get("style", ""))
+	_btn(box, ("VESTIR farda policial" if o.get("bought_cop", false) else "Farda policial · $1500 (serviço de policial)") + (" ✓" if stl == "cop" else ""), func(): uni.call("cop", 1500))
+	_btn(box, ("VESTIR jaleco de médico" if o.get("bought_medic", false) else "Jaleco de médico · $1200 (serviço de socorrista)") + (" ✓" if stl == "medic" else ""), func(): uni.call("medic", 1200))
 	_opts(box, "Parte de cima ($%d)" % CPRICE.top, "top", ["Camiseta", "Regata", "Blusa", "Moletom", "Polo"], [0, 1, 2, 3, 4])
 	_swatches(box, "Cor da parte de cima ($%d)" % CPRICE.shirt, "shirt", SHIRTS)
 	_swatches(box, "Jaqueta ($%d)" % CPRICE.jacket, "jacket", JACKETS)

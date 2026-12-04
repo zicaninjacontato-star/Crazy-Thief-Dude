@@ -2944,6 +2944,8 @@ func _safehouse(cx: float, cz: float, inner: float, downtown: float) -> void:
 var extra_roads: Array = []      # [a, b, largura, cor] para o minimapa/mapa
 var hills: Array = []            # [centro (x,z), raio, altura]
 const VILLAGE := preload("res://scripts/village.gd")
+const LEISURE := preload("res://scripts/leisure.gd")
+var leisure := {}                # Lote 35: {bowl, pen, arcade}
 var village := {}                # Lote 34: vila do farol (clinic, police, lh)
 var village_loops: Array = []    # índices em walk_loops das calçadas da vila
 
@@ -3175,6 +3177,8 @@ func _districts() -> void:
 	# para a areia, ao lado do quiosque de praia)
 	_beach_house(Transform3D(Basis(Vector3.UP, PI * 0.5), W2.BEACH_HOUSE))
 	village = VILLAGE.new().build(self)
+	# ---- CENTRO DE LAZER (Lote 35): boliche, campinho de pênalti e fliperama do posto (sem sorteio)
+	leisure = LEISURE.new().build(self)
 
 ## SERRA (noroeste): trilhas (faixa de terra pintada sobre o relevo, sem caixas), um riacho que nasce
 ## num laguinho e desce até o mar ao norte (a leste da base do exército), com margens de terra e água

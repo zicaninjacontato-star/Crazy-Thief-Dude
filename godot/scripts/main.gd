@@ -271,10 +271,11 @@ var armybase = null
 var estate = null      # imóveis e negócios (Lote 28)
 var club_sys = null    # boate (Lote 28b)
 var collect = null     # coleções (Lote 28b)
+var minis = null       # minijogos: boliche, pênalti, fliperama, pesca, jet ski (Lote 35)
 var places = null      # posto, academia, quadra e trem (Lote 29b)
 var vila = null        # Vila do Farol: luz do farol e fantasma das 03:33 (Lote 34)
 var fire = null        # molotov, gente e carros pegando fogo (Lote 32)
-const PLACE_ACTS := ["gym", "bb_start", "bb_shoot", "elev_up", "elev_down", "elev_call", "rail_on", "rail_off"]
+const PLACE_ACTS := ["gym", "gym_hit", "mg_tap", "mg_bowl", "mg_pen", "mg_arc_meteor", "mg_arc_race", "mg_fish", "mg_boat", "bb_start", "bb_shoot", "elev_up", "elev_down", "elev_call", "rail_on", "rail_off"]
 
 # ---------------------------------------------------------------- celular: 190 / 192 / 666
 ## polícia (190) ou ambulância (192) vem até onde você está; a ambulância cura; depois vão embora
@@ -899,6 +900,9 @@ func _spawn_extras() -> void:
 	places = preload("res://scripts/places.gd").new()
 	add_child(places)
 	places.setup(self)
+	minis = preload("res://scripts/minigames.gd").new()
+	add_child(minis)
+	minis.setup(self)
 	vila = preload("res://scripts/vila.gd").new()
 	add_child(vila)
 	vila.setup(self)
@@ -2124,7 +2128,7 @@ func _physics_process(dt: float) -> void:
 		player.sprint = hud.sprint or Input.is_action_pressed("sprint")
 	elif passenger_ride:
 		pass       # passageiro do Uber: quem dirige é o motorista
-	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props"]:
+	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis"]:
 		var c = player.vehicle
 		var g := 1.0 if hud.gas else 0.0
 		var b := 1.0 if hud.brk else 0.0
@@ -2620,6 +2624,8 @@ func _process(dt: float) -> void:
 		collect.tick(dt)
 	if places:
 		places.tick(dt)
+	if minis:
+		minis.tick(dt)
 	if fire:
 		fire.tick(dt)
 	_enter_hold_tick(dt)
@@ -2997,6 +3003,8 @@ func _process(dt: float) -> void:
 		bl.append_array(estate.blips())
 	if places and interior == "":
 		bl.append_array(places.blips())
+	if minis and interior == "":
+		bl.append_array(minis.blips())
 	used_cars = used_cars.filter(func(uc): return is_instance_valid(uc) and not uc.get("dead"))
 	for uc in used_cars:
 		if uc != player.vehicle:
@@ -4134,6 +4142,114 @@ func _test9(v: String) -> void:
 			var to := tt - pp
 			cam_yaw = atan2(to.x, to.z) + PI
 			cam_pitch = float(OS.get_environment("PITCH")) if OS.get_environment("PITCH") != "" else 0.2
+	if v == "minis":
+		# Lote 35: MG=gym|bowl|pen|penk|arcade|race|fish|boat   (ERR= erro no toque)
+		var mg := OS.get_environment("MG")
+		var er := float(OS.get_environment("ERR")) if OS.get_environment("ERR") != "" else 0.0
+		var lz: Dictionary = city.leisure
+		if frames == 4:
+			god = true
+			money = 5000
+		if mg == "gym":
+			var st: Dictionary = city.sports.stations[int(OS.get_environment("ST")) if OS.get_environment("ST") != "" else 0]
+			if frames == 5:
+				player.global_position = st.pos
+			if frames == 9:
+				print("MG gym action=", shop_action, " label=", hud.shop_label)
+				_shop_action()
+			if frames == 30:
+				cam_yaw = st.yaw + PI * 0.75
+			if not places.train.is_empty() and float(places.train.get("fb", 0.0)) <= 0.0 and absf(float(places.train.pw) - float(places.train.zc) - er) < 0.025:
+				places.gym_hit()
+				print("MG gym hit rep=", places.train.rep, " good=", places.train.good, " msg=", places.train.msg)
+			if frames % 100 == 0:
+				print("MG gym f=", frames, " busy=", places.busy(), " sta=", places.stamina, " str=", places.strength, " tod=", snappedf(tod, 0.1))
+		if mg == "bowl":
+			var ln: Dictionary = lz.bowl.lanes[1]
+			if frames == 5:
+				player.global_position = ln.start
+			if frames == 9:
+				print("MG bowl action=", shop_action, " label=", hud.shop_label)
+				_shop_action()
+			var gm: Dictionary = minis.g
+			if minis.game == "bowl" and gm.ph in ["aim", "power"] and float(gm.t) > 0.1 and absf(float(gm.pw) - float(gm.zc) - er) < 0.02:
+				minis._tap()
+			if minis.game == "bowl" and gm.ph == "show" and float(gm.t) < 0.03:
+				print("MG bowl f=", frames, " frame=", gm.frame, " ball=", gm.ball, " score=", gm.score, " frames=", gm.frames)
+			if frames % 200 == 0:
+				print("MG bowl f=", frames, " game=", minis.game, " money=", money)
+		if mg == "pen" or mg == "penk":
+			if frames == 5:
+				player.global_position = lz.pen.spot
+			if frames == 9:
+				print("MG pen action=", shop_action, " label=", hud.shop_label)
+				minis._pen_start(mg == "penk")
+			var gm: Dictionary = minis.g
+			if minis.game == "pen":
+				if gm.ph == "ax" and absf(float(gm.get("pw", 0.0)) - (0.2 + er)) < 0.02:
+					minis._tap()
+				elif gm.ph == "ay" and absf(float(gm.get("pw", 0.0)) - 0.45) < 0.02:
+					minis._tap()
+				elif gm.ph == "wait" and float(gm.t) >= float(gm.tk) - 0.1 - er and float(gm.dive_t) < 0.0:
+					minis._keeper_dive(-int(gm.side))
+				if gm.ph == "after" and float(gm.t) < 0.03:
+					print("MG pen f=", frames, " kick=", gm.kick, " score=", gm.score, " tgt=", (gm.tgt as Vector3).snapped(Vector3.ONE * 0.1), " dive=", gm.dive)
+			if frames % 200 == 0:
+				print("MG pen f=", frames, " game=", minis.game, " money=", money)
+		if mg == "arcade" or mg == "race":
+			var cab: Dictionary = lz.arcade[0 if mg == "arcade" else 1]
+			if frames == 5:
+				player.global_position = cab.pos
+			if frames == 9:
+				print("MG arc action=", shop_action, " label=", hud.shop_label)
+				_shop_action()
+			if minis.game == "arcade":
+				var gm: Dictionary = minis.g
+				if mg == "arcade":
+					gm.hold = 1 if int(frames / 40) % 2 == 0 else -1
+				elif frames % 30 == 0:
+					minis._arc_press(1 if rng.randf() < 0.5 else -1)
+			if frames % 100 == 0:
+				print("MG arc f=", frames, " game=", minis.game, " g=", {} if minis.g.is_empty() else {"score": minis.g.score, "lives": minis.g.lives, "objs": minis.g.objs.size()}, " money=", money, " hud=", hud.visible)
+		if mg == "fish":
+			var fs: Array = minis.fish_spots[minis.fish_spots.size() - 1]
+			if frames == 5:
+				player.global_position = fs[0] + Vector3(0, 0.1, 0)
+			if frames == 12:
+				print("MG fish action=", shop_action, " label=", hud.shop_label, " p=", player.global_position.snapped(Vector3.ONE * 0.1))
+				_shop_action()
+			var gm: Dictionary = minis.g
+			if minis.game == "fish":
+				if gm.ph == "ready" and frames % 60 == 0:
+					minis._tap()
+				elif gm.ph == "bite" and float(gm.t) > 0.3:
+					minis._tap()
+				elif gm.ph == "reel" and float(gm.fb) <= 0.0 and absf(float(gm.pw) - float(gm.zc) - er) < 0.02:
+					minis._tap()
+			if frames % 100 == 0:
+				print("MG fish f=", frames, " ph=", gm.get("ph", ""), " caught=", gm.get("caught", 0), " money=", money)
+		if mg == "boat":
+			if frames == 5:
+				player.global_position = minis.boat_spot + Vector3(0, 0.1, 0)
+			if frames == 12:
+				print("MG boat action=", shop_action, " label=", hud.shop_label)
+				_shop_action()
+			if minis.game == "boat" and player.vehicle:
+				var c = player.vehicle
+				var tg = minis.target()
+				if tg != null:
+					var to: Vector3 = tg - c.global_position
+					c.steer_in = clampf(wrapf(atan2(to.x, to.z) - c.yaw, -PI, PI) * 1.5, -1.0, 1.0)
+					c.throttle = 1.0
+				var cc := Vector3(450, 30, 0)
+				cam_yaw = c.yaw + PI
+			if frames % 60 == 0 and minis.game == "boat":
+				var rs := []
+				for r in minis.g.racers:
+					rs.append([r.name, r.cp, snappedf(r.boat.v, 0.1) if is_instance_valid(r.boat) else -1])
+				print("MG boat f=", frames, " t=", snappedf(minis.g.t, 0.1), " pos=", minis._boat_pos(), " r=", rs, " money=", money)
+			if frames % 60 == 0 and minis.game == "":
+				print("MG boat over f=", frames, " money=", money)
 	if v == "places":
 		# Lote 29b: PL=gas|gym|bb|train
 		var pl := OS.get_environment("PL")
@@ -7084,6 +7200,8 @@ func reset_world() -> void:
 	police.clear()
 	if incidents:
 		incidents.clear()
+	if minis:
+		minis.reset()
 	if places:
 		places.reset()
 		if vila:

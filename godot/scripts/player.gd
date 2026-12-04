@@ -64,7 +64,8 @@ func make_body():
 	h.build(Color.html(o.shirt), Color.html(o.pants), Color(0.86, 0.66, 0.5), Color.html(o.hair),
 		{"jacket": Color.html(o.jacket) if o.jacket != "" else Color(0, 0, 0, 0), "hat": int(o.hat), "hat_c": Color.html(o.hat_c), "glasses": int(o.glasses),
 		"top": int(o.get("top", 0)), "jk": int(o.get("jk", 0)), "legs": int(o.get("legs", 0)), "shoes": int(o.get("shoes", 0)), "shoe_c": Color.html(str(o.get("shoe_c", "141416"))),
-		"mask": int(o.get("mask", 0)) if bool(o.get("mask_on", true)) else 0, "beach": st == "beach", "dive": st == "dive"})
+		"mask": int(o.get("mask", 0)) if bool(o.get("mask_on", true)) else 0, "beach": st == "beach", "dive": st == "dive",
+		"work": {"cop": "police", "medic": "doctor"}.get(st, "")})
 	return h
 
 func jump() -> void:

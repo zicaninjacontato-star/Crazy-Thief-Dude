@@ -110,6 +110,13 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 				ex["hat_c"] = Color(0.95, 0.45, 0.08)
 				ex["shoes"] = 1
 				ex["shoe_c"] = Color(0.12, 0.12, 0.13)
+			"police":
+				shirt = Color(0.1, 0.17, 0.36)
+				pants = Color(0.07, 0.1, 0.22)
+				ex["hat"] = 1
+				ex["hat_c"] = Color(0.06, 0.09, 0.2)
+				ex["shoes"] = 1
+				ex["top"] = 4
 			"guard":
 				shirt = Color(0.08, 0.09, 0.11)
 				pants = Color(0.07, 0.07, 0.09)
@@ -205,7 +212,7 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 			for zz in [fz + 0.005, -fz + 0.01]:
 				chest_items.append([_box(Vector3(0.33, 0.035, 0.01)), Transform3D(Basis(), Vector3(0, 0.22, zz)), Color(0.85, 0.88, 0.85)])
 				chest_items.append([_box(Vector3(0.33, 0.035, 0.01)), Transform3D(Basis(), Vector3(0, 0.33, zz)), Color(0.85, 0.88, 0.85)])
-		"guard":      # distintivo e rádio no ombro
+		"guard", "police":      # distintivo e rádio no ombro
 			chest_items.append([_box(Vector3(0.05, 0.06, 0.01)), Transform3D(Basis(), Vector3(-0.09, 0.38, fz + 0.01)), Color(0.85, 0.7, 0.2)])
 			chest_items.append([_box(Vector3(0.04, 0.08, 0.025)), Transform3D(Basis(), Vector3(0.13, 0.46, fz - 0.02)), Color(0.05, 0.05, 0.05)])
 			chest_items.append([_box(Vector3(0.3, 0.04, 0.01)), Transform3D(Basis(), Vector3(0, 0.44, -fz + 0.01)), Color(0.9, 0.9, 0.9)])
