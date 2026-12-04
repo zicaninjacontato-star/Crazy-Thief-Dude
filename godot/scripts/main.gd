@@ -271,6 +271,7 @@ var armybase = null
 var estate = null      # imóveis e negócios (Lote 28)
 var club_sys = null    # boate (Lote 28b)
 var collect = null     # coleções (Lote 28b)
+var jobs = null        # serviços de policial e socorrista (Lote 35)
 var minis = null       # minijogos: boliche, pênalti, fliperama, pesca, jet ski (Lote 35)
 var places = null      # posto, academia, quadra e trem (Lote 29b)
 var vila = null        # Vila do Farol: luz do farol e fantasma das 03:33 (Lote 34)
@@ -903,6 +904,9 @@ func _spawn_extras() -> void:
 	minis = preload("res://scripts/minigames.gd").new()
 	add_child(minis)
 	minis.setup(self)
+	jobs = preload("res://scripts/jobs.gd").new()
+	add_child(jobs)
+	jobs.setup(self)
 	vila = preload("res://scripts/vila.gd").new()
 	add_child(vila)
 	vila.setup(self)
@@ -1128,6 +1132,9 @@ func _shop_action() -> void:
 		return
 	if places and shop_action in PLACE_ACTS:
 		places.do_action(shop_action)
+		return
+	if jobs and shop_action.begins_with("job_"):
+		jobs.do_action(shop_action)
 		return
 	match shop_action:
 		"enter":
@@ -1838,7 +1845,7 @@ func finish_enter(best) -> Node3D:
 	best.ai_target = null
 	best.driver = player
 	# roubo: tráfego, ônibus e viaturas
-	if best.police and not best.has_meta("incident"):
+	if best.police and not best.has_meta("incident") and not (jobs and jobs.cop_ok(best)):
 		police.cop_attacked(best.global_position)       # roubar viatura/moto da polícia = +2 estrelas
 	if best.has_meta("military") and not best.get_meta("stolen", false):
 		best.set_meta("stolen", true)
@@ -2128,7 +2135,7 @@ func _physics_process(dt: float) -> void:
 		player.sprint = hud.sprint or Input.is_action_pressed("sprint")
 	elif passenger_ride:
 		pass       # passageiro do Uber: quem dirige é o motorista
-	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis"]:
+	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"]:
 		var c = player.vehicle
 		var g := 1.0 if hud.gas else 0.0
 		var b := 1.0 if hud.brk else 0.0
@@ -2499,6 +2506,8 @@ var witness = null
 func _add_wanted(n: int) -> void:
 	if interior != "" or n <= 0:
 		return
+	if jobs and jobs.excuse_crime():
+		return
 	var pos: Vector3 = player.global_position
 	if wanted > 0 or police.seen_by_cop(pos) or gang_war():
 		if not gang_war():
@@ -2626,6 +2635,8 @@ func _process(dt: float) -> void:
 		places.tick(dt)
 	if minis:
 		minis.tick(dt)
+	if jobs:
+		jobs.tick(dt)
 	if fire:
 		fire.tick(dt)
 	_enter_hold_tick(dt)
@@ -2947,6 +2958,11 @@ func _process(dt: float) -> void:
 			shop_action = "mission"
 		elif missions.active == "race" and missions.race_t >= 0.0:
 			shop_action = "race_menu"
+	# serviços de policial/socorrista (Lote 35): PATRULHA/PLANTÃO na viatura/ambulância e ações do chamado
+	if jobs and not combat.dead and interior == "" and not passenger_ride and bus_ride.is_empty():
+		var ja: String = jobs.action_at()
+		if ja != "" and (shop_action == "" or player.vehicle != null or ja in ["job_cuff", "job_hold", "job_talk"]):
+			shop_action = ja
 	# oficina: entrar com o carro na frente da loja
 	if player.vehicle != null and interior == "" and not combat.dead:
 		for sh in city.shops:
@@ -2972,6 +2988,8 @@ func _process(dt: float) -> void:
 		est_lbl = club_sys.label(shop_action)
 	elif places and shop_action in PLACE_ACTS:
 		est_lbl = places.label(shop_action)
+	elif jobs and shop_action.begins_with("job_"):
+		est_lbl = jobs.label(shop_action)
 	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "chute_cut": "SOLTAR", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
 	var pk: String = player.vehicle.kind if player.vehicle else ""
 	hud.gas_name = "SUBIR" if pk == "heli" else "ACEL"
@@ -3005,6 +3023,8 @@ func _process(dt: float) -> void:
 		bl.append_array(places.blips())
 	if minis and interior == "":
 		bl.append_array(minis.blips())
+	if jobs and interior == "":
+		bl.append_array(jobs.blips())
 	used_cars = used_cars.filter(func(uc): return is_instance_valid(uc) and not uc.get("dead"))
 	for uc in used_cars:
 		if uc != player.vehicle:
@@ -3020,6 +3040,8 @@ func _process(dt: float) -> void:
 			rtgt = missions.obj_pos
 		elif estate and estate.target() != Vector3.INF:
 			rtgt = estate.target()
+		elif jobs and jobs.target() != null:
+			rtgt = jobs.target()
 		elif hud.map_waypoint != Vector3.INF:
 			rtgt = hud.map_waypoint
 			if Vector2(rtgt.x - player.global_position.x, rtgt.z - player.global_position.z).length() < 12.0:
@@ -3048,6 +3070,8 @@ func _process(dt: float) -> void:
 			hud.hint.text = club_sys.hint(shop_action)
 		elif shop_action in PLACE_ACTS:
 			hud.hint.text = places.hint(shop_action)
+		elif shop_action.begins_with("job_"):
+			hud.hint.text = jobs.hint(shop_action)
 		else:
 			hud.hint.text = estate.hint(shop_action, act_target)
 	elif shop_action in ["enter", "exit", "buy", "eat", "rob", "snack", "sleep", "tune"]:
@@ -4142,6 +4166,147 @@ func _test9(v: String) -> void:
 			var to := tt - pp
 			cam_yaw = atan2(to.x, to.z) + PI
 			cam_pitch = float(OS.get_environment("PITCH")) if OS.get_environment("PITCH") != "" else 0.2
+	if v == "duty":
+		# Lote 35: JOB=cop|med|heli  TASK=carchase|footchase|escape|fight|homicide|hostage|robbery|animal|injured|accident|suicide|drowning
+		var jb := OS.get_environment("JOB")
+		var tk := OS.get_environment("TASK")
+		var J = jobs
+		if frames == 4:
+			god = true
+			player.outfit["style"] = "cop" if jb == "cop" else "medic"
+			player.rebuild_body()
+			var veh = null
+			if jb == "cop":
+				veh = _spawn_car(player.global_position + Vector3(3, 0.6, 0), 0.0, Color.WHITE, true)
+			else:
+				for c in cars:
+					if is_instance_valid(c) and (c.has_meta("medical") if jb == "heli" else c.has_meta("amb")):
+						veh = c
+						break
+			print("JOB veh=", veh, " kind=", veh.kind if veh else "")
+			finish_enter(veh)
+		if frames == 10:
+			print("JOB action=", shop_action, " label=", hud.shop_label)
+			_shop_action()
+			print("JOB duty=", J.duty)
+		if frames == 14:
+			match tk:
+				"carchase": J._t_carchase()
+				"footchase": J._t_footchase(false)
+				"escape": J._t_footchase(true)
+				"fight": J._t_fight()
+				"homicide", "hostage", "robbery": J._t_shoot(tk)
+				"animal": J._t_animal()
+				"injured": J._t_injured(false)
+				"accident": J._t_injured(true)
+				"suicide": J._t_suicide()
+				"drowning": J._t_drowning()
+			print("JOB task=", J.task.get("kind", ""), " pos=", J.task.get("pos", ""), " title=", J.task.get("title", ""))
+		var T: Dictionary = J.task
+		var pv = player.vehicle
+		if frames > 14 and frames % 40 == 0:
+			if T.get("car") != null and is_instance_valid(T.car):
+				print("JOB car spd=", snappedf(T.car.linear_velocity.length(), 0.1), " d=", snappedf(T.car.global_position.distance_to(player.global_position), 0.1), " slow=", T.get("slow_t"), " mode=", traffic_sys._agent_of(T.car).get("mode", "?"))
+			print("JOB f=", frames, " kind=", T.get("kind", "-"), " st=", T.get("state", ""), " t=", snappedf(float(T.get("t", 0.0)), 0.1), " act=", shop_action, " lbl=", hud.shop_label, " money=", money, " earned=", J.earned, " done=", J.done_n, " pv=", pv != null, " pp=", player.global_position.snapped(Vector3.ONE))
+		if T.is_empty() or frames < 20:
+			pass
+		elif T.kind == "carchase" and T.state == "chase" and frames == 120:
+			# encosta a viatura atrás do suspeito e o "encurrala" (para o carro)
+			var c = T.car
+			pv.global_position = c.global_position - c.global_transform.basis.z * 9.0 + Vector3(0, 0.5, 0)
+			pv.linear_velocity = Vector3.ZERO
+			c.set_meta("t_stop", true)
+			c.linear_velocity = Vector3.ZERO
+			var ag: Dictionary = traffic_sys._agent_of(c)
+			if not ag.is_empty():
+				ag.mode = "stop"
+				ag.mode_t = 999.0
+		elif T.kind in ["carchase", "footchase", "fight", "homicide", "hostage"] and frames > 120:
+			var s = J._cuff_target(player.global_position)
+			var tgt = T.get("suspect")
+			if T.kind in ["fight"]:
+				tgt = T.a
+			if T.get("thug", false) and tgt != null and is_instance_valid(tgt):
+				tgt.hp = 30.0
+			if T.kind in ["homicide", "hostage"]:
+				for t in T.thugs:
+					if is_instance_valid(t) and not t.down:
+						t.hp = 30.0
+				if not T.cuffables.is_empty():
+					tgt = T.cuffables[0]
+			if T.get("deliver", false):
+				if pv == null and frames % 20 == 0:
+					finish_enter(J.veh)
+				elif pv != null and frames % 20 == 10:
+					pv.global_position = T.pos + Vector3(0, 0.8, 0)
+					pv.linear_velocity = Vector3.ZERO
+			elif s != null:
+				_shop_action()
+				print("JOB cuffed ", T.kind)
+			elif tgt != null and is_instance_valid(tgt) and frames % 10 == 0:
+				if pv != null:
+					finish_exit(pv, pv.global_position + Vector3(2.5, 0, 0))
+				player.global_position = tgt.global_position + (player.global_position - tgt.global_position).normalized() * 1.5 + Vector3(0, 0.3, 0)
+		elif T.kind == "robbery" and frames == 200:
+			if pv != null:
+				finish_exit(pv, pv.global_position + Vector3(2.5, 0, 0))
+			player.global_position = T.pos + Vector3(0, 0.5, 16)
+		elif T.kind == "robbery" and frames > 200 and frames % 60 == 0:
+			var al: Array = T.thugs.filter(func(t): return is_instance_valid(t) and not t.down)
+			print("JOB rob hp=", T.thugs.map(func(t): return int(t.hp) if is_instance_valid(t) else -1), " ally hp=", T.nodes.filter(func(n): return is_instance_valid(n) and n is Cop and n.has_meta("ally")).map(func(n): return [int(n.hp), n.target != null, n.global_position.distance_to(T.pos)]))
+			print("JOB robbery thugs=", al.size(), " allies=", T.nodes.filter(func(n): return is_instance_valid(n) and n is Cop and n.has_meta("ally") and not n.down).size())
+			if frames >= 420:
+				for t in al:
+					t.damage(500.0, Vector3.FORWARD, false)
+		elif T.kind == "animal" and frames == 120:
+			finish_exit(pv, pv.global_position + Vector3(2.5, 0, 0))
+		elif T.kind == "animal" and frames > 125:
+			player.global_position = T.pos + Vector3(1.2, 0.3, 0)
+			hud.act_held = shop_action == "job_hold"
+			cam_yaw = 0.0
+			cam_pitch = 0.5
+		elif T.kind in ["injured", "accident"]:
+			if T.get("deliver", false):
+				if pv == null:
+					finish_enter(J.veh)
+				elif frames % 20 == 10:
+					pv.global_position = T.pos + Vector3(0, 0.8, 0)
+					pv.linear_velocity = Vector3.ZERO
+			elif frames > 120 and frames % 10 == 0:
+				var vv = null
+				for q in T.victims:
+					if not q.loaded and is_instance_valid(q.node):
+						vv = q
+						break
+				if vv != null:
+					if pv != null:
+						pv.global_position = vv.node.global_position + Vector3(6, 0.8, 0)
+						pv.linear_velocity = Vector3.ZERO
+						finish_exit(pv, pv.global_position + Vector3(-2.5, 0, 0))
+					player.global_position = vv.node.global_position + Vector3(1.3, 0.3, 0)
+			hud.act_held = shop_action == "job_hold"
+		elif T.kind == "suicide":
+			if frames == 120:
+				finish_exit(pv, pv.global_position + Vector3(2.5, 0, 0))
+			if frames == 130 and OS.get_environment("LATE") == "":
+				player.global_position = T.npc.global_position + (T.roof.top - T.npc.global_position).normalized() * 2.0 + Vector3(0, 0.4, 0)
+			if frames == 140:
+				print("JOB suicide npc=", T.npc.global_position, " top=", T.roof.top, " act=", shop_action)
+			if frames > 140 and shop_action == "job_talk":
+				if T.state == "edge" or absf(float(T.pw) - float(T.zc)) < 0.04:
+					_shop_action()
+			if OS.get_environment("LATE") != "" and frames == 130:
+				T.limit = float(T.t) + 1.0
+			cam_yaw = atan2(player.global_position.x - T.roof.top.x, player.global_position.z - T.roof.top.z)
+		elif T.kind == "drowning":
+			var p2 = T.get("npc")
+			if p2 != null and is_instance_valid(p2) and pv != null:
+				pv.global_position = p2.global_position + Vector3(4, 9, 0)
+				pv.linear_velocity = Vector3.ZERO
+				cam_yaw = PI * 0.5
+			elif T.get("deliver", false) and pv != null and frames % 20 == 0:
+				pv.global_position = T.pos + Vector3(0, 1.5, 0)
+				pv.linear_velocity = Vector3.ZERO
 	if v == "minis":
 		# Lote 35: MG=gym|bowl|pen|penk|arcade|race|fish|boat   (ERR= erro no toque)
 		var mg := OS.get_environment("MG")
@@ -7202,6 +7367,8 @@ func reset_world() -> void:
 		incidents.clear()
 	if minis:
 		minis.reset()
+	if jobs:
+		jobs.reset()
 	if places:
 		places.reset()
 		if vila:

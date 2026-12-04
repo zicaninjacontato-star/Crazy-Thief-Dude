@@ -123,6 +123,7 @@ var aim := false
 var jump_held := false
 var breath := -1.0
 var swim_mode := false
+var act_held := false        # botão de ação segurado (serviços: socorrer/resgatar)
 var enter_held := false      # botão do carro ainda pressionado (segurar = roubar o ônibus)
 var passenger := false       # passageiro (Uber/ônibus): sem acelerar/ré
 var can_enter := false       # há veículo perto (mostra o botão do carro)
@@ -436,6 +437,7 @@ func _press(k: String, on: bool) -> void:
 		"weapon":
 			if on: weapon_pressed.emit()
 		"shop":
+			act_held = on
 			if on: shop_pressed.emit()
 		"rise": rise_held = on
 		"cam":
