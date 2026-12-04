@@ -368,6 +368,8 @@ func explode() -> void:
 	destroyed.emit(self)
 
 var _inited := false
+var _fdt := 0.0
+var _fk := 0
 func _physics_process(dt: float) -> void:
 	if not _inited:
 		_inited = true
@@ -379,6 +381,38 @@ func _physics_process(dt: float) -> void:
 		_rot_tail.rotate_x(dt * (40.0 if engine_on else 0.0))
 	if _prop:
 		_prop.rotate_z(dt * (30.0 * clampf(v / 10.0 + (0.4 if engine_on else 0.0), 0.0, 1.5)))
+	# otimização (Lote 36): barco de patrulha com piloto NPC longe do jogador anda "no trilho"
+	# (sem move_and_slide, 1 a cada 4 passos com o tempo somado; não há onde bater no mar aberto)
+	if kind == "boat" and driver == null and npc_drv != null and not ai_path.is_empty() and not dead and not sinking and not has_meta("race_thr"):
+		_far_chk -= dt
+		if _far_chk <= 0.0:
+			_far_chk = 0.5
+			var pl2 = world2.main.player if world2 and world2.main else null
+			_far = pl2 != null and global_position.distance_squared_to(pl2.global_position) > 200.0 * 200.0
+		if _far:
+			_fdt += dt
+			_fk += 1
+			if _fk % 4 != 0:
+				return
+			var fd := _fdt
+			_fdt = 0.0
+			var tp: Vector3 = ai_path[ai_i]
+			var to := tp - global_position
+			to.y = 0
+			if to.length() < 25.0:
+				ai_i = (ai_i + 1) % ai_path.size()
+			steer_in = clampf(wrapf(atan2(to.x, to.z) - yaw, -PI, PI) * 1.5, -1.0, 1.0)
+			throttle = 0.6
+			engine_on = true
+			var vmax2 := 30.0 if subkind == "jetski" else (10.0 if subkind == "ship" else 26.0)
+			v = clampf(v + throttle * (14.0 if subkind == "jetski" else (2.5 if subkind == "ship" else 11.0)) * fd - v * 0.35 * fd * (0.3 if subkind == "ship" else 1.0), -6.0, vmax2)
+			yaw += steer_in * (1.6 if subkind == "jetski" else (0.18 if subkind == "ship" else 1.1)) * clampf(absf(v) / 5.0, 0.0, 1.0) * fd
+			var fwd2 := Vector3(sin(yaw), 0, cos(yaw))
+			velocity = fwd2 * v
+			linear_velocity = velocity
+			global_position = Vector3(global_position.x, WATER_Y - (0.55 if subkind != "ship" else 3.2), global_position.z) + fwd2 * v * fd
+			rotation = Vector3(0, yaw, 0)
+			return
 	# otimização: veículo parado, sem piloto e longe do jogador não roda física
 	if not dead and driver == null and ai_mode == "" and (npc_drv == null or ai_path.is_empty()) and not sinking and not _fall and absf(v) < 0.05 and velocity.length_squared() < 0.01 and absf(throttle) < 0.01:
 		_far_chk -= dt

@@ -662,16 +662,24 @@ func _arr_sk(st: SurfaceTool, arr: Array, xf: Transform3D, bone: String, col: Co
 		st.add_vertex(xf * vs[i])
 
 ## copia a pose dos 11 ossos (Node3D) para o Skeleton3D; no ragdoll, a pose vem dos corpos rígidos
+var _far_chk_t := 0.0
+var _hid_now := false
 func _process(_dt: float) -> void:
 	if _skel == null or not is_instance_valid(_skel):
 		set_process(false)
 		return
 	if not ragdolled:
 		if _lod_d > 0.0:
-			var cam := get_viewport().get_camera_3d()
-			if cam:
-				_far_now = global_position.distance_squared_to(cam.global_position) > (_lod_d + 2.0) * (_lod_d + 2.0)
-		if _far_now:
+			# (Lote 36) distância checada 8×/s (antes todo quadro); longe ou escondido não copia os ossos
+			_far_chk_t -= _dt
+			if _far_chk_t <= 0.0:
+				_far_chk_t = 0.125
+				var cam := get_viewport().get_camera_3d()
+				if cam:
+					var fd: float = _lod_d + 2.0
+					_far_now = global_position.distance_squared_to(cam.global_position) > fd * fd
+					_hid_now = not is_visible_in_tree()
+		if _far_now or _hid_now:
 			return          # longe: só o boneco simples aparece (o esqueleto não precisa ser atualizado)
 		for n in SK_ORDER:
 			var b: Node3D = bones[n]

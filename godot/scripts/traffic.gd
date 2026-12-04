@@ -249,11 +249,19 @@ func _poles_tick(dt: float) -> void:
 			vs.append(c)
 	if vs.is_empty():
 		return
+	var inv: Array = []
+	for c in vs:
+		inv.append(c.global_transform.affine_inverse())
 	for pl in _poles:
 		if not pl.alive:
 			continue
-		for c in vs:
-			var lp: Vector3 = c.global_transform.affine_inverse() * pl.p
+		for ci in vs.size():
+			var c = vs[ci]
+			var dx: float = pl.p.x - c.global_position.x
+			var dz: float = pl.p.z - c.global_position.z
+			if dx * dx + dz * dz > 100.0:
+				continue          # (Lote 36) longe: nem calcula a posição local
+			var lp: Vector3 = inv[ci] * pl.p
 			var hs: Vector3 = c.body_size * 0.5
 			if lp.y > 1.2 or lp.y < -4.0:
 				continue          # poste lá em cima (carro no túnel) ou embaixo (via expressa)
@@ -447,7 +455,9 @@ func _near(g: Dictionary, pos: Vector3) -> Array:
 
 func _physics_process(dt: float) -> void:
 	clock += dt
-	_grid_build()
+	# (Lote 36) grade refeita a cada 2 passos (os motoristas decidem a cada 2 passos ou mais)
+	if _tick % 2 == 0 or _g_cars.is_empty():
+		_grid_build()
 	_update_lamps()
 	_poles_tick(dt)
 	for d in drifting.duplicate():
@@ -708,6 +718,8 @@ func _ahead_limit(c, pos: Vector3, no_cars := false, ign = null) -> float:
 			last_block = o
 			lim = minf(lim, maxf(0.0, fwd - c.body_size.z * 0.5 - o.body_size.z * 0.5 - 2.5) * 0.8)
 	for p in _near(_g_bodies, pos):
+		if not is_instance_valid(p):
+			continue
 		var rel2: Vector3 = p.global_position - pos
 		var fwd2 := rel2.dot(f)
 		if fwd2 < 0.5 or fwd2 > 12.0:

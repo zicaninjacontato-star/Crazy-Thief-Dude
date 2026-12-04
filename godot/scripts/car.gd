@@ -307,6 +307,175 @@ func _make_lod() -> void:
 			if n is MeshInstance3D:
 				n.visibility_range_end = d
 
+## ---------------------------------------------------------------------------------------------
+## LOD intermediário (Lote 36): de MID_D até o LOD de caixas, as peças da carroceria (≈21 malhas =
+## ≈21 draw calls) são desenhadas por UMA malha com uma superfície por material (≈6 draw calls),
+## montada com as mesmas malhas/materiais/posições = visual idêntico. As peças originais continuam
+## na cena (física, dano, portas, oficina…) e só saem da câmera pela camada MID_LAYER (a sombra
+## continua vindo delas). A cada 0,25 s uma assinatura (malha, material, visível, posição local de
+## cada peça) é conferida; mudou (porta, amassado, pintura, sangue, tiro, vidro) = malha refeita.
+const MID_LAYER := 1 << 19
+const MID_D := 11.0
+static var _mid_cache := {}          # assinatura -> ArrayMesh (carros iguais dividem a malha)
+static var _mid_budget_f := -1
+static var _mid_budget := 0
+var _mid: MeshInstance3D
+var _mid_on := false
+var _mid_sig := 0
+var _mid_chk := randf() * 0.25
+var _mid_parts: Array = []
+
+static var mid_disabled := false
+func _mid_ok() -> bool:
+	if mid_disabled:
+		_mid_off()
+		return false
+	return model_root != null and kind != "moto" and kind != "bus" and is_inside_tree()
+
+func _mid_local(n: Node3D) -> Transform3D:
+	var xf := n.transform
+	var p := n.get_parent()
+	while p != null and p != model_root:
+		if p is Node3D:
+			xf = (p as Node3D).transform * xf
+		p = p.get_parent()
+	return xf
+
+func _mid_collect() -> Array:
+	var out: Array = []
+	for mi in model_root.find_children("*", "MeshInstance3D", true, false):
+		if mi == lod_proxy or mi == _mid or mi in _lights or mi.mesh == null:
+			continue
+		# motorista/ocupante (humanoide) fica de fora
+		var q: Node = mi.get_parent()
+		var skip := false
+		while q != null and q != model_root:
+			if q.has_method("set_far") or q is Skeleton3D:
+				skip = true
+				break
+			q = q.get_parent()
+		if skip:
+			continue
+		out.append(mi)
+	return out
+
+func _mid_signature(parts: Array) -> int:
+	var a: Array = []
+	for mi in parts:
+		var vis: bool = mi.is_visible_in_tree()
+		a.append(vis)
+		if not vis:
+			continue
+		a.append(mi.mesh.get_rid())
+		a.append(mi.material_override.get_rid() if mi.material_override else RID())
+		var xf := _mid_local(mi)
+		a.append(xf.origin.snapped(Vector3.ONE * 0.001))
+		a.append(xf.basis.x.snapped(Vector3.ONE * 0.001))
+		a.append(xf.basis.y.snapped(Vector3.ONE * 0.001))
+		a.append(xf.basis.z.snapped(Vector3.ONE * 0.001))
+	return hash(a)
+
+func _mid_build(parts: Array, sig: int) -> void:
+	var am: ArrayMesh = _mid_cache.get(sig)
+	if am == null:
+		var sts := {}
+		var mats := []
+		for mi in parts:
+			if not mi.is_visible_in_tree():
+				continue
+			var xf := _mid_local(mi)
+			for si in mi.mesh.get_surface_count():
+				var m: Material = mi.material_override
+				if m == null:
+					m = mi.get_surface_override_material(si)
+				if m == null:
+					m = mi.mesh.surface_get_material(si)
+				# mesma superfície só com mesmo material E mesmo formato de vértice (misturar peça com e sem
+				# cor/tangente/UV estragava as normais: para-choque branco, traseira escura)
+				var fm: int = mi.mesh.surface_get_format(si) & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
+				# com e sem índice também não podem se misturar (o SurfaceTool perde os triângulos sem índice)
+				var ix: bool = (mi.mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_INDEX) != 0
+				var key := [m, fm, ix]
+				if not sts.has(key):
+					var st := SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					sts[key] = st
+					mats.append(key)
+				sts[key].append_from(mi.mesh, si, xf)
+		am = ArrayMesh.new()
+		if OS.get_environment("MIDORD") == "1":
+			mats.reverse()
+		for key2 in mats:
+			var st2: SurfaceTool = sts[key2]
+			st2.commit(am)
+			am.surface_set_material(am.get_surface_count() - 1, key2[0])
+		if _mid_cache.size() > 96:
+			_mid_cache.clear()
+		_mid_cache[sig] = am
+	if _mid == null or not is_instance_valid(_mid):
+		_mid = MeshInstance3D.new()
+		_mid.name = "mid"
+		_mid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		model_root.add_child(_mid)
+	_mid.mesh = am
+	_mid.visibility_range_end = M.lod_vehicle()
+	_mid.visibility_range_end_margin = 4.0
+	_mid_sig = sig
+
+func _mid_set_layers(parts: Array, hide: bool) -> void:
+	for mi in parts:
+		if is_instance_valid(mi):
+			mi.layers = MID_LAYER if hide else 1
+
+func _mid_off() -> void:
+	if _mid_on:
+		_mid_on = false
+		_mid_set_layers(_mid_parts, false)
+		if _mid and is_instance_valid(_mid):
+			_mid.visible = false
+
+func _mid_tick(dt: float) -> void:
+	_mid_chk -= dt
+	if _mid_chk > 0.0:
+		return
+	_mid_chk = 0.25
+	if not _mid_ok():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var d: float = cam.global_position.distance_to(model_root.global_position)
+	var lod_d: float = M.lod_vehicle()
+	if d > lod_d + 8.0:
+		return                        # longe: só as caixas do LOD aparecem; deixa como está
+	var want: bool = d > (MID_D if _mid_on else MID_D + 1.5)
+	if not want:
+		_mid_off()
+		return
+	# orçamento: no máximo 2 malhas montadas por quadro (no resto, fica com o modelo completo)
+	var f := Engine.get_physics_frames()
+	if f != _mid_budget_f:
+		_mid_budget_f = f
+		_mid_budget = 2
+	var parts := _mid_collect()
+	if parts.size() < 8:
+		_mid_off()
+		return
+	var sig := _mid_signature(parts)
+	if not _mid_on or sig != _mid_sig or parts.size() != _mid_parts.size():
+		if sig != _mid_sig and not _mid_cache.has(sig):
+			if _mid_budget <= 0:
+				_mid_off()
+				_mid_chk = 0.05
+				return
+			_mid_budget -= 1
+		_mid_set_layers(_mid_parts, false)
+		_mid_build(parts, sig)
+		_mid_parts = parts
+	_mid_set_layers(_mid_parts, true)
+	_mid.visible = true
+	_mid_on = true
+
 func make_police() -> void:
 	police = true
 	_light_bar()
@@ -862,26 +1031,33 @@ func forward_speed() -> float:
 	return linear_velocity.dot(global_transform.basis.z)
 
 var _idle_chk := 0.0
+var _mainn: Node = null
 var hold_far := false       # OTIMIZAÇÃO: trânsito longe e fora da vista fica congelado (sem física) até chegar perto
 func _physics_process(dt: float) -> void:
 	_t += dt
-	if hold_far and (dead or hp < 100.0 or get_tree().current_scene.player.vehicle == self):
-		hold_far = false
-		freeze = false
+	if _mainn == null:
+		_mainn = get_tree().current_scene
 	if hold_far:
-		if not freeze:
-			freeze = true
-		return
+		if dead or hp < 100.0 or (_mainn.player != null and _mainn.player.vehicle == self):
+			hold_far = false
+			freeze = false
+		else:
+			if not freeze:
+				freeze = true
+			return
 	if police:
 		for k in _lights.size():
 			_lights[k].visible = (siren_on or beacon) and int(_t * 6.0 + k) % 2 == 0
+	_mid_tick(dt)
 	# otimização: carro parado longe do jogador "dorme" (sem física) até alguém mexer nele
 	if freeze and (absf(throttle) > 0.01 or driver != null):
 		freeze = false
 	_idle_chk -= dt
+	if freeze and _idle_chk > 0.0:
+		return          # (Lote 36) dormindo: nada a fazer até a próxima checagem de distância
 	if _idle_chk <= 0.0:
 		_idle_chk = 0.5
-		var pl = get_tree().current_scene.get("player")
+		var pl = _mainn.get("player")
 		var far: bool = pl != null and global_position.distance_squared_to(pl.global_position) > 35.0 * 35.0
 		if freeze and not far:
 			freeze = false

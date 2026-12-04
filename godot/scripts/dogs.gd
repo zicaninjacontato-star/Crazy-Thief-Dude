@@ -157,6 +157,7 @@ func _free_leash(d: Dictionary) -> void:
 					d.loop = lp
 					d.idx = i
 
+var _fr := 0
 func _process(dt: float) -> void:
 	if dogs.is_empty() or main == null or get_tree().paused:
 		return
@@ -165,6 +166,8 @@ func _process(dt: float) -> void:
 	var pl: Node3D = main.player
 	var pp: Vector3 = pl.global_position if pl else Vector3(1e6, 0, 0)
 	var on_foot: bool = pl != null and pl.vehicle == null
+	var dt0 := dt
+	_fr += 1
 	for i in range(dogs.size() - 1, -1, -1):
 		var d: Dictionary = dogs[i]
 		if not is_instance_valid(d.n):
@@ -172,6 +175,14 @@ func _process(dt: float) -> void:
 				d.leash.queue_free()
 			dogs.remove_at(i)
 			continue
+		# (Lote 36) cachorro longe e invisível (>70 m) atualiza 1 quadro em 4 com o tempo somado
+		dt = dt0
+		if d.get("far", false) and not (d.flee > 0.0):
+			d.acc = d.get("acc", 0.0) + dt0
+			if (_fr + i) % 4 != 0:
+				continue
+			dt = d.acc
+			d.acc = 0.0
 		var n: Node3D = d.n
 		var p := n.global_position
 		var dc := p.distance_to(cp)
