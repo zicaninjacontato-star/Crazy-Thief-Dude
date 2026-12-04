@@ -103,6 +103,9 @@ func _rebuild_body(first := false) -> void:
 			body.build(Color(0.55, 0.57, 0.6), Color(0.06, 0.06, 0.07), skin, Color(0.05, 0.04, 0.03), {"hat": 1, "hat_c": Color(0.06, 0.06, 0.07), "glasses": rng.randf() < 0.4})
 			if first:
 				hp = 150.0
+		"rural":
+			# polícia da vila (roça): camisa cáqui, calça marrom, boné marrom, colete
+			body.build(Color(0.72, 0.62, 0.42), Color(0.32, 0.24, 0.15), skin, Color(0.12, 0.08, 0.05), {"hat": 1, "hat_c": Color(0.35, 0.26, 0.15), "jacket": Color(0.25, 0.22, 0.16), "jk": 1, "shoes": 1, "shoe_c": Color(0.2, 0.13, 0.07)})
 		"thug":
 			body.build(Color(0.15, 0.15, 0.15), Color(0.1, 0.1, 0.32), skin, Color(0.05, 0.04, 0.03), {"hat": 1, "hat_c": Color(0.7, 0.1, 0.1), "jacket": Color(0.6, 0.05, 0.05)})
 			if first:
@@ -208,7 +211,7 @@ func _get_up() -> void:
 			down = true
 			died.emit(self)
 			_drop_weapon()
-			if kind in ["cop", "swat", "heavy"]:
+			if kind in ["cop", "swat", "heavy", "rural"]:
 				var mk = get_tree().current_scene
 				if mk.get("cop_kills") != null and mk.wanted > 0:
 					mk.cop_kills += 1
@@ -234,7 +237,7 @@ func _die(imp: Vector3, src, gore: bool) -> void:
 	body.ragdoll(imp, src, gore)
 	died.emit(self)
 	_drop_weapon()
-	if kind in ["cop", "swat", "heavy"]:
+	if kind in ["cop", "swat", "heavy", "rural"]:
 		var mn = get_tree().current_scene
 		if mn.get("cop_kills") != null and mn.wanted > 0:
 			mn.cop_kills += 1

@@ -1101,7 +1101,11 @@ func request_respawn() -> void:
 	main.ui.loading(true, "Indo para o hospital...")
 	await main.get_tree().process_frame
 	await main.get_tree().process_frame
-	_respawn(main.city.hospital_pos, "Você acordou no hospital (-$100)")
+	var vl = main.city.village
+	if vl.has("clinic") and preload("res://scripts/village.gd").in_village(main.player.global_position):
+		_respawn(vl.clinic.pos, "Você acordou no Posto de Saúde da Vila (-$100)")
+	else:
+		_respawn(main.city.hospital_pos, "Você acordou no hospital (-$100)")
 	await main.get_tree().process_frame
 	main.ui.loading(false)
 	_respawning = false

@@ -21,12 +21,12 @@ var _t := 0.0
 func setup(m: Node3D) -> void:
 	main = m
 	var cy = main.city
-	var lh := Vector3(W2.ISLAND.end.x - 14.0, 0.0, W2.ISLAND.position.y + 14.0)
+	var lh: Vector3 = preload("res://scripts/village.gd").lighthouse_pos()
 	var bc: Vector2 = W2.BASE.get_center()
 	var look := Vector3(-165, cy.hill_h(-165, 385), 385)
 	var R := []
 	R.append(["mirante", "Serra · no alto", look + Vector3(3.0, 1.2, 3.0), 3.0])
-	R.append(["farol", "Ilha do sul", lh + Vector3(4.0, 0.0, 4.0), 3.0])
+	R.append(["farol", "Vila do Farol · lá em cima", lh + Vector3(-3.9, 24.5, 0.0), 1.0])
 	if not cy.hospital.is_empty():
 		R.append(["heli_hosp", "Bem alto, onde pousa o resgate", cy.hospital.heli + Vector3(2.5, 0.9, 0.0), -1.0])
 	if not cy.station.is_empty():

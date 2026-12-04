@@ -2942,6 +2942,9 @@ func _safehouse(cx: float, cz: float, inner: float, downtown: float) -> void:
 ## Ilha ao sul: estrada de terra, morro, casas de praia e o farol.
 var extra_roads: Array = []      # [a, b, largura, cor] para o minimapa/mapa
 var hills: Array = []            # [centro (x,z), raio, altura]
+const VILLAGE := preload("res://scripts/village.gd")
+var village := {}                # Lote 34: vila do farol (clinic, police, lh)
+var village_loops: Array = []    # índices em walk_loops das calçadas da vila
 
 func hill_h(x: float, z: float) -> float:
 	var h := 0.0
@@ -3086,19 +3089,11 @@ func _districts() -> void:
 				_box(Vector3(20.0, 0.05, 20.0), lc2 + Vector3(0, 0.07, 0), M.grass(), false)
 				_house(Transform3D(Basis(Vector3.UP, PI if sg > 0.0 else 0.0), lc2), 20.0, rng.randf() < 0.2)
 		xx2 += 24.0
-	# ---- PONTE para a ilha
-	_bridge(Vector3(210, 0, -414), Vector3(210, 0, -516), 3.2)
-	# ---- ILHA: estrada de terra, morro, casas de praia
-	var isl: Rect2 = W2.ISLAND
-	hills.append([Vector2(isl.position.x + 70.0, isl.position.y + 60.0), 45.0, 16.0])
-	_hill_mesh(hills[-1][0], 45.0)
-	_road(Vector3(210, 0, -516), Vector3(210, 0, -560), 7.0, true)
-	_road(Vector3(210, 0, -560), Vector3(isl.end.x - 14.0, 0, isl.position.y + 24.0), 6.0, true)
-	_road(Vector3(210, 0, -560), Vector3(isl.position.x + 20.0, 0, -540.0), 6.0, true)
-	# estrada da ilha do sul até a praia leste dela (as ilhotas ficam só pelo mar)
-	_road(Vector3(210, 0, -530), Vector3(isl.end.x - 8.0, 0, -530), 8.0)
+	# ---- PONTE para a ilha (Lote 34: ponte velha de vila, sem o concreto branco)
+	_bridge(Vector3(210, 0, -414), Vector3(210, 0, -516), 3.2, true)
+	# ---- ILHA: VILA DO FAROL (village.gd). As 3 casas antigas continuam com os mesmos sorteios.
 	for k in 3:
-		var hc := Vector3(isl.position.x + 30.0 + k * 22.0, 0.0, -512.0)
+		var hc := Vector3(140.0 + k * 22.0, 0.0, -512.0)
 		if k == 2:
 			# casa de praia à venda (mesmos 4 sorteios da casa comum)
 			for q in 4:
@@ -3106,6 +3101,8 @@ func _districts() -> void:
 			_beach_house(Transform3D(Basis(Vector3.UP, PI), hc))
 		else:
 			_house(Transform3D(Basis(Vector3.UP, PI), hc), 18.0, k == 1)
+	_road(Vector3(210, 0, -530), Vector3(W2.ISLAND.end.x - 8.0, 0, -530), 8.0)
+	village = VILLAGE.new().build(self)
 
 ## SERRA (noroeste): trilhas (faixa de terra pintada sobre o relevo, sem caixas), um riacho que nasce
 ## num laguinho e desce até o mar ao norte (a leste da base do exército), com margens de terra e água
@@ -3650,7 +3647,10 @@ func _viaduct(x0: float, x1: float, z: float, h: float) -> void:
 	extra_roads.append([Vector3(x0 - 60.0, 0, z), Vector3(x1 + 60.0, 0, z), 10.0, Color(0.5, 0.5, 0.52)])
 
 ## ponte sobre o mar: rampas nas duas pontas, tabuleiro, pilares até o fundo, guarda-corpo e arco
-func _bridge(a: Vector3, b: Vector3, h: float) -> void:
+func _bridge(a: Vector3, b: Vector3, h: float, rustic := false) -> void:
+	if rustic:
+		_bridge_old(a, b, h)
+		return
 	var conc := M.concrete(Color(0.7, 0.7, 0.68))
 	var steel := M.plain(Color(0.75, 0.2, 0.15), 0.5, 0.6)
 	var w := 10.0
@@ -3681,4 +3681,63 @@ func _bridge(a: Vector3, b: Vector3, h: float) -> void:
 			if k % 2 == 1:
 				_box(Vector3(0.12, sin(t1 * PI) * 9.0, 0.12), Vector3(q1.x, h + sin(t1 * PI) * 4.5, q1.z), steel, false)
 	extra_roads.append([a, b, w, Color(0.6, 0.6, 0.6)])
+	bridges.append([a, b, h])
+
+## ponte da vila (Lote 34): tabuleiro de asfalto gasto com remendos, guarda-corpo de madeira e
+## treliça de ferro enferrujado, pilares de pedra escura (antes: concreto quase branco)
+func _bridge_old(a: Vector3, b: Vector3, h: float) -> void:
+	var deck := M.asphalt()
+	var side_m := M.concrete(Color(0.34, 0.33, 0.31))
+	var rust := M.plain(Color(0.42, 0.2, 0.12), 0.75, 0.3)
+	var wood := M.wood()
+	var stone := M.rock(Color(0.33, 0.31, 0.29))
+	var w := 10.0
+	var u := (b - a).normalized()
+	var r0 := a + u * 22.0
+	var r1 := b - u * 22.0
+	var perp := Vector3(u.z, 0, -u.x)
+	for seg in [[a, r0, 0.1, h], [r0, r1, h, h], [r1, b, h, 0.1]]:
+		var p0: Vector3 = seg[0] + Vector3(0, seg[2], 0)
+		var p1: Vector3 = seg[1] + Vector3(0, seg[3], 0)
+		var dir := p1 - p0
+		var xf := Transform3D(Basis.looking_at(-dir.normalized(), Vector3.UP), (p0 + p1) * 0.5 + Vector3(0, -0.3, 0))
+		_boxr(Vector3(w, 0.6, dir.length()), xf, deck, true)
+		_boxr(Vector3(w + 0.4, 0.5, dir.length()), xf * Transform3D(Basis(), Vector3(0, -0.5, 0)), side_m, false)
+		# meio-fio e guarda-corpo de madeira (tábuas + postes)
+		for sx in [-1.0, 1.0]:
+			_boxr(Vector3(0.5, 0.35, dir.length()), xf * Transform3D(Basis(), Vector3(sx * (w * 0.5 - 0.25), 0.45, 0)), side_m, true)
+			_boxr(Vector3(0.12, 0.15, dir.length()), xf * Transform3D(Basis(), Vector3(sx * (w * 0.5 - 0.2), 1.35, 0)), wood, false)
+			_boxr(Vector3(0.1, 0.12, dir.length()), xf * Transform3D(Basis(), Vector3(sx * (w * 0.5 - 0.2), 0.95, 0)), wood, false)
+			_col_box(Vector3(0.2, 1.3, dir.length()), xf * Transform3D(Basis(), Vector3(sx * (w * 0.5 - 0.2), 0.95, 0)))
+			var n := int(dir.length() / 2.5)
+			for k in n + 1:
+				var t := -dir.length() * 0.5 + k * dir.length() / maxf(1.0, n)
+				_boxr(Vector3(0.18, 1.1, 0.18), xf * Transform3D(Basis(), Vector3(sx * (w * 0.5 - 0.2), 0.85, t)), wood, false)
+	# remendos no asfalto
+	for k in 10:
+		var p := a.lerp(b, 0.25 + 0.5 * k / 10.0) + perp * ((k % 3) - 1) * 2.2
+		_boxr(Vector3(1.2, 0.02, 0.9), Transform3D(Basis(Vector3.UP, k * 0.7), Vector3(p.x, h + 0.02, p.z)), M.plain(Color(0.26, 0.25, 0.23), 0.95), false)
+	# pilares de pedra e treliça de ferro enferrujado dos dois lados
+	for k in 4:
+		var p := r0.lerp(r1, (k + 0.5) / 4.0)
+		_box(Vector3(2.6, h + 12.0, 2.6), Vector3(p.x, (h - 12.0) * 0.5 - 0.6, p.z), stone, true)
+	var L := r0.distance_to(r1)
+	var nseg := int(L / 6.0)
+	for sx in [-1.0, 1.0]:
+		var off: Vector3 = perp * sx * (w * 0.5 + 0.25)
+		var top0 := r0 + off + Vector3(0, h + 3.2, 0)
+		var top1 := r1 + off + Vector3(0, h + 3.2, 0)
+		var dd := top1 - top0
+		_boxr(Vector3(0.3, 0.3, dd.length()), Transform3D(Basis.looking_at(-dd.normalized(), Vector3.UP), (top0 + top1) * 0.5), rust, false)
+		for k in nseg + 1:
+			var q := r0.lerp(r1, float(k) / nseg) + off
+			_box(Vector3(0.25, 3.2, 0.25), q + Vector3(0, h + 1.6, 0), rust, false)
+			if k < nseg:
+				var q2 := r0.lerp(r1, float(k + 1) / nseg) + off
+				var d0 := (q2 + Vector3(0, h + 3.2, 0)) - (q + Vector3(0, h + 0.2, 0))
+				_boxr(Vector3(0.14, 0.14, d0.length()), Transform3D(Basis.looking_at(-d0.normalized(), Vector3.UP), q + Vector3(0, h + 0.2, 0) + d0 * 0.5), rust, false)
+	# placa na entrada
+	_sign("VILA DO FAROL", b - u * 3.0 + perp * 6.5 + Vector3(0, 2.6, 0), atan2(u.x, u.z) + PI, Color(1, 0.95, 0.8), 52)
+	_box(Vector3(0.15, 2.4, 0.15), b - u * 3.0 + perp * 6.5 + Vector3(0, 1.2, 0), wood, false)
+	extra_roads.append([a, b, w, Color(0.3, 0.3, 0.3)])
 	bridges.append([a, b, h])

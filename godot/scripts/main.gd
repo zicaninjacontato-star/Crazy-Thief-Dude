@@ -36,6 +36,7 @@ const Missions := preload("res://scripts/missions.gd")
 const VehAnim := preload("res://scripts/vehanim.gd")
 const Traffic := preload("res://scripts/traffic.gd")
 const Sea := preload("res://scripts/sea.gd")
+const VILLAGE := preload("res://scripts/village.gd")
 
 var city: Node3D
 var player: CharacterBody3D
@@ -79,6 +80,7 @@ var my_car_mods: Dictionary = {}
 var uber_pts := 0                   # pontos de Uber (avaliações)   # peças do carro inicial (garagem de casa)
 var owned_cars: Array = []   # [{kind, color}] comprados na concessionária
 var shop_near := ""
+var tune_shop := {}      # oficina mais perto (a da cidade ou a do Beto, na vila)
 var autosave_t := 0.0
 var tod := 10.0          # hora do dia (0-24)
 var quality := 1
@@ -270,6 +272,7 @@ var estate = null      # imóveis e negócios (Lote 28)
 var club_sys = null    # boate (Lote 28b)
 var collect = null     # coleções (Lote 28b)
 var places = null      # posto, academia, quadra e trem (Lote 29b)
+var vila = null        # Vila do Farol: luz do farol e fantasma das 03:33 (Lote 34)
 var fire = null        # molotov, gente e carros pegando fogo (Lote 32)
 const PLACE_ACTS := ["gym", "bb_start", "bb_shoot", "elev_up", "elev_down", "elev_call", "rail_on", "rail_off"]
 
@@ -281,7 +284,10 @@ func call_service(kind: String) -> void:
 	var path: PackedVector3Array = PackedVector3Array()
 	# polícia sai da delegacia (ou de longe, fora da vista); ambulância sai do hospital
 	var origin: Vector3 = police.dispatch_point(pp)[0]
-	if kind == "ambulance" and not city.hospital.is_empty() and city.hospital.get("ambulances", []).size() > 0:
+	var vila: bool = city.village.has("clinic") and VILLAGE.in_village(pp)
+	if kind == "ambulance" and vila:
+		origin = city.village.clinic.amb[0]          # Posto de Saúde da vila
+	elif kind == "ambulance" and not city.hospital.is_empty() and city.hospital.get("ambulances", []).size() > 0:
 		origin = city.hospital.ambulances[0][0]
 	if not police.hidden_from_player(origin) and origin.distance_to(pp) < 60.0:
 		origin = police._spawn_point(pp, 90.0)[0]
@@ -292,8 +298,18 @@ func call_service(kind: String) -> void:
 		return
 	var dir: Vector3 = (path[1] - path[0]).normalized()
 	var car
-	if kind == "police":
+	if kind == "police" and vila:
+		car = _spawn_car(path[0] + Vector3(0, 0.8, 0), atan2(dir.x, dir.z), Color(0.86, 0.86, 0.8), false, "pickup")
+		car.make_police()
+		car.set_meta("rural", true)
+	elif kind == "police":
 		car = _spawn_car(path[0] + Vector3(0, 0.8, 0), atan2(dir.x, dir.z), Color(0.92, 0.92, 0.93), true, "")
+	elif vila:
+		# ambulância da vila: van velha bege com faixa verde
+		car = _spawn_car(path[0] + Vector3(0, 0.8, 0), atan2(dir.x, dir.z), Color(0.88, 0.86, 0.76), false, "van")
+		car._light_bar()
+		car.set_meta("medic_v", true)
+		VILLAGE.make_old(car, rng)
 	else:
 		car = _spawn_car(path[0] + Vector3(0, 0.8, 0), atan2(dir.x, dir.z), Color(0.97, 0.97, 0.97), false, "van")
 		car._light_bar()
@@ -467,7 +483,7 @@ func _visit_arrive(vs: Dictionary) -> void:
 		if vs.kind == "police":
 			cr = Cop.new()
 			add_child(cr)
-			cr.setup(rng.randi(), "cop")
+			cr.setup(rng.randi(), "rural" if car.has_meta("rural") else "cop")
 			cr.global_position = pos
 			var c0: Vector3 = vs.target
 			cr.patrol = [c0 + Vector3(4, 0, 0), c0 + Vector3(0, 0, 4), c0 + Vector3(-4, 0, 0), c0 + Vector3(0, 0, -4)]
@@ -477,6 +493,9 @@ func _visit_arrive(vs: Dictionary) -> void:
 			add_child(cr)
 			cr.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng)
 			cr._cols = [Color(0.95, 0.95, 0.95), Color(0.95, 0.95, 0.95), Color(0.78, 0.56, 0.38), Color(0.08, 0.06, 0.05)]
+			if car.has_meta("medic_v"):
+				cr._cols[0] = Color(0.9, 0.92, 0.88)       # agente de saúde: camisa clara, calça verde
+				cr._cols[1] = Color(0.2, 0.45, 0.3)
 			cr.body.queue_free()
 			cr._make_body()
 			cr.global_position = pos
@@ -880,6 +899,9 @@ func _spawn_extras() -> void:
 	places = preload("res://scripts/places.gd").new()
 	add_child(places)
 	places.setup(self)
+	vila = preload("res://scripts/vila.gd").new()
+	add_child(vila)
+	vila.setup(self)
 	fire = preload("res://scripts/fire.gd").new()
 	add_child(fire)
 	fire.setup(self)
@@ -1113,7 +1135,7 @@ func _shop_action() -> void:
 		"exit":
 			ui.cinematic(SHOP_NAMES.get(interior, ""), "saindo...", leave_interior)
 		"buy":
-			ui.show_shop(shop_near if interior == "" else interior)
+			ui.show_shop(shop_near.trim_prefix("v_") if interior == "" else interior)
 		"eat":
 			if money >= 12:
 				money -= 12
@@ -1567,9 +1589,12 @@ func _toggle_car() -> void:
 		return
 	var best = null
 	var bd := 2.4
+	var racing: bool = missions.active == "race"
 	for c in cars:
 		if not is_instance_valid(c) or c.get("dead") or police.is_unit_car(c):
 			continue
+		if racing and c != missions.job_car:
+			continue          # no racha só o seu carro (nada de roubar adversário/trânsito)
 		# distância até a caixa do veículo (ônibus é comprido)
 		var lp: Vector3 = c.global_transform.affine_inverse() * player.global_position
 		var hs: Vector3 = c.body_size * 0.5
@@ -2151,7 +2176,7 @@ const TUNING := preload("res://scripts/tuning.gd")
 var tune := {}
 func start_tuning() -> void:
 	var c = player.vehicle
-	var sh := shop_of("tuning")
+	var sh: Dictionary = tune_shop if not tune_shop.is_empty() else shop_of("tuning")
 	if c == null or sh.is_empty() or not tune.is_empty():
 		return
 	var y: float = c.global_position.y
@@ -2812,7 +2837,7 @@ func _process(dt: float) -> void:
 				var cp: Vector3 = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3
 				if Vector2(cp.x - player.global_position.x, cp.z - player.global_position.z).length() < 1.9:
 					shop_near = sh.type
-					match sh.type:
+					match sh.type.trim_prefix("v_"):
 						"food": shop_action = "eat"
 						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade", "molotov"] else "snack"
 						"tuning": shop_action = ""
@@ -2903,9 +2928,10 @@ func _process(dt: float) -> void:
 	# oficina: entrar com o carro na frente da loja
 	if player.vehicle != null and interior == "" and not combat.dead:
 		for sh in city.shops:
-			if sh.type == "tuning" and Vector2(sh.pos.x - player.global_position.x, sh.pos.z - player.global_position.z).length() < 7.0 and player.vehicle is VehicleBody3D:
+			if sh.type.trim_prefix("v_") == "tuning" and Vector2(sh.pos.x - player.global_position.x, sh.pos.z - player.global_position.z).length() < 7.0 and player.vehicle is VehicleBody3D:
 				shop_action = "tune"
 				shop_near = "tuning"
+				tune_shop = sh
 	hud.action_kind = shop_action
 	hud.weapon_kind = combat.weapon
 	hud.heli = player.vehicle != null and player.vehicle.kind == "heli"
@@ -2913,7 +2939,7 @@ func _process(dt: float) -> void:
 	var ce := false
 	if player.vehicle == null and interior == "" and not combat.dead:
 		for c in cars:
-			if is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(player.global_position) < maxf(c.body_size.z, c.body_size.x) * 0.5 + 3.0 and not police.is_unit_car(c):
+			if is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(player.global_position) < maxf(c.body_size.z, c.body_size.x) * 0.5 + 3.0 and not police.is_unit_car(c) and (missions.active != "race" or c == missions.job_car):
 				ce = true
 				break
 	hud.can_enter = ce
@@ -3001,7 +3027,7 @@ func _process(dt: float) -> void:
 		else:
 			hud.hint.text = estate.hint(shop_action, act_target)
 	elif shop_action in ["enter", "exit", "buy", "eat", "rob", "snack", "sleep", "tune"]:
-		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(shop_near, "") + " · toque em " + hud.shop_label
+		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(shop_near.trim_prefix("v_"), "") + (" (Vila do Farol)" if shop_near.begins_with("v_") else "") + " · toque em " + hud.shop_label
 	else:
 		hud.hint.text = ""
 	if shot != "":
@@ -4230,7 +4256,7 @@ func _test9(v: String) -> void:
 			cam_pitch = 0.1
 			tod = 23.0
 	if v == "coll" and OS.get_environment("PHOTO") != "":
-		var lh2: Vector3 = Vector3(world2.ISLAND.end.x - 14.0, 0.0, world2.ISLAND.position.y + 14.0)
+		var lh2: Vector3 = VILLAGE.lighthouse_pos()
 		if frames == 4:
 			god = true
 			player.global_position = lh2 + Vector3(-40, 0.5, 30)
@@ -4273,7 +4299,7 @@ func _test9(v: String) -> void:
 			if player.vehicle:
 				eject_player(Vector3.ZERO)
 		if frames == t0 + 95:
-			var lh: Vector3 = Vector3(world2.ISLAND.end.x - 14.0, 0.0, world2.ISLAND.position.y + 14.0)
+			var lh: Vector3 = VILLAGE.lighthouse_pos()
 			player.global_position = lh + Vector3(-40, 0.5, 30)
 			cine_cam = true
 			cam.global_position = lh + Vector3(-40, 2.0, 30)
@@ -5503,7 +5529,9 @@ func _test_views() -> void:
 		if frames == 50:
 			player.global_position = hg + Vector3(0.6, 0.3, outd * 8.0)
 	if v in ["tuning", "tuning2"]:
-		var sh := shop_of("tuning")
+		var sh := shop_of("v_tuning" if OS.get_environment("VTUNE") == "1" else "tuning")
+		if frames == 9 and OS.get_environment("VTUNE") == "1":
+			tune_shop = sh
 		if frames == 4:
 			var out: Vector3 = sh.pos - sh.center
 			out.y = 0
@@ -5768,7 +5796,25 @@ func _test_views() -> void:
 					rp.append(Vector2i(int(xy[0]), int(xy[1])))
 				missions.custom_route = ui._route_full(rp).map(func(q): return [q.x, q.y])
 				print("RACE custom=", missions.custom_route)
+			if OS.get_environment("RMOTO") != "":
+				var mc = _spawn_car(player.global_position + Vector3(3, 0.5, 0), 0.0, Color(0.2, 0.9, 0.3), false, "sportbike")
+				mc.unlocked = true
+				finish_enter(mc)
+				missions.rent_i = -1
 			missions._start("race")
+		if frames == int(OS.get_environment("RFALL")) and player.vehicle:
+			var vv: Vector3 = player.vehicle.linear_velocity
+			eject_player(Vector3.ZERO)
+			combat.knockdown(vv * 0.6 + Vector3(0, 3, 0), 2.6)
+			print("RACE fall")
+		if frames == int(OS.get_environment("RSTEAL")):
+			for c in cars:
+				if is_instance_valid(c) and c != missions.job_car and c != player.vehicle:
+					player.global_position = c.global_position + c.global_transform.basis.x * (c.body_size.x * 0.5 + 0.8)
+					break
+		if frames == int(OS.get_environment("RSTEAL")) + 2:
+			_toggle_car()
+			print("RACE steal can_enter=", hud.can_enter, " busy=", vehanim.busy())
 		if frames == int(OS.get_environment("RKILL")) and missions.racers.size() > 0:
 			missions.racers[0].car.take_damage(5000.0)
 			print("RACE kill racer0")
@@ -5776,7 +5822,7 @@ func _test_views() -> void:
 			missions.race_to_checkpoint()
 			print("RACE to checkpoint")
 		if frames == 40:
-			print("RACE top=", snappedf(missions.race_top, 0.1), " racer_vmax=", missions.racers.map(func(r): return snappedf(r.car.vmax_mult, 0.01)), " kind=", missions.race_kind)
+			print("RACE top=", snappedf(missions.race_top, 0.1), " racer_vmax=", missions.racers.map(func(r): return snappedf(r.car.vmax_mult, 0.01)), " kind=", missions.race_kind, " rk=", missions.racers.map(func(r): return [r.kind, r.name, r.col.to_html(false)]))
 		if frames > 20 and missions.active == "race" and player.vehicle:
 			# o jogador "pilota" com o mesmo piloto automático dos NPCs
 			var n: int = missions.checkpoints.size()
@@ -6471,6 +6517,8 @@ func _spawn_population(first := true) -> void:
 			li0 = near_loops[rng.randi() % near_loops.size()]
 		elif k >= _pop_peds - house_n and city.house_loops.size() > 0:
 			li0 = city.house_loops[k % city.house_loops.size()]
+		elif k < 4 and city.village_loops.size() > 0:
+			li0 = city.village_loops[k % city.village_loops.size()]       # Vila do Farol
 		var loopw: Array = city.walk_loops[li0]
 		p.setup(loopw, rng.randi_range(0, 3), rng)
 		p.position = loopw[p.idx].lerp(loopw[(p.idx + 1) % 4], rng.randf())
@@ -6493,7 +6541,10 @@ func _spawn_population(first := true) -> void:
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
 const BRIDGE_ROUTES := [
-	[Vector3(130, 0, -400), Vector3(210, 0, -400), Vector3(210, 0, -530), Vector3(296, 0, -530)],
+	# ponte velha até a Vila do Farol e volta pelo anel de terra (laço: do último ponto volta ao índice 3)
+	# (sentido anti-horário: a faixa da direita fica sempre do lado de dentro do anel, longe da beira da praia)
+	[Vector3(130, 0, -400), Vector3(210, 0, -400), Vector3(210, 0, -560), Vector3(120, 0, -560), Vector3(120, 0, -640),
+		Vector3(210, 0, -640), Vector3(280, 0, -640), Vector3(280, 0, -560), Vector3(210, 0, -560)],
 	[Vector3(96, 0, 296), Vector3(96, 0, 286), Vector3(96, 0, -286), Vector3(96, 0, -324)],        # via expressa
 	[Vector3(-128, 0, 296), Vector3(-128, 0, 292), Vector3(-128, 0, -296), Vector3(-128, 0, -324)]]    # túnel
 var route_cars: Array = []
@@ -6501,7 +6552,42 @@ func _spawn_bridge_traffic() -> void:
 	route_cars.clear()
 	var cols := [Color(0.8, 0.8, 0.82), Color(0.1, 0.25, 0.6), Color(0.6, 0.05, 0.05), Color(0.15, 0.15, 0.16), Color(0.85, 0.7, 0.1)]
 	var kinds := ["sedan", "hatch", "suv", "pickup", "van"]
-	for ri in BRIDGE_ROUTES.size():
+	# vila: carros velhos rodando no laço (sempre no mesmo sentido; nunca param num canto)
+	var vr: Array = BRIDGE_ROUTES[0]
+	for k in 4:
+		var i: int = 3 + k
+		var a: Vector3 = vr[i - 1]
+		var b: Vector3 = vr[i]
+		var d: Vector3 = (b - a).normalized()
+		var pos: Vector3 = a.lerp(b, 0.35) + Vector3(-d.z, 0, d.x) * 2.6
+		pos.y = ground_at(pos, [], 14.0) + 0.8
+		var c = _spawn_car(pos, atan2(d.x, d.z), VILLAGE.old_color(rng), false, ["hatch", "sedan", "pickup", "van"][k])
+		VILLAGE.make_old(c, rng)
+		traffic_sys._driver({"car": c})
+		route_cars.append({"car": c, "rt": vr, "i": i, "dir": 1, "loop": 3})
+	var spots: Array = VILLAGE.parked_spots()
+	if city.village.has("police"):
+		spots.append(city.village.police.cars[0] + ["rural"])
+	if city.village.has("clinic"):
+		spots.append(city.village.clinic.amb + ["medic"])
+	for ps in spots:
+		var pos2: Vector3 = ps[0]
+		pos2.y = ground_at(pos2, [], 14.0) + 0.8
+		var tag: String = ps[2] if ps.size() > 2 else ""
+		var pc
+		if tag == "rural":
+			pc = _spawn_car(pos2, ps[1], Color(0.86, 0.86, 0.8), false, "pickup")     # viatura da vila
+			pc.make_police()
+			pc.set_meta("rural", true)
+		elif tag == "medic":
+			pc = _spawn_car(pos2, ps[1], Color(0.88, 0.86, 0.76), false, "van")       # ambulância da vila
+			pc._light_bar()
+			pc.set_meta("medic_v", true)
+		else:
+			pc = _spawn_car(pos2, ps[1], VILLAGE.old_color(rng), false, ["hatch", "sedan", "pickup", "van", "hatch"][rng.randi() % 5])
+		VILLAGE.make_old(pc, rng)
+		pc.parked = true
+	for ri in range(1, BRIDGE_ROUTES.size()):
 		var rt: Array = BRIDGE_ROUTES[ri]
 		# via expressa e túnel: 6 carros espalhados pelo trecho longo, nos dois sentidos
 		var long := ri > 0
@@ -6536,6 +6622,9 @@ func _route_traffic_tick() -> void:
 		var tgt: Vector3 = rt[i] + Vector3(-d.z, 0, d.x) * 2.6
 		if Vector2(c.global_position.x - tgt.x, c.global_position.z - tgt.z).length() < 7.0:
 			var ni: int = i + rc.dir
+			if rc.get("loop", -1) >= 0 and ni >= rt.size():
+				rc.i = rc.loop
+				continue
 			if ni < 0 or ni >= rt.size():
 				# fim da rota: fora da vista o carro reaparece no outro extremo, no mesmo sentido (o retorno
 				# numa rua de 12 m travava nas calçadas/cercas); visto, espera parado no acostamento
@@ -6572,8 +6661,26 @@ func _route_traffic_tick() -> void:
 			rc.i = ni
 			continue
 		var ni2: int = clampi(i + rc.dir, 0, rt.size() - 1)
+		if rc.get("loop", -1) >= 0 and i + rc.dir >= rt.size():
+			ni2 = rc.loop
 		# não bate no carro da frente (mesma rota) nem no jogador parado na pista
 		var vmax := 13.0
+		# curva fechada à frente: reduz (a van tombava virando a 50 km/h nas esquinas da vila)
+		var dn: Vector3 = rt[ni2] - rt[i]
+		if dn.length() > 0.1 and d.angle_to(dn.normalized()) > 0.7:
+			var dw: float = Vector2(c.global_position.x - rt[i].x, c.global_position.z - rt[i].z).length()
+			vmax = minf(vmax, 4.5 + maxf(0.0, dw - 6.0) * 0.4)
+		# tombou: fora da vista, volta em pé na faixa
+		if c.global_transform.basis.y.y < 0.45:
+			rc["tip"] = rc.get("tip", 0.0) + 0.1
+			if rc.tip > 3.0 and police.hidden_from_player(c.global_position):
+				rc.tip = 0.0
+				var up: Vector3 = Vector3(c.global_position.x, ground_at(c.global_position + Vector3(0, 3, 0), [c], 6.0) + 0.9, c.global_position.z)
+				c.global_transform = Transform3D(Basis(Vector3.UP, atan2(d.x, d.z)), up)
+				c.linear_velocity = Vector3.ZERO
+				c.angular_velocity = Vector3.ZERO
+		else:
+			rc["tip"] = 0.0
 		var fwd: Vector3 = c.global_transform.basis.z
 		for o in [player] + route_cars.map(func(x): return x.car):
 			if o == c or not is_instance_valid(o):
@@ -6928,6 +7035,8 @@ func reset_world() -> void:
 		incidents.clear()
 	if places:
 		places.reset()
+		if vila:
+			vila.reset()
 	if fire:
 		fire.reset()
 	for c in cars:
@@ -7071,6 +7180,8 @@ func _upkeep(dt: float) -> void:
 			# perto das ruas de casas, repõe gente lá (antes ficavam vazias)
 			var in_houses: bool = (pp.z > 250.0 or pp.z < -340.0) and city.house_loops.size() > 0
 			var li: int = city.house_loops[rng.randi() % city.house_loops.size()] if in_houses and rng.randf() < 0.7 else rng.randi() % city.walk_loops.size()
+			if VILLAGE.in_village(pp) and city.village_loops.size() > 0 and rng.randf() < 0.8:
+				li = city.village_loops[rng.randi() % city.village_loops.size()]
 			var loopw: Array = city.walk_loops[li]
 			var k := rng.randi_range(0, 3)
 			var pos: Vector3 = loopw[k]

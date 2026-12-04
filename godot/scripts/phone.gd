@@ -26,6 +26,8 @@ var _jc := Vector2.ZERO
 var _jui: Control = null
 func _joy_zone(p: Vector2) -> bool:
 	var s := get_viewport().get_visible_rect().size
+	if main and main.hud.visible:
+		return p.distance_to(main.hud.joy_home(s)) < 170.0 or (p.x < s.x * 0.36 and p.y > s.y * 0.5)
 	return p.x < s.x * 0.36 and p.y > s.y * 0.42
 
 func _input(e: InputEvent) -> void:
@@ -34,7 +36,7 @@ func _input(e: InputEvent) -> void:
 			_jid = -1
 			joy = Vector2.ZERO
 		return
-	var R := 90.0
+	var R: float = main.hud.R * float(main.hud._ov("joy")[2])
 	if e is InputEventScreenTouch:
 		if e.pressed and _jid == -1 and _joy_zone(e.position):
 			_jid = e.index
@@ -48,6 +50,9 @@ func _input(e: InputEvent) -> void:
 	elif e is InputEventScreenDrag and e.index == _jid:
 		joy = ((e.position - _jc) / R).limit_length(1.0)
 		get_viewport().set_input_as_handled()
+	elif e is InputEventScreenDrag and main.phone_cam != 0 and _shot_ui != null:
+		# 2º dedo (multitoque): gira a câmera enquanto o outro dedo anda
+		_rot(e.relative)
 	elif e is InputEventMouseButton and e.device != InputEvent.DEVICE_ID_EMULATION and e.button_index == MOUSE_BUTTON_LEFT:
 		if e.pressed and _jid == -1 and _joy_zone(e.position):
 			_jid = -2
@@ -62,10 +67,10 @@ func _input(e: InputEvent) -> void:
 		_jui.queue_redraw()
 
 func _joy_draw() -> void:
-	if not is_open():
+	if not is_open() or main.hud.visible:
 		return
 	var s := get_viewport().get_visible_rect().size
-	var c := _jc if _jid != -1 else Vector2(s.x * 0.13, s.y * 0.78)
+	var c: Vector2 = _jc if _jid != -1 else main.hud.joy_home(s)
 	_jui.draw_circle(c, 90.0, Color(1, 1, 1, 0.12))
 	_jui.draw_arc(c, 90.0, 0, TAU, 40, Color(1, 1, 1, 0.45), 3.0)
 	_jui.draw_circle(c + joy * 90.0, 36.0, Color(1, 1, 1, 0.55))
@@ -82,7 +87,7 @@ func _ensure_joy_ui() -> void:
 
 func _process(_dt: float) -> void:
 	if _jui:
-		_jui.visible = is_open()
+		_jui.visible = is_open() and not main.hud.visible
 
 func is_open() -> bool:
 	return _root != null or _shot_ui != null
@@ -292,12 +297,17 @@ func _apply_pose() -> void:
 	b.hide_gun = true
 
 func _drag(e: InputEvent) -> void:
-	if _jid != -1 or (e is InputEventMouseMotion and _joy_zone(e.position - e.relative)):
+	# toques de tela são tratados em _input (cada dedo separado); aqui só o mouse de verdade do PC
+	if not (e is InputEventMouseMotion) or e.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if _jid != -1 or _joy_zone(e.position - e.relative):
 		return          # o dedo do joystick não gira a câmera
-	if e is InputEventScreenDrag or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0):
-		var rel: Vector2 = e.relative
-		main.cam_yaw -= rel.x * 0.006
-		main.cam_pitch = clampf(main.cam_pitch - rel.y * 0.004, -1.0, 1.0)   # mesmo sentido da câmera do jogo
+	if (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+		_rot(e.relative)
+
+func _rot(rel: Vector2) -> void:
+	main.cam_yaw -= rel.x * 0.006
+	main.cam_pitch = clampf(main.cam_pitch - rel.y * 0.004, -1.0, 1.0)   # mesmo sentido da câmera do jogo
 
 func _take_photo() -> void:
 	if _shot_ui == null:

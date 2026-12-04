@@ -314,6 +314,73 @@ static func wood() -> StandardMaterial3D:
 	_cache["wood"] = m
 	return m
 
+## tijolo baiano/aparente (Lote 34, vila): textura gerada uma vez, a cor só tinge
+static func brick(c := Color(0.75, 0.42, 0.3)) -> StandardMaterial3D:
+	var key := "brick" + c.to_html()
+	if _cache.has(key): return _cache[key]
+	if not _cache.has("_brick_tex"):
+		var W := 128
+		var img := Image.create(W, W, false, Image.FORMAT_RGB8)
+		var rr := RandomNumberGenerator.new()
+		rr.seed = 77
+		var bw := 32
+		var bh := 16
+		for row in W / bh:
+			var off := (bw / 2) if row % 2 == 1 else 0
+			for col in W / bw + 1:
+				var v := rr.randf_range(0.78, 1.0)
+				var tint := Color(v, v * rr.randf_range(0.9, 1.0), v * rr.randf_range(0.85, 1.0))
+				for y in range(row * bh, row * bh + bh):
+					for x in range(col * bw - off, col * bw - off + bw):
+						var xx := posmod(x, W)
+						var mortar := (y - row * bh) < 2 or (x - (col * bw - off)) < 2
+						var n := rr.randf_range(-0.05, 0.05)
+						img.set_pixel(xx, y, Color(0.92, 0.9, 0.86) * (0.95 + n) if mortar else Color(tint.r + n, tint.g + n, tint.b + n))
+		var t := ImageTexture.create_from_image(img)
+		_cache["_brick_tex"] = t
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.albedo_texture = _cache["_brick_tex"]
+	m.roughness = 0.95
+	_world(m, 0.9)
+	_cache[key] = m
+	return m
+
+## reboco velho manchado (parede pintada há muito tempo)
+static func plaster(c: Color) -> StandardMaterial3D:
+	var key := "plaster" + c.to_html()
+	if _cache.has(key): return _cache[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.albedo_texture = noise_tex(0.045, 91, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 256, false, 0, ramp(Color(0.62, 0.6, 0.56), Color(1, 1, 1)))
+	m.roughness = 0.95
+	_world(m, 3.0)
+	_cache[key] = m
+	return m
+
+## telha de zinco ondulada (listras), um pouco enferrujada
+static func zinc(c: Color) -> StandardMaterial3D:
+	var key := "zinc" + c.to_html()
+	if _cache.has(key): return _cache[key]
+	if not _cache.has("_zinc_tex"):
+		var img := Image.create(64, 64, false, Image.FORMAT_RGB8)
+		var rr := RandomNumberGenerator.new()
+		rr.seed = 5
+		for y in 64:
+			for x in 64:
+				var v := 0.72 + 0.28 * (0.5 + 0.5 * sin(x * TAU / 8.0))
+				var rust := clampf(rr.randf_range(-0.6, 1.0), 0.0, 1.0) * 0.18
+				img.set_pixel(x, y, Color(v, v - rust * 0.6, v - rust))
+		_cache["_zinc_tex"] = ImageTexture.create_from_image(img)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.albedo_texture = _cache["_zinc_tex"]
+	m.roughness = 0.55
+	m.metallic = 0.35
+	_world(m, 0.6)
+	_cache[key] = m
+	return m
+
 ## rocha do costão (triplanar)
 static func rock(c := Color(0.45, 0.43, 0.4)) -> StandardMaterial3D:
 	var key := "rock" + c.to_html()

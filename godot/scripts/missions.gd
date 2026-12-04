@@ -614,10 +614,23 @@ func _race_setup() -> void:
 		main.finish_enter(pc)
 	race_top = main.Car.VMAX.get(pc.get("variant"), main.Car.VMAX.get(pc.kind, 160.0)) / 3.6 * float(pc.get("vmax_mult") if pc.get("vmax_mult") else 1.0)
 	racers = []
-	var kinds := ["super", "sport", "super"]
-	var cols := [Color(0.1, 0.3, 0.9), Color(0.85, 0.1, 0.1), Color(0.1, 0.1, 0.1)]
+	# adversários diferentes a cada racha; de moto, parte deles também vem de moto
+	var on_moto: bool = pc.kind == "moto" and pc.get("variant") != "bike"
+	var car_pool := ["super", "sport", "sport", "super", "hatch", "sedan", "offroad", "suv", "pickup", "taxi"]
+	var moto_pool := ["sportbike", "sportbike", "moto"]
+	var n_moto := (1 + rng.randi() % 2) if on_moto else 0
+	var kinds := []
 	for k in 3:
-		var r := {"cp": 0, "lap": 0, "done": false, "kind": kinds[k], "col": cols[k], "name": ["Faísca", "Tubarão", "Sombra"][k], "time": -1.0,
+		kinds.append(moto_pool[rng.randi() % moto_pool.size()] if k < n_moto else car_pool[rng.randi() % car_pool.size()])
+	kinds.shuffle()
+	var names := ["Faísca", "Tubarão", "Sombra", "Trovão", "Cobra", "Vulto", "Ligeiro", "Bala", "Fumaça", "Coringa", "Neném", "Zé Turbo"]
+	names.shuffle()
+	var cols := []
+	for k in 3:
+		var u := rng.randf()
+		cols.append(Color(0.06, 0.06, 0.07) if u < 0.12 else (Color(0.92, 0.92, 0.9) if u < 0.22 else Color.from_hsv(rng.randf(), rng.randf_range(0.6, 1.0), rng.randf_range(0.45, 0.95))))
+	for k in 3:
+		var r := {"cp": 0, "lap": 0, "done": false, "kind": kinds[k], "col": cols[k], "name": names[k], "time": -1.0,
 			"skill": rng.randf_range(1.02, 1.07), "dead_t": 0.0}
 		r.car = _racer_car(r, grid[k + 1][0], grid[k + 1][1])
 		racers.append(r)
@@ -646,7 +659,10 @@ func _racer_car(r: Dictionary, pos: Vector3, yaw: float):
 	var rc = main._spawn_car(pos, yaw, r.col, false, r.kind)
 	rc.set_meta("job", true)
 	rc.unlocked = false
-	main.TUNING.apply(rc, {"wheels": 1 + rng.randi() % 5, "sticker": 1 + rng.randi() % 5, "spoiler": 1 + rng.randi() % 3, "fbumper": 1, "paint": r.col.to_html()})
+	if rc.kind == "moto":
+		main.TUNING.apply(rc, {"wheels": 1 + rng.randi() % 5, "sticker": 1 + rng.randi() % 5, "paint": r.col.to_html()})
+	else:
+		main.TUNING.apply(rc, {"wheels": 1 + rng.randi() % 5, "sticker": 1 + rng.randi() % 5, "spoiler": rng.randi() % 4, "fbumper": rng.randi() % 3, "paint": r.col.to_html()})
 	var base: float = main.Car.VMAX.get(r.kind, 230.0) / 3.6
 	rc.vmax_mult = maxf(1.0, race_top * r.skill * 1.06 / base)
 	rc.eng_mult = 1.3
@@ -686,10 +702,21 @@ func race_to_checkpoint() -> void:
 		if job_car.has_method("repair"):
 			job_car.repair()        # volta ao último ponto sempre consertado
 		_place(job_car, sp[0], sp[1])
-		if main.player.vehicle != job_car:
-			main.player.global_position = job_car.global_position + Vector3(2.5, 0, 0)
-			main.finish_enter(job_car)
+		_seat_player()
 		_pdead_t = 0.0)
+
+## põe o jogador de volta no veículo da corrida (também caído da moto / em ragdoll)
+func _seat_player() -> void:
+	var p = main.player
+	if main.vehanim.busy():
+		main.vehanim.cancel()
+	if main.combat.down_t > 0.0 or (p.body and p.body.ragdolled):
+		main.combat.reset_player_state(job_car.global_position + Vector3(2.5, 0, 0))
+	if p.vehicle != job_car:
+		if p.vehicle != null:
+			main.eject_player(Vector3.ZERO)
+		p.global_position = job_car.global_position + Vector3(2.5, 0, 0)
+		main.finish_enter(job_car)
 
 ## recomeça do início: todos de volta à largada, nova contagem
 func race_restart() -> void:
@@ -705,9 +732,7 @@ func race_restart() -> void:
 		if job_car.has_method("repair"):
 			job_car.repair()
 		_place(job_car, grid[0][0], grid[0][1])
-		if main.player.vehicle != job_car:
-			main.player.global_position = job_car.global_position + Vector3(2.5, 0, 0)
-			main.finish_enter(job_car)
+		_seat_player()
 		for k in racers.size():
 			var r: Dictionary = racers[k]
 			if not is_instance_valid(r.car) or r.car.dead:
@@ -890,7 +915,7 @@ func _race_progress(lap: int, cp: int, pos: Vector3) -> float:
 	return lap * n + cp - d / 500.0
 
 func _race_tick(dt: float, veh) -> void:
-	if main.ui._cine:
+	if main.ui == null or main.ui._cine:
 		return
 	if job_car == null or not is_instance_valid(job_car) or job_car.dead:
 		# o carro do jogador explodiu: volta no último ponto com um carro igual

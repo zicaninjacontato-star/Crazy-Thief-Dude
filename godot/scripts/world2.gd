@@ -65,7 +65,7 @@ const PEN_Z := 50.0
 var fish_spots: Array = []   # [pos do pescador, yaw]
 
 const BASE := Rect2(-244.0, 440.0, 150.0, 110.0)  # base do exército: canto noroeste da ilha (longe do aeroporto, que fica a oeste)
-const ISLAND := Rect2(110.0, -660.0, 200.0, 170.0) # ilha ao sul, ligada por ponte
+const ISLAND := Rect2(40.0, -760.0, 300.0, 270.0)  # ilha ao sul (Vila do Farol, Lote 34), ligada por ponte
 const ISLETS := [Rect2(430.0, -575.0, 95.0, 80.0), Rect2(140.0, 524.0, 95.0, 80.0), Rect2(-860.0, 250.0, 90.0, 80.0)]   # leste (ponte), norte (ponte) e oeste (só de barco)   # ilhas pequenas (islets.gd)
 const RIM_W := 7.0                                  # o mar começa logo depois do costão rochoso
 
@@ -536,13 +536,7 @@ func _rocks() -> void:
 		_box("rocks", Vector3(1.6, 0.5, 0.5), tip - out * 1.5 + Vector3(0, 2.0, 0), M.wood(), false, yaw + PI * 0.5)
 		_box("rocks", Vector3(0.4, 0.45, 0.4), tip - out * 1.0 + Vector3(0.9, 1.95, 0), M.plain(Color(0.2, 0.45, 0.8), 0.5), false)
 		fish_spots.append([tip - out * 1.2 + Vector3(0, 1.75, 0), yaw])
-	# farol na ponta sul da ilha
-	var lh := Vector3(ISLAND.end.x - 14.0, 0.0, ISLAND.position.y + 14.0)
-	for i in 6:
-		var w := 4.2 - i * 0.35
-		_box("rocks", Vector3(w, 3.0, w), lh + Vector3(0, 1.5 + i * 3.0, 0), M.plain(Color(0.92, 0.92, 0.9) if i % 2 == 0 else Color(0.8, 0.12, 0.1), 0.6), true)
-	_box("rocks", Vector3(2.4, 2.0, 2.4), lh + Vector3(0, 19.0, 0), M.emissive(Color(1.0, 0.9, 0.5), 2.5), false)
-	_box("rocks", Vector3(3.0, 0.4, 3.0), lh + Vector3(0, 20.2, 0), M.plain(Color(0.15, 0.15, 0.15), 0.5), false)
+	# (o farol da ilha do sul agora é construído pela vila: village.gd)
 
 # ---------------------------------------------------------------- base do exército (canto isolado)
 ## muro com portão, quartéis, hangar dos caças com pista curta, garagem dos tanques, torres de vigia,

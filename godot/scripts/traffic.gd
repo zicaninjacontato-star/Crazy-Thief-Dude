@@ -302,7 +302,14 @@ func _driver(a: Dictionary) -> void:
 	if c.kind == "moto":
 		ex = {"hat": 2, "hat_c": [Color(0.1, 0.1, 0.1), Color(0.8, 0.1, 0.1), Color(0.9, 0.9, 0.9)][rng.randi() % 3]}   # capacete
 	var cols := [shirts[rng.randi() % shirts.size()], Color(0.12, 0.14, 0.2), [Color(0.92, 0.75, 0.6), Color(0.55, 0.36, 0.22), Color(0.78, 0.56, 0.38)][rng.randi() % 3], Color(0.08, 0.06, 0.05)]
-	if c.get("police") == true:
+	if c.has_meta("rural"):
+		cols[0] = Color(0.72, 0.62, 0.42)      # polícia da vila (cáqui)
+		cols[1] = Color(0.32, 0.24, 0.15)
+		ex = {"hat": 1, "hat_c": Color(0.35, 0.26, 0.15)}
+	elif c.has_meta("medic_v"):
+		cols[0] = Color(0.9, 0.92, 0.88)       # agente de saúde da vila
+		cols[1] = Color(0.2, 0.45, 0.3)
+	elif c.get("police") == true:
 		cols[0] = Color(0.12, 0.2, 0.42)       # policial (farda azul)
 		cols[1] = Color(0.08, 0.1, 0.2)
 		if c.kind != "moto":

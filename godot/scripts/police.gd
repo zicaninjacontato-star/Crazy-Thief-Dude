@@ -334,6 +334,8 @@ func hidden_from_player(p: Vector3) -> bool:
 
 ## ponto numa rua da grade longe do jogador e SEMPRE fora da vista (nada nasce na frente dele)
 func _spawn_point(pp: Vector3, min_d := 90.0) -> Array:
+	if _rural(pp):
+		return _village_point(pp, min_d)
 	var city = main.city
 	var ext: float = city.extent() - 6.0
 	var best := []
@@ -354,9 +356,35 @@ func _spawn_point(pp: Vector3, min_d := 90.0) -> Array:
 			best = [pos, atan2(pp.x - pos.x, pp.z - pos.z)]
 	return best
 
+## ponto de rua dentro da vila, fora da vista e o mais longe possível do jogador
+func _village_point(pp: Vector3, min_d: float) -> Array:
+	var V := preload("res://scripts/village.gd")
+	var rc: Rect2 = V.RING
+	var best := []
+	var best_score := -1e9
+	for k in 24:
+		var t := rng.randf()
+		var pos: Vector3
+		match k % 5:
+			0: pos = Vector3(lerpf(rc.position.x, rc.end.x, t), 0.8, rc.end.y + 2.0)
+			1: pos = Vector3(lerpf(rc.position.x, rc.end.x, t), 0.8, rc.position.y - 2.0)
+			2: pos = Vector3(rc.position.x + 2.0, 0.8, lerpf(rc.position.y, rc.end.y, t))
+			3: pos = Vector3(rc.end.x - 2.0, 0.8, lerpf(rc.position.y, rc.end.y, t))
+			_: pos = Vector3(V.MAIN_X - 2.0, 0.8, lerpf(-530.0, -695.0, t))
+		var dd := Vector2(pos.x - pp.x, pos.z - pp.z).length()
+		var score := dd - (0.0 if hidden_from_player(pos) else 400.0) - (200.0 if dd < minf(min_d, 60.0) else 0.0)
+		if score > best_score:
+			best_score = score
+			best = [pos, atan2(pp.x - pos.x, pp.z - pos.z)]
+	return best
+
 ## de onde sai o reforço: a garagem da delegacia (o normal); se a delegacia está muito longe, uma
 ## viatura "que já estava na rua" aparece longe e fora da vista
 func dispatch_point(pp: Vector3) -> Array:
+	# na Vila do Farol a polícia sai do posto policial da vila
+	if _rural(pp):
+		_out_i += 1
+		return [main.city.village.police.garage_out + Vector3(0, 0.5, ((_out_i % 3) - 1) * 5.0), PI]
 	var st: Dictionary = main.city.station
 	if not st.is_empty():
 		var g: Vector3 = st.garage_out
@@ -364,6 +392,28 @@ func dispatch_point(pp: Vector3) -> Array:
 			_out_i += 1
 			return [g + Vector3(((_out_i % 3) - 1) * 4.0, 0, 0), 0.0]
 	return _spawn_point(pp, 130.0)
+
+## viatura da vila: segue o GPS pelas ruas da vila (a navegação da polícia só conhece a grade da cidade)
+func _rural_drive(u: Dictionary, c, goal: Vector3, lead: Vector3, d: float, vmax: float, dt: float) -> void:
+	u.rp_t = u.get("rp_t", 0.0) - dt
+	if u.rp_t <= 0.0 or not u.has("rp"):
+		u.rp_t = 2.5
+		u.rp = main.route_path(main.road_snap(c.global_position), main.road_snap(goal))
+		u.rp_i = 1
+	var rp: PackedVector3Array = u.rp
+	if d < 22.0 or rp.size() < 2 or u.rp_i >= rp.size():
+		main.missions.drive_to(c, lead, lead, vmax)
+		return
+	var tgt: Vector3 = rp[u.rp_i]
+	if Vector2(tgt.x - c.global_position.x, tgt.z - c.global_position.z).length() < 7.0:
+		u.rp_i += 1
+		if u.rp_i >= rp.size():
+			return
+		tgt = rp[u.rp_i]
+	main.missions.drive_to(c, tgt, rp[mini(u.rp_i + 1, rp.size() - 1)], minf(vmax, 18.0))
+
+func _rural(pp: Vector3) -> bool:
+	return main.city.village.has("police") and preload("res://scripts/village.gd").in_village(pp)
 
 func _spawn_unit(kind: String, s: int, pp: Vector3) -> void:
 	# reforços saem da garagem da delegacia, um atrás do outro (nunca do nada perto do jogador)
@@ -386,6 +436,13 @@ func _spawn_unit(kind: String, s: int, pp: Vector3) -> void:
 		c.max_engine = 9000.0
 		c.mass = 3200.0
 		c.hp = 420.0
+	elif kind == "car" and _rural(pp):
+		# viatura da roça: picape velha branca e verde com giroflex
+		c = main._spawn_car(sp[0], sp[1], Color(0.86, 0.86, 0.8), false, "pickup")
+		c.make_police()
+		c.set_meta("rural", true)
+		c.siren_on = true
+		c.max_engine = 5200.0
 	else:
 		c = main._spawn_car(sp[0], sp[1], Color(0.92, 0.92, 0.93), true)
 		c.max_engine = 6600.0 + s * 300.0
@@ -455,7 +512,10 @@ func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 			var dg: float = Vector2(goal.x - c.global_position.x, goal.z - c.global_position.z).length()
 			if on_foot:
 				vmax = clampf((dg - 8.0) * 0.7 if not off_road else (dg - 2.0) * 0.8, 0.0, vmax)
-			main.traffic_sys.chase(c, goal, lead, u.nav, dt, vmax)
+			if c.has_meta("rural") and _rural(c.global_position):
+				_rural_drive(u, c, goal, lead, d, vmax, dt)
+			else:
+				main.traffic_sys.chase(c, goal, lead, u.nav, dt, vmax)
 			# travada de verdade (parede, pilar, prédio, outro carro) e longe: some e volta pela rua fora da vista.
 			# Mede o PROGRESSO a cada 5 s (antes só contava "parada": a viatura que ia e voltava em
 			# manobra presa num pilar nunca era reposicionada e a polícia "sumia")
@@ -569,7 +629,7 @@ func _crew_out(u: Dictionary, s: int) -> void:
 				return
 			var cp := Cop.new()
 			main.add_child(cp)
-			cp.setup(rng.randi(), {"swat": "swat", "armored": "heavy", "army": "soldier"}.get(u.kind, "cop"))
+			cp.setup(rng.randi(), "rural" if c.has_meta("rural") else {"swat": "swat", "armored": "heavy", "army": "soldier"}.get(u.kind, "cop"))
 			cp.global_position = pos
 			cp.body.rotation.y = atan2(c.global_transform.basis.x.x * side, c.global_transform.basis.x.z * side)
 			cp.unit = c

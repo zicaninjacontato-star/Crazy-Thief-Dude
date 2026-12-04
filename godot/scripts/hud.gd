@@ -468,10 +468,16 @@ func _draw_controls() -> void:
 	_layout()
 	var s := root.get_viewport_rect().size
 	var c := _joy_center if _joy_id >= 0 else joy_home(s)
+	var jv := joy
 	var jr := R * float(_ov("joy")[2])
+	var mn2 = get_parent()
+	if mn2 and mn2.get("phone") != null and mn2.phone and mn2.phone.is_open():
+		# celular aberto: um joystick só (o do celular, desenhado aqui no lugar do HUD)
+		c = mn2.phone._jc if mn2.phone._jid != -1 else joy_home(s)
+		jv = mn2.phone.joy
 	root.draw_circle(c, jr, Color(0, 0, 0, 0.28))
 	root.draw_arc(c, jr, 0, TAU, 48, Color(1, 1, 1, 0.5), 3.0)
-	root.draw_circle(c + joy * jr, 32.0 * jr / R, Color(1, 1, 1, 0.75))
+	root.draw_circle(c + jv * jr, 32.0 * jr / R, Color(1, 1, 1, 0.75))
 	if flash > 0.0:
 		root.draw_rect(Rect2(Vector2.ZERO, s), Color(flash_col.r, flash_col.g, flash_col.b, flash))
 	_draw_bars(s)
