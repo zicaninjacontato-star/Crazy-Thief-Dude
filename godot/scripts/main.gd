@@ -6561,7 +6561,7 @@ func _test_views() -> void:
 				player.global_position = rc2.global_position + rc2.global_transform.basis.x * -2.2
 				_toggle_car()
 		if frames % 40 == 0:
-			var vs: Array = visits.map(func(x): return [x.kind, x.state, snappedf(x.car.global_position.distance_to(player.global_position), 1) if is_instance_valid(x.car) else -1, x.crew.size()])
+			var vs: Array = visits.map(func(x): return [x.kind, x.state, snappedf(x.car.global_position.distance_to(player.global_position), 1) if is_instance_valid(x.car) else -1, x.crew.size(), x.get("i", -1), x.path.size(), x.car.global_position.snapped(Vector3.ONE) if is_instance_valid(x.car) else null, (x.path[mini(x.i, x.path.size() - 1)].snapped(Vector3.ONE) if x.path.size() > 0 else null), snappedf(x.car.linear_velocity.length(), 0.1) if is_instance_valid(x.car) else 0.0, snappedf(x.car.throttle, 0.1) if is_instance_valid(x.car) else 0.0])
 			print("PHN ", frames, " visits=", vs, " hp=", snappedf(hp, 1), " dead=", combat.dead, " horror=", snappedf(_horror_t, 0.1), " ride=", (missions.ride.state if not missions.ride.is_empty() else "-"), " rc=", ([missions.ride.car.global_position.snapped(Vector3.ONE), snappedf(missions.ride.car.linear_velocity.length(), 0.1), missions.ride.i, missions.ride.path.size(), missions.ride.car.freeze, snappedf(missions.ride.car.throttle, 0.1)] if not missions.ride.is_empty() else []), " pass=", passenger_ride, " pos=", player.global_position.snapped(Vector3.ONE))
 	if v == "jobs":
 		var seq := ["truck", "motojob", "gang_g", "gang_p"]
@@ -7019,10 +7019,10 @@ func road_snap(p: Vector3) -> Vector3:
 	# = na ilha/vila a polícia ia até a borda da cidade e ficava rodando lá
 	if _rg_pts.is_empty():
 		_rg_build()
-	var at := _rg_attach(Vector2(p.x, p.z))
+	var at := _rg_attach(Vector2(p.x, p.z), p.y)
 	if at[0] >= 0:
 		var ap: Vector2 = at[2]
-		return Vector3(ap.x, 0, ap.y)
+		return Vector3(ap.x, city.road_y(Vector3(ap.x, 0, ap.y)) if _rg_segs[at[0]][3] else 0.0, ap.y)
 	var ext: float = city.N * city.CELL * 0.5 - 8.0
 	var q := Vector3(clampf(p.x, -ext, ext), 0, clampf(p.z, -ext, ext))
 	var roads: Array = hud.map_roads
@@ -7127,19 +7127,23 @@ func _rg_build() -> void:
 				_rg_link(last, n)
 			nodes.append([t, n])
 			last = n
-		_rg_segs.append([a1, b1, nodes])
+		_rg_segs.append([a1, b1, nodes, elev[i]])
 	for jn in joins:
 		var p1: Vector2 = (segs[jn[0]][0] as Vector2).lerp(segs[jn[0]][1], jn[1])
 		var p2: Vector2 = (segs[jn[2]][0] as Vector2).lerp(segs[jn[2]][1], jn[3])
 		_rg_link(_rg_node(p1, keys), _rg_node(p2, keys))
 
 ## ponto da rua mais próximo: [segmento, t, ponto, distância]
-func _rg_attach(p: Vector2) -> Array:
+## y = altura do ponto: via elevada/túnel só vale se o ponto estiver na altura dela (antes a ambulância
+## que saía do hospital "grudava" no túnel que passa por baixo e ficava presa na superfície)
+func _rg_attach(p: Vector2, y := 0.0) -> Array:
 	var best := [-1, 0.0, p, 1e9]
 	for i in _rg_segs.size():
 		var sa: Vector2 = _rg_segs[i][0]
 		var sb: Vector2 = _rg_segs[i][1]
 		var cp := Geometry2D.get_closest_point_to_segment(p, sa, sb)
+		if _rg_segs[i][3] and absf(city.road_y(Vector3(cp.x, 0, cp.y)) - y) > 3.0:
+			continue
 		var d := cp.distance_to(p)
 		if d < best[3]:
 			best = [i, (cp - sa).length() / maxf(0.001, (sb - sa).length()), cp, d]
@@ -7151,8 +7155,8 @@ func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 		_rg_build()
 	var a2 := Vector2(a.x, a.z)
 	var b2 := Vector2(b.x, b.z)
-	var ta := _rg_attach(a2)
-	var tb := _rg_attach(b2)
+	var ta := _rg_attach(a2, a.y)
+	var tb := _rg_attach(b2, b.y)
 	out.append(a)
 	if ta[0] < 0 or tb[0] < 0:
 		out.append(b)
