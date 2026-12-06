@@ -416,6 +416,12 @@ func _rural(pp: Vector3) -> bool:
 	return main.city.village.has("police") and preload("res://scripts/village.gd").in_village(pp)
 
 func _spawn_unit(kind: String, s: int, pp: Vector3) -> void:
+	var t0 := Time.get_ticks_usec()
+	_spawn_unit2(kind, s, pp)
+	if main._spk_on:
+		print("SPKD unit ", kind, " ms=", (Time.get_ticks_usec() - t0) / 1000.0)
+
+func _spawn_unit2(kind: String, s: int, pp: Vector3) -> void:
 	# reforços saem da garagem da delegacia, um atrás do outro (nunca do nada perto do jogador)
 	var sp := dispatch_point(pp)
 	var c
@@ -452,22 +458,37 @@ func _spawn_unit(kind: String, s: int, pp: Vector3) -> void:
 	main.traffic_sys._driver({"car": c})       # motorista visível (vira policial a pé ao descer)
 
 func _spawn_heli(pp: Vector3) -> void:
-	var h = Arcade.new()
-	h.police = true
-	main.add_child(h)
-	h.setup("heli", Color(0.1, 0.18, 0.45))
-	h.hp = 300.0
-	var a := rng.randf() * TAU
-	h.global_position = pp + Vector3(cos(a) * 140.0, 45.0, sin(a) * 140.0)
+	# o helicóptero parado no heliponto da delegacia decola (se ainda estiver lá, inteiro e vazio)
+	var parked = null
+	var pad_busy := false
 	if not main.city.station.is_empty():
-		h.global_position = main.city.station.heli      # decola do heliponto da delegacia
+		for c in main.cars:
+			if is_instance_valid(c) and c.has_meta("station_heli") and c.global_position.distance_to(main.city.station.heli) < 5.0:
+				pad_busy = true
+				if not c.dead and c != main.player.vehicle and c.get("driver") == null:
+					parked = c
+				break
+	var h = parked
+	if h != null:
+		h.remove_meta("station_heli")
+	else:
+		h = Arcade.new()
+		h.police = true
+		main.add_child(h)
+		h.setup("heli", Color(0.1, 0.18, 0.45))
+		var a := rng.randf() * TAU
+		h.global_position = pp + Vector3(cos(a) * 140.0, 45.0, sin(a) * 140.0)
+		if not main.city.station.is_empty():
+			# decola do heliponto da delegacia (acima dele se o heliponto estiver ocupado)
+			h.global_position = main.city.station.heli + (Vector3(0, 14, 0) if pad_busy else Vector3.ZERO)
+		h.world2 = main.world2
+		h.destroyed.connect(main._on_vehicle_destroyed)
+		main.cars.append(h)
+	h.hp = 300.0
 	h.ai_mode = "follow"
 	h.ai_target = main.player
-	h.world2 = main.world2
 	h.add_gunners()
 	main.seat_npc(h)          # piloto visível na cabine
-	h.destroyed.connect(main._on_vehicle_destroyed)
-	main.cars.append(h)
 	heli = h
 
 func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:

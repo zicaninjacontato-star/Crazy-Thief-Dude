@@ -316,6 +316,7 @@ func _make_lod() -> void:
 ## cada peça) é conferida; mudou (porta, amassado, pintura, sangue, tiro, vidro) = malha refeita.
 const MID_LAYER := 1 << 19
 const MID_D := 11.0
+static var _SPK := OS.get_environment("SPIKE") != ""
 static var _mid_cache := {}          # assinatura -> ArrayMesh (carros iguais dividem a malha)
 static var _mid_budget_f := -1
 static var _mid_budget := 0
@@ -452,11 +453,11 @@ func _mid_tick(dt: float) -> void:
 	if not want:
 		_mid_off()
 		return
-	# orçamento: no máximo 2 malhas montadas por quadro (no resto, fica com o modelo completo)
+	# orçamento: no máximo 1 malha montada por quadro (8–9 ms cada no PC) (no resto, fica com o modelo completo)
 	var f := Engine.get_physics_frames()
 	if f != _mid_budget_f:
 		_mid_budget_f = f
-		_mid_budget = 2
+		_mid_budget = 1
 	var parts := _mid_collect()
 	if parts.size() < 8:
 		_mid_off()
@@ -470,7 +471,10 @@ func _mid_tick(dt: float) -> void:
 				return
 			_mid_budget -= 1
 		_mid_set_layers(_mid_parts, false)
+		var _mt0 := Time.get_ticks_usec()
 		_mid_build(parts, sig)
+		if _SPK and Time.get_ticks_usec() - _mt0 > 8000:
+			print("SPKD mid ms=", (Time.get_ticks_usec() - _mt0) / 1000)
 		_mid_parts = parts
 	_mid_set_layers(_mid_parts, true)
 	_mid.visible = true
@@ -707,6 +711,15 @@ func _dent(dv: float) -> void:
 ## batida com outro veículo: os dois levam dano pela velocidade relativa (antes só quem freava bruscamente)
 var _hit_cd := {}
 func _on_body_entered(other: Node) -> void:
+	if not _SPK:
+		_on_body_entered2(other)
+		return
+	var t0 := Time.get_ticks_usec()
+	_on_body_entered2(other)
+	if Time.get_ticks_usec() - t0 > 20000:
+		print("SPKD body_entered ms=", (Time.get_ticks_usec() - t0) / 1000, " ", name, " other=", other.name, " ", other.get_class())
+
+func _on_body_entered2(other: Node) -> void:
 	if not (other is VehicleBody3D or other is CharacterBody3D) or not other.has_method("take_damage"):
 		return
 	var t := Time.get_ticks_msec()
@@ -725,7 +738,10 @@ func _on_body_entered(other: Node) -> void:
 	_impact_at(local, sev)
 	take_damage(maxf(0.0, sev - 6.0) * 2.6)
 	set_meta("last_crash", sev)
+	var tc := Time.get_ticks_usec()
 	crashed.emit(self, sev)
+	if _SPK and Time.get_ticks_usec() - tc > 20000:
+		print("SPKD crashed_signal ms=", (Time.get_ticks_usec() - tc) / 1000, " conns=", crashed.get_connections().map(func(c): return str(c.callable)))
 
 # ---------------------------------------------------------------- dano por peça
 var hood_node: Node3D
@@ -773,7 +789,10 @@ func _impact_at(local_dir: Vector3, sev: float) -> void:
 	var big: float = 1.7 if body_size.z > 6.5 else 1.0      # ônibus/caminhão: amassado maior
 	# frente/trás: a batida enruga a largura toda; lateral: um trecho mais comprido da porta
 	var stretch := Vector3(0.5, 1.0, 1.0) if absf(ld.z) > 0.6 else Vector3(1.0, 1.0, 0.7)
+	var _dt0 := Time.get_ticks_usec()
 	_deform(model_root, pt, ld, depth * (1.3 if big > 1.0 else 1.0), (0.75 + depth) * big, stretch)
+	if _SPK and Time.get_ticks_usec() - _dt0 > 8000:
+		print("SPKD deform ms=", (Time.get_ticks_usec() - _dt0) / 1000, " ", name)
 	var e := sev - 7.0
 	var front := ld.z > 0.6
 	var rear := ld.z < -0.6
@@ -862,10 +881,48 @@ func _bumper_hit(bk: float, e: float, ld: Vector3) -> void:
 		FX.debris(get_tree().current_scene, bn.global_position, paint_c, linear_velocity * 0.5 + Vector3(randf_range(-2, 2), 2.5, 0), Vector3(body_size.x * 0.85, 0.24, 0.26))
 		FX.sparks(get_tree().current_scene, bn.global_position)
 
+## Amassado: o carro do jogador amassa na hora; os outros (polícia/trânsito batendo sem parar numa
+## perseguição) entram numa fila e são amassados 1 por quadro de física — antes várias batidas no mesmo
+## quadro somavam 10–15 ms cada (no celular, engasgos de 50–150 ms). Enquanto isso o carro mostra o
+## modelo completo (sem a malha unida do LOD médio) e só volta a unir ~1 s depois da última batida.
+static var _dq: Array = []
+static var _dq_f := -1
 func _deform(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
+	_mid_off()
+	_mid_chk = 1.0
+	var mn = get_tree().current_scene if is_inside_tree() else null
+	if mn != null and mn.get("player") != null and mn.player.vehicle == self:
+		_deform_now(root, pt, dir, depth, radius, stretch)
+		return
+	if _dq.size() > 24:
+		_dq.pop_front()
+	_dq.append([self, root, pt, dir, depth, radius, stretch])
+
+static func _deform_queue() -> void:
+	var f := Engine.get_physics_frames()
+	if f == _dq_f:
+		return
+	_dq_f = f
+	while not _dq.is_empty():
+		var j: Array = _dq.pop_front()
+		if is_instance_valid(j[0]) and is_instance_valid(j[1]):
+			j[0]._mid_off()
+			j[0]._mid_chk = maxf(j[0]._mid_chk, 1.0)
+			var t0 := Time.get_ticks_usec()
+			j[0]._deform_now(j[1], j[2], j[3], j[4], j[5], j[6])
+			if _SPK and Time.get_ticks_usec() - t0 > 8000:
+				print("SPKD deformq ms=", (Time.get_ticks_usec() - t0) / 1000, " fila=", _dq.size())
+			return
+
+func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
 	for n in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
 		if mi.mesh == null or not (mi.mesh is ArrayMesh) or mi.get_parent() is VehicleWheel3D or mi.name == "lod" or not mi.visible:
+			continue
+		# a malha unida do LOD médio NÃO se amassa: ela é refeita das peças (que amassam) pela assinatura.
+		# Amassar ela custava muito (10–20 mil vértices em GDScript a cada batida = engasgo na perseguição)
+		# e dava erro de índice quando ela era refeita com outro número de vértices.
+		if mi == _mid or mi.name == "mid":
 			continue
 		# não amassa o motorista/piloto (moto: ele fica dentro do modelo)
 		var anc: Node = mi.get_parent()
@@ -887,14 +944,33 @@ func _deform(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float,
 		var aabb := mesh.get_aabb().grow(radius / minf(stretch.x, minf(stretch.y, stretch.z)))
 		if not aabb.has_point(lp):
 			continue
-		var out := ArrayMesh.new()
-		var changed := false
 		var m0: ArrayMesh = mi.get_meta("mesh0") if mi.has_meta("mesh0") else mesh
 		var maxd: float = 0.42 if body_size.z > 6.5 else 0.2      # amassado máximo por ponto
+		# vértices guardados na própria malha (meta "vc"): sem copiar todos os arrays de cada superfície só
+		# para descobrir que a batida não chega nela
+		var vc: Array = _vcache(mesh)
+		var hit_s := {}
+		for si in vc.size():
+			var vv: PackedVector3Array = vc[si]
+			for v in vv:
+				if ((v - lp) * stretch).length_squared() < radius * radius:
+					hit_s[si] = true
+					break
+		if hit_s.is_empty():
+			continue
+		var v0c: Array = _vcache(m0)
+		var out := ArrayMesh.new()
+		var changed := false
+		var out_vc: Array = []
 		for si in mesh.get_surface_count():
 			var arr := mesh.surface_get_arrays(si)
+			if not hit_s.has(si):
+				out_vc.append(vc[si])
+				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+				out.surface_set_material(si, mesh.surface_get_material(si))
+				continue
 			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var v0s: PackedVector3Array = m0.surface_get_arrays(si)[Mesh.ARRAY_VERTEX] if m0 != mesh else vs.duplicate()
+			var v0s: PackedVector3Array = v0c[si] if si < v0c.size() and (v0c[si] as PackedVector3Array).size() == vs.size() else vs.duplicate()
 			var any := false
 			for vi in vs.size():
 				var v: Vector3 = vs[vi]
@@ -917,6 +993,7 @@ func _deform(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float,
 				arr[Mesh.ARRAY_NORMAL] = _normals(vs, arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array())
 				if arr[Mesh.ARRAY_TANGENT] != null:
 					arr[Mesh.ARRAY_TANGENT] = null
+			out_vc.append(vs)
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			out.surface_set_material(si, mesh.surface_get_material(si))
 		if false:
@@ -924,7 +1001,19 @@ func _deform(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float,
 		if changed:
 			if not mi.has_meta("mesh0"):
 				mi.set_meta("mesh0", mesh)
+			out.set_meta("vc", out_vc)
 			mi.mesh = out
+
+## vértices de cada superfície de uma malha, guardados nela (malhas de modelo são compartilhadas entre
+## carros iguais: a leitura vale para todos; malha amassada é só deste carro)
+static func _vcache(m: ArrayMesh) -> Array:
+	if m.has_meta("vc"):
+		return m.get_meta("vc")
+	var vc: Array = []
+	for si in m.get_surface_count():
+		vc.append(m.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
+	m.set_meta("vc", vc)
+	return vc
 
 ## normais recalculadas depois de amassar (com as antigas o amassado quase não aparecia na luz)
 static func _normals(vs: PackedVector3Array, ix: PackedInt32Array) -> PackedVector3Array:
@@ -1035,6 +1124,8 @@ var _mainn: Node = null
 var hold_far := false       # OTIMIZAÇÃO: trânsito longe e fora da vista fica congelado (sem física) até chegar perto
 func _physics_process(dt: float) -> void:
 	_t += dt
+	if not _dq.is_empty():
+		_deform_queue()
 	if _mainn == null:
 		_mainn = get_tree().current_scene
 	if hold_far:

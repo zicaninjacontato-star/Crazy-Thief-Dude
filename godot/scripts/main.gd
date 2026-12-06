@@ -105,6 +105,22 @@ var _snd_t := {}
 var shark_t := 0.0
 
 func _ready() -> void:
+	FX.prewarm()          # texturas de sangue numa thread enquanto a cidade monta
+	if OS.get_environment("SPIKEGDB") != "":
+		add_child(load("res://scripts/spkwatch.gd").new())
+	if _spk_on:
+		var SP = load("res://scripts/spkprobe.gd")
+		_spk_a = SP.new()
+		_spk_a.last = false
+		_spk_a.process_priority = -1000
+		_spk_a.process_physics_priority = -1000
+		add_child(_spk_a)
+		_spk_b = SP.new()
+		_spk_b.process_priority = 1000
+		_spk_b.process_physics_priority = 1000
+		add_child(_spk_b)
+		get_tree().node_removed.connect(func(n): if _spk_rm.size() < 40: _spk_rm.append(str(n.name) + ":" + n.get_class() + ("/" + n.get_parent().name if n.get_parent() else "")))
+		get_tree().node_added.connect(func(n): if _spk_ad.size() < 40: _spk_ad.append(str(n.name) + ":" + n.get_class()))
 	rng.seed = 7
 	if FileAccess.file_exists("res://build.txt"):
 		build_id = FileAccess.get_file_as_string("res://build.txt").strip_edges()
@@ -229,6 +245,7 @@ func _ready() -> void:
 	add_child(music)
 	music.setup(self)
 	hud.radio_pressed.connect(func(): music.next_station())
+	hud.lights_pressed.connect(_toggle_lights)
 	weather = preload("res://scripts/weather.gd").new()
 	add_child(weather)
 	weather.setup(self)
@@ -241,6 +258,8 @@ func _ready() -> void:
 	ui.apply_now()
 	while not audio.collect():
 		await get_tree().process_frame
+	if FX._splats.is_empty():
+		FX._make_splats()
 	_lprof("espera dos sons")
 	if async_load:
 		title.done()
@@ -299,6 +318,7 @@ func call_service(kind: String) -> void:
 		path = route_path(road_snap(pp + Vector3(120, 0, 0)), road_snap(pp))
 	if path.size() < 2:
 		return
+	path = missions.lane_path(path)
 	var dir: Vector3 = (path[1] - path[0]).normalized()
 	var car
 	if kind == "police" and vila:
@@ -521,7 +541,7 @@ func _visit_leave(vs: Dictionary) -> void:
 	# vai embora pelas ruas até um ponto longe
 	var a := rng.randf() * TAU
 	var far: Vector3 = road_snap(car.global_position + Vector3(cos(a), 0, sin(a)) * 220.0)
-	vs.path = route_path(car.global_position, far)
+	vs.path = missions.lane_path(route_path(car.global_position, far))
 	vs.i = 1
 	vs.target = far
 	vs.state = "leaving"
@@ -857,9 +877,10 @@ func _spawn_car(pos: Vector3, yaw: float, paint: Color, police := false, kind :=
 	cars.append(c)
 	return c
 
-func _spawn_arcade(kind: String, pos: Vector3, yaw: float, paint: Color):
+func _spawn_arcade(kind: String, pos: Vector3, yaw: float, paint: Color, pol := false):
 	var t0 := Time.get_ticks_usec()
 	var a := Arcade.new()
+	a.police = pol
 	add_child(a)
 	a.setup(kind, paint)
 	prof_arc[0] += Time.get_ticks_usec() - t0
@@ -2180,6 +2201,9 @@ func _physics_process(dt: float) -> void:
 			b = maxf(b, maxf(0.0, -k.y))
 		c.throttle = g - b
 		c.brake_in = 0.0          # quem dirige é o jogador (nada de freio "preso" de outra cena)
+		if hud.hbrk:              # botão FREIO: só freia (não engata ré)
+			c.throttle = 0.0
+			c.brake_in = 1.0
 		c.steer_in = -mv.x
 		c.handbrake = Input.is_action_pressed("jump")
 		if "stick" in c:
@@ -2215,6 +2239,8 @@ func _physics_process(dt: float) -> void:
 	var _t6 := Time.get_ticks_usec()
 	_water_tick(dt)
 	var _t7 := Time.get_ticks_usec()
+	if _spk_on and _t7 - _tpp0 > 25000:
+		print("SPKP ", frames, " ", [["crimes+door", _t1 - _t0], ["props", _t2 - _t1], ["car_vs_player", _t3 - _t2], ["police", _t4 - _t3], ["gangs", _t5 - _t4], ["zones+missions", _t6 - _t5], ["water", _t7 - _t6], ["pre", _t0 - _tpp0]])
 	if _tp_in:
 		for kv in [["crimes+door", _t1 - _t0], ["props", _t2 - _t1], ["car_vs_player", _t3 - _t2], ["police", _t4 - _t3], ["gangs", _t5 - _t4], ["zones+missions", _t6 - _t5], ["water", _t7 - _t6], ["pre", _t0 - _tpp0]]:
 			var e2: Array = _tp_acc.get("M_" + kv[0], [0, 0])
@@ -2302,7 +2328,7 @@ func _tune_tick(dt: float) -> void:
 	if turn > 0.0:
 		want_yaw = lerp_angle(atan2(-tune.out.x, -tune.out.z), atan2(tune.out.x, tune.out.z), turn * turn * (3.0 - 2.0 * turn))
 	tune.yaw = lerp_angle(tune.yaw, want_yaw, minf(1.0, dt * 5.0)) if turn <= 0.0 else want_yaw
-	c.global_transform = Transform3D(Basis(Vector3.UP, tune.yaw), pos)
+	c.global_transform = Transform3D(Basis(Vector3.UP, tune.yaw), pos + Vector3(0, c.get_meta("susp_dy", 0.0), 0))
 	c.linear_velocity = Vector3.ZERO
 	c.angular_velocity = Vector3.ZERO
 	# câmera: começa na rua olhando o carro entrar e termina girando em volta dele
@@ -2641,8 +2667,9 @@ func _zones_hud() -> void:
 
 ## estrelas por "calor": cada crime soma pontos; os limiares crescem muito. 5★ (exército) só com
 ## matança de verdade: muitos pontos E muitos policiais mortos.
-const HEAT := [0.0, 1.0, 5.0, 13.0, 28.0, 55.0]
-const ARMY_COP_KILLS := 12
+## Lote 37: subia devagar demais (2★ = 5 mortes, 4★ = 28 pontos) → limiares bem menores
+const HEAT := [0.0, 1.0, 3.0, 6.0, 11.0, 18.0]
+const ARMY_COP_KILLS := 6
 var heat := 0.0
 var cop_kills := 0
 var _indoor := 0.0
@@ -2672,7 +2699,26 @@ func _msg(t: String, force := false) -> void:
 	hud.hint.text = t
 	msg_t = 3.0
 
+var _spk_last := 0
+var _spk_on := OS.get_environment("SPIKE") != ""
+var _spk_a: Node = null
+var _spk_rm: Array = []
+var _spk_ad: Array = []
+var _spk_b: Node = null
 func _process(dt: float) -> void:
+	if _spk_on:
+		var now := Time.get_ticks_usec()
+		if _spk_last > 0 and now - _spk_last > int(OS.get_environment("SPIKE")) * 1000 and frames > 60:
+			print("SPK ", frames, " ms=", (now - _spk_last) / 1000, " units=", police.units.size(), " cops=", police.cops.size(), " stars=", wanted, " nodes=", get_tree().get_node_count(), " phys=", snappedf(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000, 0.1), " proc=", snappedf(Performance.get_monitor(Performance.TIME_PROCESS) * 1000, 0.1))
+		if _spk_last > 0 and now - _spk_last > int(OS.get_environment("SPIKE")) * 1000 and frames > 60 and _spk_a != null:
+			var A: Dictionary = _spk_a.stamps
+			var B: Dictionary = _spk_b.stamps
+			print("SPKT prev_proc_end->phys0=", (A.get("f0", 0) - B.get("p1", 0)) / 1000, " phys=", (B.get("f1", 0) - A.get("f0", 0)) / 1000, " phys1->proc0=", (A.get("p0", 0) - B.get("f1", 0)) / 1000, " prev_proc=", (B.get("p1", 0) - A.get("p0prev", 0)) / 1000, " phys_steps=", A.get("f0n", 0))
+			print("SPKG deferred=", (B.get("d", 0) - B.get("p1", 0)) / 1000, " d->r0=", (B.get("r0", 0) - B.get("d", 0)) / 1000, " render=", (B.get("r1", 0) - B.get("r0", 0)) / 1000, " r1->pf=", (B.get("pf", 0) - B.get("r1", 0)) / 1000, " pf->phys0=", (A.get("f0", 0) - B.get("pf", 0)) / 1000)
+			print("SPKN removed=", _spk_rm, " added=", _spk_ad)
+		_spk_rm.clear()
+		_spk_ad.clear()
+		_spk_last = now
 	if not _tp.is_empty() and not _tp_in:
 		_tp_run(false, dt)
 		if true:
@@ -2907,6 +2953,9 @@ func _process(dt: float) -> void:
 	hud.siren_avail = pv != null and pv.get("police") == true
 	hud.radio_avail = pv != null and pv.get("police") != true and pv is VehicleBody3D
 	hud.radio_on = music != null and music.station >= 0
+	hud.hbrake_avail = pv != null and pv is VehicleBody3D
+	hud.lights_avail = pv != null and pv is VehicleBody3D and pv.get("variant") != "bike"
+	hud.lights_on = hud.lights_avail and daynight.headlights_on(pv)
 	hud.siren_on = own_siren
 	if own_siren:
 		audio.set_siren(true, 0.0)
@@ -3668,6 +3717,24 @@ func _test9(v: String) -> void:
 					"-cars":
 						for c in cars:
 							if c != player.vehicle: off.call(c)
+	if v == "susp":
+		# suspensão: 4 sedãs com Original/Esportiva/Rebaixada/Elevada + um que cai de 1,2 m (molas)
+		if frames == 10:
+			player.global_position = Vector3(-64, 0.3, 30)
+			cam_yaw = 1.6
+			cam_pitch = -0.1
+			for i in 5:
+				var cs = _spawn_car(Vector3(-76.0 - i * 6.0, 0.8 + (1.2 if i == 4 else 0.0), 38.0), PI * 0.5, Color(0.7, 0.2, 0.2), false, "sedan")
+				cs.set_meta("st", i)
+				if i < 4:
+					TUNING._susp(cs, i)
+		if frames >= 12 and frames % 6 == 0 and frames < 160:
+			var line := "SUSP %d" % frames
+			for cs2 in cars:
+				if is_instance_valid(cs2) and cs2.has_meta("st"):
+					var w0 = cs2.wheels[0]
+					line += " | %d y=%.3f vy=%.2f rest=%.2f k=%.0f c=%s" % [cs2.get_meta("st"), cs2.global_position.y, cs2.linear_velocity.y, w0.wheel_rest_length, w0.suspension_stiffness, w0.is_in_contact()]
+			print(line)
 	if v == "midlod":
 		# LOD intermediário dos carros: mesma vista com e sem (draw calls + fotos para comparar)
 		if frames == 10:
@@ -3742,6 +3809,11 @@ func _test9(v: String) -> void:
 			player.global_position = pc3.global_position
 			vehanim.cancel()
 			finish_enter(pc3)
+		if frames == 10 and OS.get_environment("TPWANT") != "":
+			god = true
+			_raise_wanted(int(OS.get_environment("TPWANT")))
+		if frames % 200 == 0 and OS.get_environment("TPWANT") != "":
+			print("TPW ", frames, " stars=", wanted, " units=", police.units.size(), " cops=", police.cops.size(), " heli=", police.heli != null, " rb=", police.roadblocks.size())
 		if player.vehicle and frames > 6 and OS.get_environment("TPWALK") == "":
 			var vv3: float = player.vehicle.linear_velocity.length()
 			player.vehicle.throttle = 0.6 if vv3 < 11.0 else 0.0
@@ -4073,6 +4145,27 @@ func _test9(v: String) -> void:
 		if frames > 5:
 			cam_yaw = {"station": PI * 0.5 + 0.3, "station2": 0.5, "station3": PI}[v]
 			cam_pitch = -0.05 if v == "station" else 0.25
+	if v == "stheli":
+		# helicóptero parado no heliponto da delegacia; com 4★ ele decola atrás do jogador
+		var hp0: Vector3 = city.station.heli
+		if frames == 4:
+			var fr: Vector3 = city.station.front
+			player.global_position = fr + (fr - hp0).normalized() * Vector3(1, 0, 1) * 14.0 + Vector3(0, 0.5, 0)
+			player.global_position.y = 0.6
+		if frames > 5:
+			var dd: Vector3 = hp0 - player.global_position
+			cam_yaw = atan2(-dd.x, -dd.z) + float(OS.get_environment("CYAW") if OS.get_environment("CYAW") != "" else "0")
+			cam_pitch = float(OS.get_environment("CPITCH") if OS.get_environment("CPITCH") != "" else "-0.35")
+		if frames == 60:
+			wanted = 4
+			heat = HEAT[4]
+			_raise_wanted(1)
+		if frames % 30 == 0:
+			var sh = null
+			for c in cars:
+				if is_instance_valid(c) and c is Arcade and c.police and (c.has_meta("station_heli") or c == police.heli):
+					sh = c
+			print("STH ", frames, " pad=", hp0.snapped(Vector3.ONE * 0.1), " heli=", (sh.global_position.snapped(Vector3.ONE * 0.1) if sh else null), " parked=", (sh.has_meta("station_heli") if sh else null), " is_police_heli=", (sh == police.heli if sh else null), " stars=", wanted)
 	if v == "busted2":
 		if frames == 6:
 			combat.busted()
@@ -6201,8 +6294,15 @@ func _test_views() -> void:
 				for k in [["wheels", 3], ["sticker", 2], ["engine", 2], ["paint", Color(0.92, 0.92, 0.93).to_html()]]:
 					ui._tune_set(k[0], k[1])
 			print("TUN cost=", TUNING.cost(ui._tune_old, ui._tune_new), " mods=", tune.car.mods)
+		if frames == 74 and OS.get_environment("SUSPLV") != "":
+			TUNING._susp(tune.car, int(OS.get_environment("SUSPLV")))
 		if frames == 76:
 			tune_cam(float(OS.get_environment("TANG")) if OS.get_environment("TANG") != "" else 0.9)
+		if frames == 78 and OS.get_environment("SUSPLV") != "" and not tune.is_empty():
+			var wy := 0.0
+			for w in tune.car.wheels:
+				wy += w.global_position.y - tune.car.global_position.y
+			print("TSUSP lv=", OS.get_environment("SUSPLV"), " car_y=", snappedf(tune.car.global_position.y, 0.001), " wheel_rel=", snappedf(wy / 4.0, 0.001))
 		if frames in [40, 70, 100, 130] and player.vehicle:
 			var c0 = player.vehicle
 			var wd := 0.0
@@ -6264,6 +6364,55 @@ func _test_views() -> void:
 			my_car.take_damage(200.0)
 		if frames % 20 == 0:
 			print("EXP ", frames, " car_dead=", my_car.dead, " hp=", snappedf(hp, 1), " down=", snappedf(combat.down_t, 0.1))
+	if v == "propbreak" and frames in [30, 60, 90]:
+		# tempo de derrubar um poste/árvore (antes: tirava a colisão do corpo gigante da cidade = engasgo)
+		var pi := -1
+		for i in city.props.size():
+			if city.props[i].alive and city.props[i].pos.distance_to(player.global_position) < 200.0:
+				pi = i
+				break
+		var t0 := Time.get_ticks_usec()
+		city.break_prop(pi, Vector3(8, 0, 0), null)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		print("PBK ", frames, " prop=", pi, " ms=", (Time.get_ticks_usec() - t0) / 1000, " shapes=", city.body.get_child_count())
+	if v == "brakelight":
+		# botões FREIO (só freia) e FAROL (liga/desliga a qualquer hora)
+		if frames == 4:
+			var bc = _spawn_car(Vector3(-230.0, 0.8, -332.6), PI * 0.5, Color.RED, false, "sedan")
+			player.global_position = bc.global_position
+			vehanim.cancel()
+			finish_enter(bc)
+		if frames > 8 and frames < 90:
+			hud.gas = true
+		if frames == 90:
+			hud.gas = false
+			hud.hbrk = true
+		if frames == 40:
+			_toggle_lights()
+		if player.vehicle and frames % 10 == 0:
+			var lit_n := 0
+			for cl in daynight.car_lights:
+				if cl.car == player.vehicle and cl.l.visible: lit_n += 1
+			print("BRL ", frames, " v=", snappedf(player.vehicle.forward_speed(), 0.1), " thr=", player.vehicle.throttle, " brk_in=", player.vehicle.brake_in, " lights_on=", hud.lights_on, " spot=", lit_n, " btns=", hud.buttons.has("hbrake"), hud.buttons.has("lights"))
+	if v == "wanted" and frames == 3 and OS.get_environment("RGBENCH") != "":
+		var rr := RandomNumberGenerator.new()
+		rr.seed = 5
+		route_path(Vector3.ZERO, Vector3(10, 0, 10))
+		var tmax := 0
+		var tsum := 0
+		for i in 60:
+			var a0 := Vector3(rr.randf_range(-250, 300), 0, rr.randf_range(-700, 400))
+			var b0 := Vector3(rr.randf_range(-250, 300), 0, rr.randf_range(-700, 400))
+			var t0 := Time.get_ticks_usec()
+			route_path(a0, b0)
+			var tt := Time.get_ticks_usec() - t0
+			tsum += tt
+			tmax = maxi(tmax, tt)
+		var t1 := Time.get_ticks_usec()
+		for i in 60:
+			road_snap(Vector3(rr.randf_range(-250, 300), 0, rr.randf_range(-700, 400)))
+		print("RGB nodes=", _rg_pts.size(), " segs=", _rg_segs.size(), " avg_us=", tsum / 60, " max_us=", tmax, " snap_us=", (Time.get_ticks_usec() - t1) / 60)
 	if v == "wanted":
 		if frames == 2 and OS.get_environment("WPOS") != "":
 			var wp: PackedStringArray = OS.get_environment("WPOS").split(",")
@@ -7038,18 +7187,37 @@ func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 		extra[NA].append([NB, dd])
 		extra[NB].append([NA, dd])
 	# Dijkstra (conjunto aberto pequeno)
+	# fila de prioridade (heap binário) em vez de varrer o conjunto aberto a cada passo:
+	# a polícia recalcula a rota de cada viatura a cada 1,5 s (custo caía no celular em perseguição)
 	var dist := {NA: 0.0}
 	var prev := {}
-	var open := {NA: true}
 	var done := {}
-	while not open.is_empty():
-		var u := -1
-		var ud := 1e18
-		for k in open.keys():
-			if dist[k] < ud:
-				ud = dist[k]
-				u = k
-		open.erase(u)
+	var hd: Array = [0.0]       # distâncias no heap
+	var hn: Array = [NA]        # nós no heap
+	while not hn.is_empty():
+		var ud: float = hd[0]
+		var u: int = hn[0]
+		var ld: float = hd.pop_back()
+		var ln: int = hn.pop_back()
+		if not hn.is_empty():
+			# desce o último elemento a partir da raiz
+			var i := 0
+			var nh := hn.size()
+			while true:
+				var l := i * 2 + 1
+				if l >= nh:
+					break
+				var r := l + 1
+				var m := l if (r >= nh or hd[l] <= hd[r]) else r
+				if hd[m] >= ld:
+					break
+				hd[i] = hd[m]
+				hn[i] = hn[m]
+				i = m
+			hd[i] = ld
+			hn[i] = ln
+		if done.has(u) or ud > float(dist.get(u, 1e18)):
+			continue
 		done[u] = true
 		if u == NB:
 			break
@@ -7066,7 +7234,19 @@ func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 			if not dist.has(v) or nd2 < dist[v]:
 				dist[v] = nd2
 				prev[v] = u
-				open[v] = true
+				# sobe no heap
+				var j := hd.size()
+				hd.append(nd2)
+				hn.append(v)
+				while j > 0:
+					var pj := (j - 1) / 2
+					if hd[pj] <= nd2:
+						break
+					hd[j] = hd[pj]
+					hn[j] = hn[pj]
+					j = pj
+				hd[j] = nd2
+				hn[j] = v
 	if not prev.has(NB) and NB != NA:
 		out.append(b)
 		return out
@@ -7090,6 +7270,16 @@ func _toggle_siren() -> void:
 		pv.siren_on = not pv.siren_on
 		pv.beacon = false
 		audio.play("click", null, -4.0)
+
+## farol do carro do jogador: o botão inverte o estado atual (automático = aceso à noite);
+## meta "head" 1 = sempre aceso, 2 = sempre apagado
+func _toggle_lights() -> void:
+	var pv = player.vehicle
+	if pv == null:
+		return
+	pv.set_meta("head", 2 if daynight.headlights_on(pv) else 1)
+	daynight._assign()
+	audio.play("click", null, -4.0)
 
 ## piso sob o jogador (som dos passos)
 func _surface() -> String:
@@ -7422,6 +7612,11 @@ func _spawn_places() -> void:
 				h.rag_alive = false
 				h.ragdoll(dir * 2.5 + Vector3(0, 0.6, 0))
 				_add_wanted(1))
+		# helicóptero da polícia parado no heliponto da delegacia (é ele que decola com 4★; roubar = +2★)
+		if not city.station.is_empty() and city.station.has("heli"):
+			var ph = _spawn_arcade("heli", city.station.heli + Vector3(0, 0.6, 0), PI * 0.5, Color(0.1, 0.18, 0.45), true)
+			if ph:
+				ph.set_meta("station_heli", true)
 		# helicóptero do hospital parado no heliponto
 		var hh = _spawn_arcade("heli", hs.heli + Vector3(0, 0.6, 0), PI * 0.5, Color(0.95, 0.95, 0.96))
 		if hh:

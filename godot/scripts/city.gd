@@ -1658,15 +1658,20 @@ func _mesh_box(size: Vector3) -> BoxMesh:
 	b.size = size
 	return b
 
-func _prop_shape(p: Vector3, r: float, h: float) -> CollisionShape3D:
+func _prop_shape(p: Vector3, r: float, h: float) -> Node3D:
+	# corpo estático próprio (mesma camada/máscara do corpo da cidade): derrubar = apagar só este corpo
+	var sb := StaticBody3D.new()
+	sb.collision_layer = body.collision_layer
+	sb.collision_mask = body.collision_mask
+	sb.position = p + Vector3(0, h * 0.5, 0)
 	var cs := CollisionShape3D.new()
 	var cy := CylinderShape3D.new()
 	cy.radius = r
 	cy.height = h
 	cs.shape = cy
-	cs.position = p + Vector3(0, h * 0.5, 0)
-	body.add_child(cs)
-	return cs
+	sb.add_child(cs)
+	add_child(sb)
+	return sb
 
 func _pcell(p: Vector3) -> Vector2i:
 	return Vector2i(floori(p.x / 10.0), floori(p.z / 10.0))
@@ -1690,7 +1695,10 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	if not pr.alive:
 		return
 	pr.alive = false
-	pr.shape.queue_free()
+	# a colisão fica num corpo próprio do poste/árvore (ver _prop_shape): tirar uma forma do corpo gigante
+	# da cidade (~5.500 formas) refazia a estrutura inteira = 70 ms no PC e quase 2 s numa perseguição
+	if is_instance_valid(pr.shape):
+		pr.shape.queue_free()
 	if not pr.has("xf0"):
 		var a: MultiMesh = (pmm.pole if pr.type == "lamp" else pmm.trunk).multimesh
 		var b2: MultiMesh = (pmm.head if pr.type == "lamp" else pmm.crown).multimesh

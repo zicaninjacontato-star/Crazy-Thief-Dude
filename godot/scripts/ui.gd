@@ -759,6 +759,9 @@ func _hed_flags() -> void:
 	h.can_enter = true
 	h.armed = _hed_drive
 	h.siren_avail = _hed_drive
+	h.radio_avail = _hed_drive
+	h.lights_avail = _hed_drive
+	h.hbrake_avail = _hed_drive
 	h.rob_avail = not _hed_drive
 	h.hostage_on = false
 	h.swim_mode = _hed_mode == 2         # nadando: MERGULHAR e SUBIR aparecem para arrumar

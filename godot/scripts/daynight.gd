@@ -155,14 +155,24 @@ func apply(dt: float, force := false) -> void:
 	for cl in car_lights:
 		var s: SpotLight3D = cl.l
 		var c = cl.car
-		if c == null or not is_instance_valid(c) or head_e <= 0.0:
+		var he := head_e
+		if c != null and is_instance_valid(c) and c.get_meta("head", 0) == 1:
+			he = maxf(he, 4.0)
+		if c == null or not is_instance_valid(c) or he <= 0.0:
 			s.visible = false
 			continue
 		s.visible = true
-		s.light_energy = head_e
+		s.light_energy = he
 		var front: float = c.body_size.z * 0.5 if "body_size" in c else 2.2
 		var xf: Transform3D = c.global_transform
 		s.global_transform = Transform3D(xf.basis * Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, -0.12), xf * Vector3(0, 0.75, front))
+
+## farol aceso? (automático = à noite; o jogador pode forçar aceso/apagado no carro dele)
+func headlights_on(c) -> bool:
+	var hm: int = c.get_meta("head", 0) if is_instance_valid(c) else 0
+	if hm == 1: return true
+	if hm == 2: return false
+	return night > 0.25
 
 ## liga as luzes reais só nos postes e carros mais próximos do jogador
 func _assign() -> void:
@@ -185,5 +195,8 @@ func _assign() -> void:
 	if main.player.vehicle and main.player.vehicle in cars:
 		cars.erase(main.player.vehicle)
 		cars.push_front(main.player.vehicle)
+	cars = cars.filter(func(c): return c.get_meta("head", 0) != 2)
+	if not lit:       # de dia: só o carro que o jogador acendeu
+		cars = cars.filter(func(c): return c.get_meta("head", 0) == 1)
 	for i in car_lights.size():
-		car_lights[i].car = cars[i] if (lit and i < n_car and i < cars.size()) else null
+		car_lights[i].car = cars[i] if (i < n_car and i < cars.size()) else null

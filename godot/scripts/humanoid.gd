@@ -1261,6 +1261,9 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 		fo[0].rotation.x = -0.4
 		bones.head.rotation.z = -0.15
 		return
+	if hide_gun and arm_pose == "":
+		# celular na mão (câmera do celular, 1ª pessoa): arma guardada = braços soltos, sem pose de arma
+		return
 	if throw_t > 0.0:
 		throw_t -= dt
 		var tk := clampf(throw_t / 0.5, 0.0, 1.0)

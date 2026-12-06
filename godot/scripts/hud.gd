@@ -7,6 +7,7 @@ signal weapon_pressed
 signal shop_pressed
 signal siren_pressed
 signal radio_pressed
+signal lights_pressed
 signal rob_pressed
 signal hostage_pressed
 signal cam_pressed
@@ -144,6 +145,10 @@ var siren_avail := false      # dirigindo viatura
 var siren_on := false
 var radio_avail := false      # dirigindo carro comum (rádio)
 var radio_on := false
+var lights_avail := false     # dirigindo carro (farol liga/desliga)
+var lights_on := false
+var hbrake_avail := false     # dirigindo carro: FREIO só freia (o botão de baixo é freio + ré)
+var hbrk := false
 var rob_avail := false        # NPC rendido na mira
 var hostage_on := false
 var map_route: PackedVector3Array = PackedVector3Array()   # rastro até o destino
@@ -308,6 +313,11 @@ func _layout() -> void:
 		buttons["siren"] = Rect2(s.x - b * 2 - 44, s.y * 0.38, b, b)
 	if driving and radio_avail:
 		buttons["radio"] = Rect2(s.x - b * 2 - 44 - (b + 20 if siren_avail else 0), s.y * 0.38, b, b)
+	if driving and lights_avail:
+		var nrow: int = int(siren_avail) + int(radio_avail)
+		buttons["lights"] = Rect2(s.x - b * 2 - 44 - (b + 20) * nrow, s.y * 0.38, b, b)
+	if driving and hbrake_avail and not passenger:
+		buttons["hbrake"] = Rect2(s.x - b * 3 - 64, s.y - b - 30, b, b * 1.15)
 	buttons["weapon"] = Rect2(s.x - 170, 122, 150, 78)
 	if reload_avail and not driving:
 		buttons["reload"] = Rect2(s.x - 240, 128, 64, 64)
@@ -320,11 +330,11 @@ func _layout() -> void:
 		buttons["mask"] = Rect2(384, 30, 64, 64)
 	# passageiro (ônibus/Uber): só descer, sentar/levantar, câmera e celular
 	if passenger:
-		for k in ["gas", "brake", "fire", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "radio", "rob", "hostage"]:
+		for k in ["gas", "brake", "hbrake", "lights", "fire", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "radio", "rob", "hostage"]:
 			buttons.erase(k)
 	# na oficina: nada de sair do carro/acelerar (o painel da oficina controla tudo)
 	if tuning:
-		for k in ["enter", "gas", "brake", "fire", "missile", "siren", "radio", "shop", "weapon", "phone"]:
+		for k in ["enter", "gas", "brake", "hbrake", "lights", "fire", "missile", "siren", "radio", "shop", "weapon", "phone"]:
 			buttons.erase(k)
 	# editor de HUD: deslocamento e escala de cada botão (em volta do centro)
 	for k in buttons.keys():
@@ -427,6 +437,7 @@ func _press(k: String, on: bool) -> void:
 			if on: jump_pressed.emit()
 		"gas": gas = on
 		"brake": brk = on
+		"hbrake": hbrk = on
 		"sprint": sprint = on
 		"fire":
 			fire = on
@@ -454,6 +465,8 @@ func _press(k: String, on: bool) -> void:
 			if on: siren_pressed.emit()
 		"radio":
 			if on: radio_pressed.emit()
+		"lights":
+			if on: lights_pressed.emit()
 		"rob":
 			if on: rob_pressed.emit()
 		"hostage":
@@ -495,7 +508,7 @@ func _draw_controls() -> void:
 	var font := ThemeDB.fallback_font
 	for k in buttons:
 		var r: Rect2 = buttons[k]
-		var on: bool = k in _btn_ids.values() or (k == "aim" and aim) or (k == "siren" and siren_on)
+		var on: bool = k in _btn_ids.values() or (k == "aim" and aim) or (k == "siren" and siren_on) or (k == "lights" and lights_on)
 		var c2 := r.get_center()
 		var rad := minf(r.size.x, r.size.y) * 0.5
 		var white := Color(1, 1, 1, 0.92)
@@ -653,6 +666,27 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 				for a in [-0.9, -0.5, 0.5, 0.9]:
 					var d := Vector2(sin(a), -cos(a))
 					root.draw_line(c + Vector2(0, -0.1) * r + d * r * 0.6, c + Vector2(0, -0.1) * r + d * r * 0.95, col, w * 0.7)
+		"hbrake":
+			# freio: símbolo do pedal/aviso de freio — círculo com parênteses dos lados
+			root.draw_arc(c, r * 0.55, 0, TAU, 28, Color(1, 0.45, 0.4), w * 1.1)
+			root.draw_arc(c, r * 0.85, PI * 0.72, PI * 1.28, 10, Color(1, 0.45, 0.4), w)
+			root.draw_arc(c, r * 0.85, -PI * 0.28, PI * 0.28, 10, Color(1, 0.45, 0.4), w)
+			root.draw_line(c + Vector2(0, -0.3) * r, c + Vector2(0, 0.1) * r, col, w * 1.2)
+			root.draw_circle(c + Vector2(0, 0.3) * r, r * 0.08, col)
+		"lights":
+			# farol: lente em "D" com fachos; amarelo quando ligado
+			var lc := Color(1, 0.9, 0.35) if lights_on else col
+			var pts := PackedVector2Array()
+			for i in 13:
+				var a := -PI * 0.5 + PI * i / 12.0
+				pts.append(c + Vector2(-0.45 + cos(a) * 0.5, sin(a) * 0.5) * r)
+			pts.append(c + Vector2(-0.45, 0.5) * r)
+			root.draw_colored_polygon(pts, lc)
+			for i in 3:
+				var y := (i - 1) * 0.38
+				root.draw_line(c + Vector2(0.2, y) * r, c + Vector2(0.85, y + 0.12) * r, lc if lights_on else Color(col, 0.5), w)
+			if not lights_on:
+				root.draw_line(c + Vector2(-0.8, 0.8) * r, c + Vector2(0.8, -0.8) * r, Color(1, 0.4, 0.4), w)
 		"radio":
 			# rádio: caixa com alto-falante, antena e ondas quando ligado
 			root.draw_rect(Rect2(c + Vector2(-0.8, -0.35) * r, Vector2(1.6, 0.95) * r), col, false, w)

@@ -196,7 +196,8 @@ func _process(dt: float) -> void:
 	combo_t -= dt
 	var p = main.player
 	if p.body and not p.body.ragdolled:
-		p.body.aiming = (aim_t > 0.0 or aim) and weapon != "fist" and weapon != "grenade" and weapon != "molotov" and p.vehicle == null
+		# com a câmera do celular aberta a arma está guardada: nada de pose de mira
+		p.body.aiming = (aim_t > 0.0 or aim) and weapon != "fist" and weapon != "grenade" and weapon != "molotov" and p.vehicle == null and not p.body.hide_gun
 		p.body.guard = aim and weapon == "fist" and p.vehicle == null
 	_cash_tick()
 	_projectiles(dt)

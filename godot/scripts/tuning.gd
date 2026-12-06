@@ -73,9 +73,9 @@ static func apply(c, mods: Dictionary) -> void:
 		pc = c.get_meta("paint0")
 	if c.has_method("repaint") and Color.html(pc) != c.paint_c:
 		c.repaint(Color.html(pc))
-	c.eng_mult = ENG[clampi(int(mods.get("engine", 0)), 0, 3)]
-	c.vmax_mult = VMX[clampi(int(mods.get("engine", 0)), 0, 3)]
-	c.dmg_mult = ARM[clampi(int(mods.get("armor", 0)), 0, 3)]
+	c.eng_mult = ENG[clampi(_mi(mods, "engine"), 0, 3)]
+	c.vmax_mult = VMX[clampi(_mi(mods, "engine"), 0, 3)]
+	c.dmg_mult = ARM[clampi(_mi(mods, "armor"), 0, 3)]
 	# peças antigas: no nó "mods" e presas nas peças da lataria (capô, porta-malas, para-choques, moto)
 	for old in c.model_root.find_children("mods*", "", true, false):
 		if is_instance_valid(old) and old.get_parent():
@@ -88,23 +88,23 @@ static func apply(c, mods: Dictionary) -> void:
 		c.lean.add_child(root)
 	else:
 		c.model_root.add_child(root)
-	_wheels(c, int(mods.get("wheels", 0)))
-	_susp(c, int(mods.get("susp", 0)))
-	_tint(c, int(mods.get("tint", 0)))
+	_wheels(c, _mi(mods, "wheels"))
+	_susp(c, _mi(mods, "susp"))
+	_tint(c, _mi(mods, "tint"))
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := 0
 	if c.kind == "moto":
-		n += _moto_sticker(c, st, int(mods.get("sticker", 0)))
+		n += _moto_sticker(c, st, _mi(mods, "sticker"))
 		n += _moto_parts(c, st, mods, root)
 	else:
 		var kk: String = c.kind if CM.KINDS.has(c.kind) else ("sedan" if c.kind in ["police", "taxi"] else "")
 		if kk != "":
 			var k: Dictionary = CM.KINDS[kk]
 			n += _body_parts(c, st, k, mods, root)
-			n += _interior(c, st, int(mods.get("interior", 0)))
+			n += _interior(c, st, _mi(mods, "interior"))
 		elif c.kind in ["bus", "truck"]:
-			n += _big_sticker(c, st, int(mods.get("sticker", 0)))
+			n += _big_sticker(c, st, _mi(mods, "sticker"))
 	if n > 0:
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
@@ -157,7 +157,7 @@ static func _body_parts(c, st0: SurfaceTool, k: Dictionary, mods: Dictionary, ro
 	var hood_z1 := hz - 1.35
 	hood_z0 = hzr[1]
 	hood_z1 = hzr[0] + 0.05
-	match int(mods.get("hood", 0)):
+	match _mi(mods, "hood"):
 		1:
 			var z := hzc
 			_bx(g_hood, Vector3(0.62, 0.1, 0.72), Vector3(0, _top(k, z) + 0.06, z), paint.darkened(0.1))
@@ -176,7 +176,7 @@ static func _body_parts(c, st0: SurfaceTool, k: Dictionary, mods: Dictionary, ro
 	# porta-malas
 	var tz0 := -hz + 0.12
 	var tz1 := -hz + 0.95
-	match int(mods.get("trunk", 0)):
+	match _mi(mods, "trunk"):
 		1:
 			_strip(g_trunk, k, tz0, tz1, 0.0, W * 0.66, carbon, 0.035, 0.016)
 			n += 1
@@ -185,7 +185,7 @@ static func _body_parts(c, st0: SurfaceTool, k: Dictionary, mods: Dictionary, ro
 			_bx(g_trunk, Vector3(W * 0.74, 0.07, 0.24), Vector3(0, _top(k, z) + 0.06, z), paint, Basis(Vector3.RIGHT, 0.35))
 			n += 1
 	# adesivos
-	match int(mods.get("sticker", 0)):
+	match _mi(mods, "sticker"):
 		1:
 			for s in [-1.0, 1.0]:
 				_strip(st, k, hz - 0.08, -hz + 0.12, 0.2 * s, 0.2, Color(0.95, 0.95, 0.95) if paint.v < 0.7 else Color(0.08, 0.08, 0.1), 0.006, 0.008)
@@ -238,7 +238,7 @@ static func _body_parts(c, st0: SurfaceTool, k: Dictionary, mods: Dictionary, ro
 	if tall:
 		rz = -hz + 0.12
 		ry = _top(k, rz + 0.1)
-		match int(mods.get("spoiler", 0)):
+		match _mi(mods, "spoiler"):
 			1:
 				_bx(st, Vector3(W * 0.78, 0.05, 0.2), Vector3(0, ry + 0.02, rz - 0.02), dark, Basis(Vector3.RIGHT, 0.25))
 				n += 1
@@ -250,7 +250,7 @@ static func _body_parts(c, st0: SurfaceTool, k: Dictionary, mods: Dictionary, ro
 					_bx(st, Vector3(0.05, 0.16, 0.1), Vector3(0.5 * s, ry + 0.08, rz + 0.05), dark)
 				_bx(st, Vector3(W * 0.9, 0.05, 0.36), Vector3(0, ry + 0.17, rz - 0.02), carbon, Basis(Vector3.RIGHT, -0.1))
 				n += 1
-	match int(mods.get("spoiler", 0) if not tall else 0):
+	match (_mi(mods, "spoiler") if not tall else 0):
 		1:
 			_bx(st, Vector3(W * 0.82, 0.06, 0.12), Vector3(0, ry + 0.04, rz - 0.02), dark, Basis(Vector3.RIGHT, -0.3))
 			n += 1
@@ -267,7 +267,7 @@ static func _body_parts(c, st0: SurfaceTool, k: Dictionary, mods: Dictionary, ro
 			n += 1
 	# para-choques: presos no para-choque de verdade (y 0,37, pontas em ±(L/2 − 0,05)), por fora dele
 	var fz := hz + 0.02
-	match int(mods.get("fbumper", 0)):
+	match _mi(mods, "fbumper"):
 		1:
 			_bx(g_fb, Vector3(W * 0.86, 0.035, 0.22), Vector3(0, 0.24, fz + 0.04), carbon)          # splitter
 			for s in [-1.0, 1.0]:
@@ -284,7 +284,7 @@ static func _body_parts(c, st0: SurfaceTool, k: Dictionary, mods: Dictionary, ro
 			_bx(g_fb, Vector3(0.6, 0.3, 0.05), Vector3(0, 0.66, fz + 0.22), Color(0.25, 0.25, 0.27))
 			n += 1
 	var rzb := -hz - 0.02
-	match int(mods.get("rbumper", 0)):
+	match _mi(mods, "rbumper"):
 		1:
 			_bx(g_rb, Vector3(W * 0.78, 0.04, 0.24), Vector3(0, 0.24, rzb - 0.04), carbon)          # difusor
 			for q in 5:
@@ -415,6 +415,9 @@ static func _susp(c, lv: int) -> void:
 	for w in c.wheels:
 		w.wheel_rest_length = maxf(0.03, r0 + SUSP[lv])
 		w.suspension_stiffness = k0 * (1.25 if lv in [1, 2] else 1.0)
+	# na oficina o carro é posicionado por script (sem física): a altura nova da suspensão entra
+	# como deslocamento do chassi, senão a prévia não mudava nada (as rodas só desciam até o chão)
+	c.set_meta("susp_dy", maxf(0.03, r0 + SUSP[lv]) - r0)
 
 static func _tint(c, lv: int) -> void:
 	for mi in c.model_root.find_children("*", "MeshInstance3D", true, false):
@@ -463,7 +466,7 @@ static func _moto_parts(c, st: SurfaceTool, mods: Dictionary, root: Node3D) -> i
 	var chrome := Color(0.82, 0.83, 0.86)
 	var blk := Color(0.05, 0.05, 0.055)
 	if not bike:
-		match int(mods.get("mexhaust", 0)):
+		match _mi(mods, "mexhaust"):
 			1:
 				CM._prim(st, VM._cyl(0.075, 0.55, 12), Transform3D(Basis(Vector3.RIGHT, PI * 0.5 - 0.3), Vector3(0.19, 0.44, -0.52)), chrome)
 				CM._prim(st, VM._cyl(0.05, 0.04, 12), Transform3D(Basis(Vector3.RIGHT, PI * 0.5 - 0.3), Vector3(0.19, 0.52, -0.8)), Color(0.02, 0.02, 0.02))
@@ -473,7 +476,7 @@ static func _moto_parts(c, st: SurfaceTool, mods: Dictionary, root: Node3D) -> i
 					CM._prim(st, VM._cyl(0.06, 0.6, 10), Transform3D(Basis(Vector3.RIGHT, PI * 0.5 - 0.22), Vector3(0.19 * s, 0.46, -0.5)), blk)
 					CM._prim(st, VM._cyl(0.035, 0.04, 10), Transform3D(Basis(Vector3.RIGHT, PI * 0.5 - 0.22), Vector3(0.19 * s, 0.53, -0.8)), Color(0.75, 0.3, 0.1))
 				n += 1
-	var seat_lv := int(mods.get("mseat", 0))
+	var seat_lv := _mi(mods, "mseat")
 	if seat_lv > 0:
 		var sc: Color = [Color.WHITE, Color(0.4, 0.24, 0.12), Color(0.75, 0.06, 0.05), Color(0.08, 0.08, 0.09)][seat_lv]
 		if bike:
@@ -491,7 +494,7 @@ static func _moto_parts(c, st: SurfaceTool, mods: Dictionary, root: Node3D) -> i
 	var fst := _sst()
 	var lst := _sst()
 	if not bike:
-		match int(mods.get("mfront", 0)):
+		match _mi(mods, "mfront"):
 			1:
 				_bx(fst, Vector3(0.28, 0.24, 0.012), Vector3(0, 0.26, 0.12), Color(0.35, 0.42, 0.5), Basis(Vector3.RIGHT, -0.35))
 				n += 1
@@ -499,7 +502,7 @@ static func _moto_parts(c, st: SurfaceTool, mods: Dictionary, root: Node3D) -> i
 				CM._ell(fst, Vector3(0, 0.02, 0.1), Vector3(0.46, 0.4, 0.34), paint)
 				_bx(fst, Vector3(0.3, 0.2, 0.015), Vector3(0, 0.26, 0.16), Color(0.15, 0.2, 0.25), Basis(Vector3.RIGHT, -0.5))
 				n += 1
-	match int(mods.get("mlight", 0)):
+	match _mi(mods, "mlight"):
 		1:
 			CM._ell(lst, Vector3(0, -0.02, 0.2 if not bike else 0.05), Vector3(0.14, 0.14, 0.05), Color(0.85, 0.95, 1.0))
 			n += 1
@@ -525,3 +528,9 @@ static func _moto_parts(c, st: SurfaceTool, mods: Dictionary, root: Node3D) -> i
 		else:
 			root.add_child(mi)
 	return n
+
+
+## valor inteiro de uma peça (o save antigo pode guardar null)
+static func _mi(mods: Dictionary, k: String) -> int:
+	var v = mods.get(k, 0)
+	return 0 if v == null else int(v)

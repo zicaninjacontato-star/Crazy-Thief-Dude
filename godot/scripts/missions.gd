@@ -854,6 +854,61 @@ func lane_point(i: int, off: float) -> Vector3:
 	var r2 := Vector3(-d2.z, 0, d2.x)
 	return b + (r1 + r2).normalized() * off if (r1 + r2).length() > 0.1 else b + r1 * off
 
+## trajeto do GPS (eixo das ruas) deslocado para a faixa da direita: no eixo ficam os pilares
+## do trem elevado e da via expressa (o Uber/192/190 batiam neles e ficavam manobrando)
+static func lane_path(path: PackedVector3Array, off: float = 3.2) -> PackedVector3Array:
+	var n := path.size()
+	if n < 2:
+		return path
+	var out := PackedVector3Array()
+	out.resize(n)
+	for i in n:
+		var a: Vector3 = path[maxi(i - 1, 0)]
+		var b: Vector3 = path[i]
+		var c: Vector3 = path[mini(i + 1, n - 1)]
+		var r := Vector3.ZERO
+		if i > 0:
+			var d1 := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
+			r += Vector3(-d1.z, 0, d1.x)
+		if i < n - 1:
+			var d2 := Vector3(c.x - b.x, 0, c.z - b.z).normalized()
+			r += Vector3(-d2.z, 0, d2.x)
+		out[i] = b + r.normalized() * off if r.length() > 0.1 else b
+	return out
+
+## só os pilares (trem elevado/via expressa) à frente: alvo pelo lado em que o carro já está
+func pillar_dodge(rc, tgt: Vector3) -> Vector3:
+	if main.city == null or main.city.get("pillars") == null:
+		return tgt
+	var fwd: Vector3 = rc.global_transform.basis.z
+	fwd.y = 0
+	fwd = fwd.normalized()
+	var rt := fwd.cross(Vector3.UP)
+	var look := clampf(rc.linear_velocity.length() * 1.2, 10.0, 26.0)
+	var p2 := Vector2(rc.global_position.x, rc.global_position.z)
+	var pb := 99.0
+	var plat := 0.0
+	var pwp := Vector3.ZERO
+	for pl in main.city.pillars:
+		var dv: Vector2 = pl - p2
+		if dv.length_squared() > look * look:
+			continue
+		var d3 := Vector3(dv.x, 0, dv.y)
+		var ah := d3.dot(fwd)
+		if ah < 1.0 or ah > look:
+			continue
+		var sd := d3.dot(rt)
+		if absf(sd) > 2.2:
+			continue
+		if ah < pb:
+			pb = ah
+			plat = sd
+			pwp = Vector3(pl.x, rc.global_position.y, pl.y)
+	if pb > 90.0:
+		return tgt
+	var pp := -signf(plat) if absf(plat) > 0.2 else 1.0
+	return pwp + rt * pp * 3.4 + fwd * 2.0
+
 ## desvia de carros da rua à frente: desloca o alvo para o lado livre
 func _dodge(rc, tgt: Vector3) -> Vector3:
 	var b: Basis = rc.global_transform.basis
@@ -1090,6 +1145,7 @@ func drive_to(c, tgt: Vector3, nxt: Vector3, vmax: float) -> void:
 	var aim := tgt
 	if dist < 12.0:
 		aim = tgt.lerp(nxt, clampf((12.0 - dist) / 12.0, 0.0, 0.35))
+	aim = pillar_dodge(c, aim)
 	var local: Vector3 = c.global_transform.basis.inverse() * (aim - c.global_position)
 	var ang := atan2(local.x, local.z)
 	c.steer_in = clampf(ang * 1.8, -1.0, 1.0)
@@ -1457,7 +1513,7 @@ func request_ride(dest: Vector3, name: String) -> void:
 	var car = main._spawn_car(start + Vector3(0, 0.8, 0), atan2(dir.x, dir.z), Color(0.12, 0.12, 0.13), false, "sedan")
 	car.set_meta("uber", true)
 	main.seat_npc(car)
-	ride = {"car": car, "dest": dest, "name": name, "path": path, "i": 1, "state": "coming", "fare": 0}
+	ride = {"car": car, "dest": dest, "name": name, "path": lane_path(path), "i": 1, "state": "coming", "fare": 0}
 	main.hud.banner("UBER A CAMINHO · destino: %s" % name, Color(0.9, 0.9, 0.9), 3.0)
 
 func ride_car():
@@ -1468,7 +1524,7 @@ func board_ride() -> void:
 	var car = ride.car
 	main.enter_as_passenger(car)
 	var path: PackedVector3Array = main.route_path(main.road_snap(car.global_position), main.road_snap(ride.dest))
-	ride.path = path
+	ride.path = lane_path(path)
 	ride.i = 1
 	ride.state = "riding"
 	ride.from = car.global_position

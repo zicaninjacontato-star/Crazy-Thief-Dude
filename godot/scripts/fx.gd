@@ -98,7 +98,41 @@ static func blood_burst(world: Node, pos: Vector3, dir: Vector3, amount := 20) -
 static var _splats: Array = []
 static var _splat_mats: Array = []
 static var _plane: PlaneMesh
+## as 4 texturas são ~2 milhões de contas em GDScript (~1,8 s no PC, mais no celular): antes eram
+## geradas no 1º sangue do jogo (engasgo no meio da perseguição) — agora numa thread durante o
+## carregamento (prewarm); se o sangue vier antes, espera só o que falta
+static var _splat_task := -1
+static var _splat_imgs: Array = []
+static func prewarm() -> void:
+	if _splat_task == -1 and _splats.is_empty():
+		_splat_task = WorkerThreadPool.add_task(Callable(load("res://scripts/fx.gd"), "_splat_job"))
+
+static func _splat_job() -> void:
+	_splat_imgs = _splat_images()
+
 static func _make_splats() -> void:
+	var imgs: Array
+	if _splat_task != -1:
+		WorkerThreadPool.wait_for_task_completion(_splat_task)
+		_splat_task = -2
+		imgs = _splat_imgs
+	if imgs.is_empty():
+		imgs = _splat_images()
+	for img in imgs:
+		var tex := ImageTexture.create_from_image(img)
+		_splats.append(tex)
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = tex
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.roughness = 0.12
+		m.metallic_specular = 0.8
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_splat_mats.append(m)
+	_plane = PlaneMesh.new()
+	_plane.size = Vector2(1, 1)
+
+static func _splat_images() -> Array:
+	var out: Array = []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4242
 	for v in 4:
@@ -144,17 +178,8 @@ static func _make_splats() -> void:
 					al = 0.0          # borda transparente: projetada na lataria a textura não "estica" para fora
 				img.set_pixel(x, y, Color(c.r, c.g, c.b, al * 0.95))
 		img.generate_mipmaps()
-		var tex := ImageTexture.create_from_image(img)
-		_splats.append(tex)
-		var m := StandardMaterial3D.new()
-		m.albedo_texture = tex
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.roughness = 0.12
-		m.metallic_specular = 0.8
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_splat_mats.append(m)
-	_plane = PlaneMesh.new()
-	_plane.size = Vector2(1, 1)
+		out.append(img)
+	return out
 
 static func _ground_y(world: Node, pos: Vector3) -> float:
 	var w3 = world.get_world_3d() if world is Node3D else null
@@ -237,7 +262,7 @@ static func _body_meshes(n: Node, inv: Transform3D, car: Node3D, out: Array) -> 
 		if ch is VehicleWheel3D or ch.has_method("ragdoll") or ch is CPUParticles3D or ch is GPUParticles3D:
 			continue          # rodas giram; motorista; efeitos
 		var nm: String = ch.name.to_lower()
-		if nm.contains("wheel") or nm.contains("roda") or nm.contains("lod"):
+		if nm.contains("wheel") or nm.contains("roda") or nm.contains("lod") or nm == "mid":
 			continue
 		if ch is MeshInstance3D:
 			var mi: MeshInstance3D = ch

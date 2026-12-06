@@ -293,7 +293,8 @@ func _rain_tick(_dt: float) -> void:
 		if _lp != null and _lp_on != muffle:
 			_lp_on = muffle
 			AudioServer.set_bus_effect_enabled(_rain_bus, 0, muffle)
-		_drum_tick(vk if in_veh else "", rain)
+		# batucada na lataria removida a pedido do usuário (ficou só a chuva abafada dentro do veículo)
+		_drum_tick("", rain)
 
 ## grade de cobertura em volta da CÂMERA (é onde a chuva cai), fixa no mundo em células de 3 m:
 ## de cada célula sai um raio para cima a partir do nível do jogador (ou do carro); a altura do teto
