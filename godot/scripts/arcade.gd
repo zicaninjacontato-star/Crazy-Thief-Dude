@@ -635,7 +635,8 @@ func _heli_phys(dt: float) -> void:
 		var c := ai_target.global_position + Vector3(cos(_t * 0.35) * 18.0, 0, sin(_t * 0.35) * 18.0)
 		var to := c - global_position
 		to.y = 0
-		target_v = to.limit_length(ai_speed)
+		# longe do alvo vem a toda (senão demorava minutos para chegar); perto segue a velocidade da estrela
+		target_v = to.limit_length(ai_speed if to.length() < 80.0 else maxf(ai_speed, 32.0))
 		climb = clampf((ai_target.global_position.y + 22.0 - global_position.y) * 0.8, -6.0, 6.0)
 		var face := ai_target.global_position - global_position
 		yaw = lerp_angle(yaw, atan2(face.x, face.z), dt * 1.5)

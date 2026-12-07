@@ -7,6 +7,7 @@ var body: Node3D
 var move_input := Vector2.ZERO   # x = lado, y = frente (-1..1)
 var cam_yaw := 0.0
 var sprint := false
+var crouch := false          # agachado (botão AGACHAR)
 var force_anim := 0.0      # academia: corre no lugar (esteira)
 var walk_speed := 2.2
 var run_speed := 6.5
@@ -69,6 +70,9 @@ func make_body():
 	return h
 
 func jump() -> void:
+	if crouch:
+		crouch = false               # agachado: PULAR só levanta
+		return
 	if ride != null:
 		jump_off_ride()
 		return
@@ -110,7 +114,14 @@ func _physics_process(dt: float) -> void:
 	var r := Vector3(-f.z, 0, f.x)
 	var want := (f * move_input.y + r * move_input.x)
 	var mag := minf(1.0, want.length())
-	var target_speed := lerpf(0.0, run_speed if (sprint or mag > 0.85) else walk_speed * 1.6, mag)
+	# (Lote 38) só corre com o botão CORRER: sem ele anda (joystick todo = passo apressado)
+	if sprint and crouch:
+		crouch = false               # correr levanta
+	var walk_top := walk_speed * (1.95 if mag > 0.85 else 1.6)
+	var target_speed := lerpf(0.0, run_speed if sprint else walk_top, mag)
+	if crouch:
+		target_speed = lerpf(0.0, walk_speed * 0.75, mag)
+	body.crouching = crouch and not swimming
 	# nado: no mar, na altura da água (no píer, a 1,6 m, anda normal)
 	var wy: float = world2.WATER_Y if world2 else 0.9
 	var swim_now: bool = world2 != null and world2.is_swim(global_position.x, global_position.z) and global_position.y < wy - 0.15 + (0.6 if swimming else 0.0)

@@ -351,6 +351,8 @@ func _spawn_point(pp: Vector3, min_d := 90.0) -> Array:
 			score -= 200.0
 		if not hidden_from_player(pos):
 			score -= 400.0
+		if _crowded(pos):
+			score -= 150.0
 		if score > best_score:
 			best_score = score
 			best = [pos, atan2(pp.x - pos.x, pp.z - pos.z)]
@@ -372,7 +374,8 @@ func _village_point(pp: Vector3, min_d: float) -> Array:
 			3: pos = Vector3(rc.end.x - 2.0, 0.8, lerpf(rc.position.y, rc.end.y, t))
 			_: pos = Vector3(V.MAIN_X - 2.0, 0.8, lerpf(-530.0, -695.0, t))
 		var dd := Vector2(pos.x - pp.x, pos.z - pp.z).length()
-		var score := dd - (0.0 if hidden_from_player(pos) else 400.0) - (200.0 if dd < minf(min_d, 60.0) else 0.0)
+		# perto do jogador (a vila é pequena), mas nunca à vista e nunca em cima de outra viatura
+		var score := -absf(dd - (min_d + 25.0)) - (0.0 if hidden_from_player(pos) else 400.0) - (200.0 if dd < minf(min_d, 60.0) else 0.0) - (150.0 if _crowded(pos) else 0.0)
 		if score > best_score:
 			best_score = score
 			best = [pos, atan2(pp.x - pos.x, pp.z - pos.z)]
@@ -382,16 +385,31 @@ func _village_point(pp: Vector3, min_d: float) -> Array:
 ## viatura "que já estava na rua" aparece longe e fora da vista
 func dispatch_point(pp: Vector3) -> Array:
 	# na Vila do Farol a polícia sai do posto policial da vila
+	# (Lote 38) na vila: viaturas aparecem em ruas perto do jogador, fora da vista e espalhadas
+	# (antes todas saíam do posto e se embolavam na porta)
 	if _rural(pp):
-		_out_i += 1
-		return [main.city.village.police.garage_out + Vector3(0, 0.5, ((_out_i % 3) - 1) * 5.0), PI]
+		return _village_point(pp, 55.0)
 	var st: Dictionary = main.city.station
 	if not st.is_empty():
 		var g: Vector3 = st.garage_out
-		if Vector2(g.x - pp.x, g.z - pp.z).length() < 320.0:
-			_out_i += 1
-			return [g + Vector3(((_out_i % 3) - 1) * 4.0, 0, 0), 0.0]
-	return _spawn_point(pp, 130.0)
+		var gd := Vector2(g.x - pp.x, g.z - pp.z).length()
+		if gd < 320.0 and gd > 70.0 and hidden_from_player(g):
+			for k in 3:
+				_out_i += 1
+				var gp := g + Vector3(((_out_i % 3) - 1) * 4.0, 0, 0)
+				if not _crowded(gp, 5.0):
+					return [gp, 0.0]
+	return _spawn_point(pp, 110.0)
+
+## já tem viatura/policial ali? (evita nascer um em cima do outro)
+func _crowded(pos: Vector3, r := 9.0) -> bool:
+	for u in units:
+		if is_instance_valid(u.car) and u.car.global_position.distance_squared_to(pos) < r * r:
+			return true
+	for c in main.cars:
+		if is_instance_valid(c) and c is VehicleBody3D and c.global_position.distance_squared_to(pos) < r * r * 0.5:
+			return true
+	return false
 
 ## viatura da vila: segue o GPS pelas ruas da vila (a navegação da polícia só conhece a grade da cidade)
 func _rural_drive(u: Dictionary, c, goal: Vector3, lead: Vector3, d: float, vmax: float, dt: float) -> void:
@@ -461,7 +479,8 @@ func _spawn_heli(pp: Vector3) -> void:
 	# o helicóptero parado no heliponto da delegacia decola (se ainda estiver lá, inteiro e vazio)
 	var parked = null
 	var pad_busy := false
-	if not main.city.station.is_empty():
+	var st_far: bool = main.city.station.is_empty() or Vector2(main.city.station.heli.x - pp.x, main.city.station.heli.z - pp.z).length() > 260.0
+	if not st_far:
 		for c in main.cars:
 			if is_instance_valid(c) and c.has_meta("station_heli") and c.global_position.distance_to(main.city.station.heli) < 5.0:
 				pad_busy = true
@@ -477,8 +496,13 @@ func _spawn_heli(pp: Vector3) -> void:
 		main.add_child(h)
 		h.setup("heli", Color(0.1, 0.18, 0.45))
 		var a := rng.randf() * TAU
-		h.global_position = pp + Vector3(cos(a) * 140.0, 45.0, sin(a) * 140.0)
-		if not main.city.station.is_empty():
+		h.global_position = pp + Vector3(cos(a) * 160.0, 45.0, sin(a) * 160.0)
+		for k in 8:
+			if hidden_from_player(h.global_position):
+				break
+			a += TAU / 8.0
+			h.global_position = pp + Vector3(cos(a) * 160.0, 45.0, sin(a) * 160.0)
+		if not st_far:
 			# decola do heliponto da delegacia (acima dele se o heliponto estiver ocupado)
 			h.global_position = main.city.station.heli + (Vector3(0, 14, 0) if pad_busy else Vector3.ZERO)
 		h.world2 = main.world2

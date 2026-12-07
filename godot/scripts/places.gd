@@ -59,7 +59,7 @@ func from_dict(d: Dictionary) -> void:
 	apply_stats()
 
 func apply_stats() -> void:
-	main.player.run_speed = 6.5 * (1.0 + stamina / 100.0 * 0.18)
+	main.player.run_speed = 6.5 * (1.0 + stamina / 100.0 * 0.35)     # esteira: até +35% na corrida (Lote 38)
 
 func punch_mult() -> float:
 	return 1.0 + strength / 100.0 * 0.7

@@ -80,9 +80,10 @@ func vid(w: String) -> String:
 	if vs.is_empty():
 		return ""
 	if w == "grenade":
-		if weapon == "molotov":
+		# (Lote 38) a que está na mão acabou e a outra tem munição: a classe passa a ser a outra
+		if weapon == "molotov" and ammo.get("molotov", 0) > 0:
 			return "molotov"
-		if weapon == "grenade":
+		if weapon == "grenade" and ammo.get("grenade", 0) > 0:
 			return "frag"
 		var ow := owned_variants("grenade")
 		var sel: String = str(vsel.get(w, "frag"))
@@ -322,6 +323,13 @@ func shoot() -> void:
 		main.police.armed_t = 5.0
 	if d.get("throw", false):
 		_throw_grenade(fwd)
+		# acabou a granada/molotov: troca sozinho para a outra do mesmo grupo, se tiver
+		if weapon in ["grenade", "molotov"] and ammo.get(weapon, 0) <= 0:
+			var other := "molotov" if weapon == "grenade" else "grenade"
+			if owned.get(other, false) and ammo.get(other, 0) > 0:
+				weapon = other
+				vsel["grenade"] = "molotov" if other == "molotov" else "frag"
+				_equip()
 		return
 	if weapon == "harpoon":
 		_harpoon()

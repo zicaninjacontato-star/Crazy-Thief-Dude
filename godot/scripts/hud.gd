@@ -96,6 +96,8 @@ var flash := 0.0
 var flash_col := Color(0.8, 0, 0)     # cor do clarão (amarelo = nocaute, vermelho = dano/morte)
 var dodge_avail := false
 signal dodge_pressed
+signal crouch_pressed
+var crouch_on := false       # agachado (botão aceso)
 var wasted := ""
 var weapon_text := ""
 var big: Label
@@ -305,6 +307,8 @@ func _layout() -> void:
 			buttons["aim"] = Rect2(s.x - b * 2.2 - 44, s.y - b * 2.2 - 46, b, b)
 		if dodge_avail and not swim_mode:
 			buttons["dodge"] = Rect2(s.x - b * 3.3 - 64, s.y - b - 30, b, b)
+		if not swim_mode:
+			buttons["crouch"] = Rect2(s.x - b * 3.3 - 64, s.y - b * 2.2 - 46, b, b)
 		if rob_avail or hostage_on:
 			buttons["hostage"] = Rect2(s.x - b * 2.2 - 44, s.y * 0.38, b, b)
 		if rob_avail and not hostage_on:
@@ -321,7 +325,7 @@ func _layout() -> void:
 	buttons["weapon"] = Rect2(s.x - 170, 122, 150, 78)
 	if reload_avail and not driving:
 		buttons["reload"] = Rect2(s.x - 240, 128, 64, 64)
-	if shop_label != "" and (not driving or action_kind in ["tune", "fare_on", "fare_off", "mission", "race_menu", "bus_sit", "bus_stand"]):
+	if shop_label != "" and (not driving or (action_kind in ["tune", "fare_on", "fare_off", "mission", "race_menu", "bus_sit", "bus_stand"] or action_kind.begins_with("job_"))):
 		buttons["shop"] = Rect2(s.x - b - 24, s.y * 0.38 - b - 16, b, b)
 	buttons["cam"] = Rect2(236, 30, 64, 64)
 	if not swim_mode:
@@ -330,7 +334,7 @@ func _layout() -> void:
 		buttons["mask"] = Rect2(384, 30, 64, 64)
 	# passageiro (ônibus/Uber): só descer, sentar/levantar, câmera e celular
 	if passenger:
-		for k in ["gas", "brake", "hbrake", "lights", "fire", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "radio", "rob", "hostage"]:
+		for k in ["gas", "brake", "hbrake", "lights", "fire", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "radio", "rob", "hostage", "crouch"]:
 			buttons.erase(k)
 	# na oficina: nada de sair do carro/acelerar (o painel da oficina controla tudo)
 	if tuning:
@@ -461,6 +465,8 @@ func _press(k: String, on: bool) -> void:
 			if on: reload_pressed.emit()
 		"dodge":
 			if on: dodge_pressed.emit()
+		"crouch":
+			if on: crouch_pressed.emit()
 		"siren":
 			if on: siren_pressed.emit()
 		"radio":
@@ -508,7 +514,7 @@ func _draw_controls() -> void:
 	var font := ThemeDB.fallback_font
 	for k in buttons:
 		var r: Rect2 = buttons[k]
-		var on: bool = k in _btn_ids.values() or (k == "aim" and aim) or (k == "siren" and siren_on) or (k == "lights" and lights_on)
+		var on: bool = k in _btn_ids.values() or (k == "aim" and aim) or (k == "siren" and siren_on) or (k == "lights" and lights_on) or (k == "crouch" and crouch_on)
 		var c2 := r.get_center()
 		var rad := minf(r.size.x, r.size.y) * 0.5
 		var white := Color(1, 1, 1, 0.92)
@@ -581,6 +587,15 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 			root.draw_line(c + Vector2(-0.3, 0.55) * r, c + Vector2(0.3, 0.55) * r, Color(0.5, 0.35, 0.1), w)
 		"car":
 			_car_icon(c, r, col, false)
+		"crouch":
+			# agachar: boneco de cócoras
+			root.draw_circle(c + Vector2(0.1, -0.5) * r, r * 0.17, col)
+			root.draw_line(c + Vector2(0.05, -0.32) * r, c + Vector2(-0.2, 0.15) * r, col, 3.0)
+			root.draw_line(c + Vector2(-0.2, 0.15) * r, c + Vector2(0.3, 0.2) * r, col, 3.0)
+			root.draw_line(c + Vector2(0.3, 0.2) * r, c + Vector2(0.2, 0.7) * r, col, 3.0)
+			root.draw_line(c + Vector2(-0.2, 0.15) * r, c + Vector2(-0.3, 0.7) * r, col, 3.0)
+			root.draw_line(c + Vector2(0.0, -0.15) * r, c + Vector2(0.4, -0.05) * r, col, 3.0)
+			root.draw_line(c + Vector2(-0.7, 0.75) * r, c + Vector2(0.7, 0.75) * r, col, 2.0)
 		"dodge":
 			# esquiva: boneco inclinado com traços de movimento
 			root.draw_circle(c + Vector2(0.25, -0.55) * r, r * 0.16, col)

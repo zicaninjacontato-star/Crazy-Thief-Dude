@@ -817,7 +817,16 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 	st.t = st.get("t", 0.0) - dt
 	var d_goal := Vector2(goal.x - pos.x, goal.z - pos.z).length()
 	var target := lead_goal
-	if d_goal > 34.0:
+	# (Lote 38) perto, mas com prédio/muro no meio: continua pela rota das ruas em vez de ir reto
+	# para a parede (antes batia, travava e era reposicionada = "sumia")
+	st.lt = st.get("lt", 0.0) - dt
+	if st.lt <= 0.0:
+		st.lt = 0.25
+		var qa := PhysicsRayQueryParameters3D.create(pos + Vector3(0, 0.9, 0), goal + Vector3(0, 0.9, 0), 1)
+		qa.exclude = [c.get_rid()]
+		var ra: Dictionary = c.get_world_3d().direct_space_state.intersect_ray(qa)
+		st.los = ra.is_empty() or not (ra.collider is StaticBody3D)
+	if d_goal > 34.0 or (not st.get("los", true) and d_goal > 9.0):
 		if st.t <= 0.0 or not st.has("pts"):
 			st.t = 1.5
 			# a rota começa no cruzamento À FRENTE da viatura (senão ela volta e fica rodando)
@@ -858,6 +867,35 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 	c.steer_in = clampf(ang * 2.0, -1.0, 1.0)
 	var turn_slow := clampf(1.0 - absf(ang) * 0.7, 0.35, 1.0)
 	var vt := vmax * turn_slow
+	# antena da frente: parede/poste/carro parado no caminho → vira para o lado livre e freia
+	st.wt = st.get("wt", 0.0) - dt
+	if st.wt <= 0.0:
+		st.wt = 0.15
+		st.av = 0.0
+		var ss: PhysicsDirectSpaceState3D = c.get_world_3d().direct_space_state
+		var fwd: Vector3 = c.global_transform.basis.z
+		var look := clampf(5.0 + absf(fs) * 0.7, 5.0, 22.0)
+		var half: float = c.body_size.z * 0.5 if "body_size" in c else 2.2
+		var o: Vector3 = pos + Vector3(0, 0.7, 0) + fwd * half
+		var hits := []
+		for a in [0.0, 0.38, -0.38]:
+			var q := PhysicsRayQueryParameters3D.create(o, o + fwd.rotated(Vector3.UP, a) * look, 1)
+			q.exclude = [c.get_rid()]
+			var r := ss.intersect_ray(q)
+			hits.append(o.distance_to(r.position) if not r.is_empty() and r.collider != main.player and r.collider != main.player.vehicle else 99.0)
+		if hits[0] < look:
+			# livre à esquerda (ângulo +) ou à direita (−)? o lado mais aberto ganha
+			st.av = 0.9 if hits[1] > hits[2] else -0.9
+			st.avd = hits[0]
+		elif hits[1] < look * 0.6:
+			st.av = -0.45
+			st.avd = hits[1]
+		elif hits[2] < look * 0.6:
+			st.av = 0.45
+			st.avd = hits[2]
+	if st.get("av", 0.0) != 0.0 and d_goal > 7.0:
+		c.steer_in = clampf(c.steer_in * 0.35 + st.av, -1.0, 1.0)
+		vt = minf(vt, maxf(4.0, float(st.get("avd", 10.0)) * 0.9))
 	if local.z < -3.0 and d_goal < 14.0:
 		# alvo atrás: ré manobrando
 		c.throttle = -0.7

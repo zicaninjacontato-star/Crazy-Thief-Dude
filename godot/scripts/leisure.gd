@@ -126,9 +126,10 @@ func _bowling() -> Dictionary:
 func _penalty() -> Dictionary:
 	var gx := PEN_X
 	var gz := PEN_GOAL_Z
-	var fx0 := gx - 14.0
-	var fx1 := gx + 14.0
-	var fz0 := -248.0
+	# (Lote 38) campo menor: 19 × 24 m (antes 28 × 52)
+	var fx0 := gx - 9.5
+	var fx1 := gx + 9.5
+	var fz0 := gz + 24.0
 	var fz1 := gz - 3.0
 	var white := M.plain(Color(0.95, 0.95, 0.95), 0.6)
 	c._box(Vector3(fx1 - fx0, 0.04, fz0 - fz1), Vector3(gx, 0.2, (fz0 + fz1) * 0.5), M.plain(Color(0.2, 0.55, 0.2), 0.9), false)
@@ -136,9 +137,11 @@ func _penalty() -> Dictionary:
 	c._box(Vector3(fx1 - fx0, 0.01, 0.12), Vector3(gx, 0.225, gz), white, false)
 	c._box(Vector3(fx1 - fx0, 0.01, 0.12), Vector3(gx, 0.225, fz0 + 1.0), white, false)
 	for sx in [-1.0, 1.0]:
-		c._box(Vector3(0.12, 0.01, fz0 - fz1 - 1.0), Vector3(gx + sx * 13.4, 0.225, (fz0 + fz1) * 0.5 + 0.5), white, false)
-		c._box(Vector3(0.12, 0.01, 16.5), Vector3(gx + sx * 10.0, 0.225, gz + 8.25), white, false)
-	c._box(Vector3(20.0, 0.01, 0.12), Vector3(gx, 0.225, gz + 16.5), white, false)
+		c._box(Vector3(0.12, 0.01, fz0 - fz1 - 1.0), Vector3(gx + sx * 9.0, 0.225, (fz0 + fz1) * 0.5 + 0.5), white, false)
+		c._box(Vector3(0.12, 0.01, 14.0), Vector3(gx + sx * 7.0, 0.225, gz + 7.0), white, false)
+		c._box(Vector3(0.12, 0.01, 5.0), Vector3(gx + sx * 4.5, 0.225, gz + 2.5), white, false)
+	c._box(Vector3(14.0, 0.01, 0.12), Vector3(gx, 0.225, gz + 14.0), white, false)
+	c._box(Vector3(9.0, 0.01, 0.12), Vector3(gx, 0.225, gz + 5.0), white, false)
 	c._box(Vector3(0.3, 0.01, 0.3), Vector3(gx, 0.226, gz + 11.0), white, false)      # marca do pênalti
 	# gol: traves, travessão e rede
 	var W := 3.0
@@ -157,10 +160,10 @@ func _penalty() -> Dictionary:
 	c._box(Vector3(W * 2.0, 0.04, 1.6), Vector3(gx, 0.2 + Hh, gz - 0.8), net, false)
 	# alambrado baixo e arquibancada de lado
 	for sx in [-1.0, 1.0]:
-		c._box(Vector3(0.08, 1.2, fz0 - fz1 + 2.0), Vector3(gx + sx * 14.0, 0.8, (fz0 + fz1) * 0.5), M.plain(Color(0.3, 0.32, 0.34), 0.4, 0.6), true)
-	c._box(Vector3(28.0, 1.2, 0.08), Vector3(gx, 0.8, fz1 - 1.0), M.plain(Color(0.3, 0.32, 0.34), 0.4, 0.6), true)
+		c._box(Vector3(0.08, 1.2, fz0 - fz1 + 2.0), Vector3(gx + sx * 9.6, 0.8, (fz0 + fz1) * 0.5), M.plain(Color(0.3, 0.32, 0.34), 0.4, 0.6), true)
+	c._box(Vector3(19.2, 1.2, 0.08), Vector3(gx, 0.8, fz1 - 1.0), M.plain(Color(0.3, 0.32, 0.34), 0.4, 0.6), true)
 	for r in 3:
-		c._box(Vector3(1.0, 0.4 + r * 0.45, 14.0), Vector3(gx + 15.5 + r * 1.0, 0.4 + r * 0.22, (fz0 + fz1) * 0.5), M.plain(Color(0.2, 0.35, 0.7), 0.6), true)
+		c._box(Vector3(1.0, 0.4 + r * 0.45, 12.0), Vector3(gx + 10.8 + r * 1.0, 0.4 + r * 0.22, (fz0 + fz1) * 0.5), M.plain(Color(0.2, 0.35, 0.7), 0.6), true)
 	_label("PÊNALTI · $10", Vector3(gx, 3.6, gz - 0.1), 0.0, Color(1.0, 0.95, 0.3), 90, 0.012)
 	return {"spot": Vector3(gx, 0.3, gz + 11.0), "goal": Vector3(gx, 0.3, gz), "w": W, "h": Hh}
 

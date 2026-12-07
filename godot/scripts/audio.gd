@@ -69,6 +69,7 @@ func _ready() -> void:
 	_job("stroke", _noise_burst.bind(0.35, 0.05, 1800.0, 0.5))
 	_job("glass", _noise_burst.bind(0.5, 0.001, 6000.0, 0.7))
 	_job("whoosh", _whoosh)
+	_job("skid", _skid_loop)
 	for surf in ["road", "grass", "sand", "wood", "water"]:
 		for v in 4:
 			_job("step_" + surf, _step.bind(surf, v), true)
@@ -719,6 +720,57 @@ func _jet_loop() -> AudioStreamWAV:
 	w.loop_begin = fade
 	w.loop_end = n
 	return w
+
+## pneu cantando (freada/derrapagem): chiado agudo com tom que oscila, em laço sem emenda
+func _skid_loop() -> AudioStreamWAV:
+	var dur := 1.6
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rs := RandomNumberGenerator.new()
+	rs.seed = 4477
+	var y := 0.0
+	var ph := 0.0
+	var ph2 := 0.0
+	for i in n:
+		var t := i / RATE
+		var w := rs.randf() * 2.0 - 1.0
+		y += 0.55 * (w - y)
+		# tom do pneu: ~1 kHz que treme (borracha agarrando e soltando)
+		var f := 980.0 + sin(TAU * 7.0 * t) * 90.0 + sin(TAU * 2.5 * t) * 60.0
+		ph += TAU * f / RATE
+		ph2 += TAU * f * 1.51 / RATE
+		var am := 0.75 + 0.25 * sin(TAU * 13.0 * t)
+		out[i] = (sin(ph) * 0.3 + sin(ph2) * 0.12) * am + y * 0.16
+	var fade := int(0.1 * RATE)
+	for i in fade:
+		var k := float(i) / fade
+		out[n - fade + i] = out[n - fade + i] * (1.0 - k) + out[i] * k
+	var wv := _wav(out)
+	wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wv.loop_begin = fade
+	wv.loop_end = n
+	return wv
+
+## freada/derrapagem do carro do jogador: k 0..1 (0 = silêncio)
+var _skid_p: AudioStreamPlayer
+var _skid_v := 0.0
+func set_skid(k: float, dt: float) -> void:
+	_skid_v = move_toward(_skid_v, k, dt * (6.0 if k > _skid_v else 4.0))
+	if _skid_p == null:
+		if _skid_v < 0.01 or not sounds.has("skid"):
+			return
+		_skid_p = AudioStreamPlayer.new()
+		_skid_p.stream = sounds["skid"]
+		add_child(_skid_p)
+	if _skid_v < 0.01:
+		if _skid_p.playing:
+			_skid_p.stop()
+		return
+	if not _skid_p.playing:
+		_skid_p.play()
+	_skid_p.volume_db = linear_to_db(_skid_v * 0.55)
+	_skid_p.pitch_scale = 0.85 + _skid_v * 0.25
 
 ## som contínuo preso a um nó (turbina, motor): devolve o player para ajustar volume/tom
 func attach_loop(node: Node3D, name: String, vol_db := 0.0, max_d := 600.0) -> AudioStreamPlayer3D:

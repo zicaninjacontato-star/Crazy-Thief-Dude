@@ -1140,6 +1140,13 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 			fo[k4].rotation.x = -0.45 - pull * 0.5
 		bones.head.rotation.x = -0.1
 		return
+	if arm_pose == "keeper":
+		# goleiro pronto: braços abertos à frente, mãos na altura da cintura
+		for k3 in 2:
+			up[k3].rotation = Vector3(-0.55, 0, -0.75 if k3 == 0 else 0.75)
+			fo[k3].rotation.x = -0.7
+		bones.head.rotation.x = 0.05
+		return
 	if arm_pose == "handsup":
 		for k3 in 2:
 			up[k3].rotation = Vector3(-2.75, 0, -0.4 if k3 == 0 else 0.4)

@@ -1248,12 +1248,16 @@ func _physics_process(dt: float) -> void:
 			_wheelie_tick(dt, fs)
 	_hop_cd -= dt
 	# freio (ré) em alta velocidade: a traseira escorrega um pouco e ajuda a contornar (pedido do usuário)
-	var bdrift: bool = kind == "car" and throttle < -0.05 and fs > 13.0 and not down
-	if bdrift and absf(steer_in) > 0.1:
-		apply_torque(Vector3.UP * steer_in * mass * clampf(fs / 20.0, 0.6, 1.6) * 1.1)
+	# (Lote 38) vale também para o botão FREIO (brake_in) e começa mais cedo; virando + freando a
+	# traseira solta de verdade e o carro escorrega de lado
+	var braking: bool = (throttle < -0.05 or brake_in > 0.3) and not hold
+	var bdrift: bool = kind == "car" and braking and fs > 9.0 and not down
+	var turning: bool = bdrift and absf(steer_in) > 0.1
+	if turning:
+		apply_torque(Vector3.UP * steer_in * mass * clampf(fs / 18.0, 0.7, 1.9) * 1.5)
 	for w in wheels:
 		if w.use_as_traction and not (w in broken_wheels) and not (w in burst):
-			w.wheel_friction_slip = 1.6 if handbrake else (1.55 if bdrift else 2.6)
+			w.wheel_friction_slip = 1.6 if handbrake else (1.05 if turning else (1.55 if bdrift else 2.6))
 
 ## empinar: acelerando e puxando o joystick para trás a roda da frente sobe; passou do ponto = cai
 ## moto: as rodas visuais ficam no modelo (presas ao chassi) e a suspensão mole abaixa o chassi —

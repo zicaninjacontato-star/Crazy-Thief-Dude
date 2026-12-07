@@ -257,6 +257,104 @@ var anim := ""            # "tackle" / "pull" (prisão a 1 estrela)
 var anim_t := 0.0
 var anim_cb: Callable
 
+# rastro do jogador (compartilhado por todos os policiais): um ponto a cada 1,2 m andados
+static var trail: Array = []
+static var _trail_frame := -1
+static var trail_base := 0       # quantos pontos já saíram do começo (índice absoluto = base + i)
+var _trail_abs := -1             # ponto do rastro que este policial está seguindo (índice absoluto)
+var _trail_t := 0.0
+var _trail_goal := Vector3.INF
+var _steer_t := 0.0
+var _steer_a := 0.0
+
+static func trail_add(p: Vector3) -> void:
+	var f := Engine.get_physics_frames()
+	if f == _trail_frame:
+		return
+	_trail_frame = f
+	if trail.is_empty() or (trail.back() as Vector3).distance_to(p) > 1.2:
+		trail.append(p)
+		if trail.size() > 70:
+			trail.pop_front()
+			trail_base += 1
+	# teleporte (renascer, entrar em loja): o rastro antigo não serve mais
+	if trail.size() > 1 and (trail[trail.size() - 2] as Vector3).distance_to(p) > 25.0:
+		trail_base += trail.size()
+		trail = [p]
+
+func _trail_pick(tp: Vector3) -> Vector3:
+	trail_add(tp)
+	var n := trail.size()
+	var ss := get_world_3d().direct_space_state
+	var eye := global_position + Vector3(0, 1.1, 0)
+	var i := _trail_abs - trail_base
+	if i >= 0 and i < n and (trail[i] as Vector3).distance_to(global_position) < 45.0:
+		# já seguindo: chegou no ponto → o próximo (o jogador andou por ali, o caminho é livre)
+		while i < n - 1 and Vector2(trail[i].x - global_position.x, trail[i].z - global_position.z).length() < 1.3:
+			i += 1
+		# atalho: algum ponto mais novo já está à vista? (até 6 testes, do mais novo para trás)
+		var step := maxi(1, (n - 1 - i) / 6)
+		var k := n - 1
+		while k > i + 1:
+			var p: Vector3 = trail[k]
+			if absf(p.y - global_position.y) < 2.0 and p.distance_to(global_position) < 30.0 and _see(ss, eye, p):
+				i = k
+				break
+			k -= step
+		_trail_abs = trail_base + i
+		return trail[i]
+	# ainda não segue: o ponto mais novo que enxerga (amostrado ao longo do rastro todo)
+	_trail_abs = -1
+	var step2 := maxi(1, n / 16)
+	var k2 := n - 1
+	while k2 >= 0:
+		var p2: Vector3 = trail[k2]
+		if absf(p2.y - global_position.y) <= 2.0 and p2.distance_to(global_position) <= 45.0 and _see(ss, eye, p2):
+			_trail_abs = trail_base + k2
+			return p2
+		k2 -= step2
+	return Vector3.INF
+
+func _see(ss: PhysicsDirectSpaceState3D, eye: Vector3, p: Vector3) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(eye, p + Vector3(0, 1.0, 0), 1)
+	q.exclude = [get_rid()]
+	var r := ss.intersect_ray(q)
+	return r.is_empty() or not (r.collider is StaticBody3D)
+
+func _steer(want: Vector3, dt: float) -> Vector3:
+	_steer_t -= dt
+	if _steer_t <= 0.0:
+		_steer_t = 0.12
+		var ss := get_world_3d().direct_space_state
+		var dir := Vector3(want.x, 0, want.z).normalized()
+		var from := global_position + Vector3(0, 0.8, 0)
+		var best := 0.0
+		var found := false
+		# o último desvio vem primeiro (não fica trocando de lado a cada quadro)
+		var angs: Array = [0.0, _steer_a, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.75, -1.75]
+		if _steer_a < 0.0:
+			angs = [0.0, _steer_a, -0.45, 0.45, -0.9, 0.9, -1.35, 1.35, -1.75, 1.75]
+		for a in angs:
+			var dv := dir.rotated(Vector3.UP, a)
+			# 3 raios (centro e as duas laterais do corpo): o do meio passa pelo vão da porta,
+			# mas o ombro engancha na quina
+			var side := Vector3(-dv.z, 0, dv.x) * 0.36
+			var free := true
+			for o in [Vector3.ZERO, side, -side]:
+				var q := PhysicsRayQueryParameters3D.create(from + o, from + o + dv * 1.6, 1)
+				q.exclude = [get_rid()]
+				if not ss.intersect_ray(q).is_empty():
+					free = false
+					break
+			if free:
+				best = a
+				found = true
+				break
+		_steer_a = best if found else _steer_a
+	if absf(_steer_a) < 0.01:
+		return want
+	return want.rotated(Vector3.UP, _steer_a)
+
 func _find_cover(tp: Vector3) -> Vector3:
 	var main := get_tree().current_scene
 	var best := Vector3.INF
@@ -571,6 +669,8 @@ func _physics_process(dt: float) -> void:
 	if target == null or not is_instance_valid(target):
 		return
 	var tp: Vector3 = target.global_position
+	if kind != "thug" and kind.begins_with("gang") == false:
+		trail_add(get_tree().current_scene.player.global_position)
 	var to := tp - global_position
 	to.y = 0
 	var d := to.length()
@@ -641,6 +741,27 @@ func _physics_process(dt: float) -> void:
 			_strafe_t = rng.randf_range(1.2, 2.8)
 			_strafe = -_strafe if rng.randf() < 0.6 else _strafe
 		want = Vector3(-dirv.z, 0, dirv.x) * _strafe * 2.0
+	# (Lote 38) sem ver o jogador: segue o rastro dele (os últimos lugares por onde passou, o mais
+	# recente que este policial enxerga) — entra pela mesma porta em vez de empurrar a parede
+	if climb == Vector3.INF and not in_cover and not _los and want.length() > 0.5 and target == get_tree().current_scene.player:
+		_trail_t -= dt
+		if _trail_t <= 0.0:
+			_trail_t = 0.4
+			_trail_goal = _trail_pick(tp)
+		if _trail_goal != Vector3.INF:
+			var tg := _trail_goal - global_position
+			tg.y = 0
+			if tg.length() < 0.8:
+				_trail_t = 0.0
+			else:
+				want = tg.normalized() * speed
+	else:
+		_trail_goal = Vector3.INF
+		_trail_abs = -1
+	# desvia do que está na frente (parede, quina, viatura, poste): procura o rumo livre mais
+	# parecido com o desejado, em leque de até 100° para cada lado
+	if want.length() > 0.5 and climb == Vector3.INF:
+		want = _steer(want, dt)
 	# preso num obstáculo (viatura, poste, quina): contorna pelo lado por um instante
 	if _side_t > 0.0:
 		_side_t -= dt

@@ -106,24 +106,26 @@ func apply(dt: float, force := false) -> void:
 		if e > -0.06:
 			sun.rotation_degrees = Vector3(-maxf(asin(clampf(eq, 0.0, 1.0)) * 57.3 * 0.95, 5.0), yaw, 0)
 			sun.light_color = Color(1.0, 0.95, 0.86).lerp(Color(1.0, 0.62, 0.38), dusk)
-			sun.light_energy = lerpf(0.3, 1.55, day) * lerpf(1.0, 0.75, dusk * day)
+			sun.light_energy = lerpf(0.48, 1.55, day) * lerpf(1.0, 0.75, dusk * day)
 		else:
 			sun.rotation_degrees = Vector3(-42.0, yaw + 180.0, 0)
-			sun.light_color = Color(0.7, 0.78, 1.0)
-			sun.light_energy = 0.3
+			sun.light_color = Color(0.72, 0.8, 1.0)
+			sun.light_energy = 0.48       # lua (Lote 38: noite mais clara)
 		var top_d := Color(0.2, 0.42, 0.78)
 		var hor_d := Color(0.7, 0.78, 0.86)
-		var top_n := Color(0.03, 0.05, 0.12)
-		var hor_n := Color(0.13, 0.17, 0.27)
+		var top_n := Color(0.05, 0.08, 0.18)
+		var hor_n := Color(0.2, 0.25, 0.37)
 		sky.sky_top_color = top_n.lerp(top_d, day)
 		sky.sky_horizon_color = hor_n.lerp(hor_d, day).lerp(Color(0.95, 0.55, 0.32), dusk * 0.75)
 		sky.ground_horizon_color = Color(0.1, 0.12, 0.16).lerp(Color(0.6, 0.64, 0.68), day)
 		sky.ground_bottom_color = Color(0.04, 0.04, 0.05).lerp(Color(0.18, 0.17, 0.16), day)
 		sky.sun_angle_max = 25.0 if e > 0 else 8.0
-		env.ambient_light_energy = lerpf(0.55, 0.8, day)
-		env.ambient_light_color = Color(0.34, 0.39, 0.52).lerp(Color(0.56, 0.56, 0.58), day)
+		env.ambient_light_energy = lerpf(0.85, 0.8, day)
+		env.ambient_light_color = Color(0.44, 0.5, 0.64).lerp(Color(0.56, 0.56, 0.58), day)
+		# à noite o céu escuro contribui menos para a luz ambiente (o azul-lua da cor ambiente manda)
+		env.ambient_light_sky_contribution = lerpf(0.25, 0.45, day)
 		env.fog_light_color = Color(0.09, 0.11, 0.18).lerp(Color(0.68, 0.75, 0.84), day).lerp(Color(0.85, 0.6, 0.45), dusk * 0.5)
-		env.tonemap_exposure = lerpf(1.3, 0.95, day)
+		env.tonemap_exposure = lerpf(1.45, 0.95, day)
 		# clima (1e): nublado = céu e neblina cinza, sol fraco (quase sem sombra na tempestade),
 		# luz ambiente mais difusa
 		if wcl > 0.01:

@@ -192,6 +192,8 @@ func _end(pay: bool) -> void:
 		main.player.body.hide_gun = false
 		main.player.body.arm_pose = ""
 		main.player.body.rotation.z = 0.0
+		main.player.body.position = Vector3.ZERO
+		main.player.body.crouching = false
 	_cv.queue_redraw()
 
 func blips() -> Array:
@@ -498,9 +500,8 @@ func _pen_start(keeper: bool) -> void:
 	var gl: Vector3 = pen.goal + Vector3(0, 0, 0.5)
 	if keeper:
 		g.npc = main._static_ped(pen.spot + Vector3(0, 0, 2.5), PI, [Color(0.1, 0.35, 0.85), Color(0.95, 0.95, 0.95)])
-		_btn("◀ ESQUERDA", Vector2(-700, -270), func(): _keeper_dive(-1), Vector2(200, 80))
-		_btn("MEIO", Vector2(-480, -270), func(): _keeper_dive(0), Vector2(160, 80))
-		_btn("DIREITA ▶", Vector2(-300, -270), func(): _keeper_dive(1), Vector2(200, 80))
+		# (Lote 38) sem botões: arrastar o dedo para um lado = pula para lá; sem arrastar = fica no meio
+		main.hud.banner("ARRASTE O DEDO PARA O LADO DO PULO", Color(1, 1, 1), 2.5)
 	else:
 		g.npc = main._static_ped(gl, 0.0, [Color(0.95, 0.85, 0.1), Color(0.1, 0.1, 0.12)])
 	_pen_next()
@@ -515,7 +516,15 @@ func _pen_next() -> void:
 	g.t = 0.0
 	g.dive = 0
 	g.dive_t = -1.0
+	g.catch = false
+	g.drag = null
 	pl.body.rotation.z = 0.0
+	pl.body.position = Vector3.ZERO
+	pl.body.arm_pose = ""
+	if is_instance_valid(g.get("npc")):
+		g.npc.body.rotation.z = 0.0
+		g.npc.body.position = Vector3.ZERO
+		g.npc.body.arm_pose = ""
 	if g.keeper:
 		pl.global_position = gl
 		pl.velocity = Vector3.ZERO
@@ -567,6 +576,21 @@ func _pen_tap() -> void:
 		g.t = 0.0
 
 ## goleiro: o lado é o da TELA (câmera olhando para +z: direita da tela = −x do mundo)
+## goleiro (você): arrastar o dedo/mouse para um lado = pula para esse lado; sem arrastar fica no meio
+func _input(e: InputEvent) -> void:
+	if game != "pen" or g.is_empty() or not g.get("keeper", false) or g.ph not in ["wait", "run"] or float(g.get("dive_t", -1.0)) >= 0.0:
+		return
+	if (e is InputEventScreenTouch) or (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT):
+		if e.pressed:
+			g.drag = e.position
+		else:
+			g.drag = null
+	elif (e is InputEventScreenDrag or e is InputEventMouseMotion) and g.get("drag") != null:
+		var dx: float = e.position.x - (g.drag as Vector2).x
+		if absf(dx) > 55.0:
+			g.drag = null
+			_keeper_dive(1 if dx > 0.0 else -1)
+
 func _keeper_dive(screen_side: int) -> void:
 	if game != "pen" or not g.keeper or g.ph not in ["wait", "run"] or g.dive_t >= 0.0:
 		return
@@ -625,6 +649,8 @@ func _pen_tick(dt: float) -> void:
 			if k >= 1.0:
 				_shot_result()
 		"after":
+			if g.get("catch", false):
+				g.bv = Vector3.ZERO
 			g.ball.global_position += g.bv * dt
 			g.bv.y -= 9.8 * dt
 			if g.ball.global_position.y < 0.31:
@@ -636,17 +662,45 @@ func _pen_tick(dt: float) -> void:
 					_end(true)
 					return
 				_pen_next()
-	# mergulho do goleiro (NPC ou você)
+	# goleiro esperando: balanço de um pé para o outro, agachado e de braços abertos
+	var kp = pl if g.keeper else g.npc
+	var base := Vector3(gx, pen.goal.y, gz + 0.5)
+	if is_instance_valid(kp) and float(g.get("dive_t", -1.0)) < 0.0 and g.ph in ["ax", "ay", "run", "wait", "fly"]:
+		var sw := sin(g.get("sway", 0.0)) * 0.32
+		g.sway = float(g.get("sway", 0.0)) + dt * 3.2
+		kp.global_position = kp.global_position.lerp(base + Vector3(sw, 0, 0), minf(1.0, dt * 8.0))
+		kp.body.crouching = true
+		kp.body.arm_pose = "keeper"
+		kp.body.animate(absf(cos(float(g.sway))) * 0.9, dt)
+	# mergulho do goleiro (NPC ou você): impulso para o lado, corpo deitado no ar com os braços
+	# esticados, cai no chão de lado e fica até a próxima cobrança
 	if float(g.get("dive_t", -1.0)) >= 0.0:
 		g.dive_t = float(g.dive_t) + dt
-		var k2 := clampf(float(g.dive_t) / 0.4, 0.0, 1.0)
-		var kp = pl if g.keeper else g.npc
+		var t2 := float(g.dive_t)
 		if is_instance_valid(kp):
-			var base := Vector3(gx, pen.goal.y, gz + 0.5)
 			var d := float(g.dive)
-			kp.global_position = base + Vector3(d * 1.5 * k2, (0.35 if d == 0 else 0.25) * sin(k2 * PI), 0)
 			var face := 0.0 if not g.keeper else PI
-			kp.body.rotation.z = -d * 1.25 * k2 * (1.0 if face == 0.0 else -1.0)
+			var sgn := -d * (1.0 if face == 0.0 else -1.0)
+			kp.body.crouching = false
+			if d == 0.0:
+				# no meio: pulo vertical com os braços para cima
+				var k0 := clampf(t2 / 0.5, 0.0, 1.0)
+				kp.global_position = base + Vector3(0, 0.55 * sin(k0 * PI), 0)
+				kp.body.arm_pose = "handsup"
+			else:
+				var k1 := clampf(t2 / 0.45, 0.0, 1.0)
+				var ease := 1.0 - pow(1.0 - k1, 2.2)
+				var air := 0.62 * sin(minf(k1, 1.0) * PI) if k1 < 1.0 else 0.0
+				kp.global_position = base + Vector3(d * 2.0 * ease, air, 0)
+				# o corpo gira até ficar deitado (≈80°) e assim fica no chão
+				kp.body.rotation.z = sgn * lerpf(0.0, 1.4, clampf(t2 / 0.3, 0.0, 1.0))
+				kp.body.position.y = -0.25 * clampf((t2 - 0.4) / 0.15, 0.0, 1.0)
+				kp.body.arm_pose = "handsup"
+			kp.body.animate(0.0, dt)
+		# segurou: a bola fica nas mãos do goleiro
+		if g.get("catch", false) and is_instance_valid(kp) and is_instance_valid(g.get("ball")):
+			var hand: Vector3 = kp.body.bones.foreR.global_position if kp.body.bones.has("foreR") else kp.global_position + Vector3(0, 1.2, 0)
+			g.ball.global_position = hand
 
 func _shot_start() -> void:
 	g.from = g.ball.global_position
@@ -664,16 +718,19 @@ func _shot_result() -> void:
 	var kx: float = gx + float(g.dive) * 1.5
 	var in_goal: bool = absf(tx - gx) < W - 0.1 and ty < H - 0.06
 	var post: bool = absf(absf(tx - gx) - W) < 0.14 and ty < H or (absf(ty - H) < 0.12 and absf(tx - gx) < W)
-	var saved: bool = in_goal and absf(tx - kx) < (1.0 if int(g.dive) == 0 else 1.2) and ty < (2.0 if int(g.dive) == 0 else 1.6)
+	var kx2: float = gx + float(g.dive) * 2.0
+	var saved: bool = in_goal and absf(tx - kx2) < (1.0 if int(g.dive) == 0 else 1.3) and ty < (2.0 if int(g.dive) == 0 else 1.7)
 	if g.keeper and g.dive_t < 0.0:
-		saved = in_goal and absf(tx - gx) < 0.7 and ty < 1.9     # ficou parado: só pega no meio
+		saved = in_goal and absf(tx - gx) < 0.9 and ty < 1.9     # ficou parado no meio: pega o que vem no meio
+	# defesa: bola fraca/no corpo = segura; na ponta dos dedos = espalma para fora
+	var catch: bool = saved and absf(tx - (kx2 if g.dive_t >= 0.0 else gx)) < 0.65 and ty > 0.15 and ty < 1.55 and rng.randf() < 0.8
 	var goal: bool = in_goal and not saved and not post
 	var msg := ""
 	var col := Color(1, 1, 1)
 	if g.keeper:
 		if not goal:
 			g.score = int(g.score) + 1
-			msg = "DEFENDEU!" if saved else ("NA TRAVE!" if post else "PRA FORA!")
+			msg = ("SEGUROU!" if catch else "ESPALMOU!") if saved else ("NA TRAVE!" if post else "PRA FORA!")
 			col = Color(0.3, 1.0, 0.4)
 		else:
 			msg = "GOL DELE..." + (" (ele viu você pular antes)" if g.fake else "")
@@ -685,13 +742,22 @@ func _shot_result() -> void:
 			col = Color(0.3, 1.0, 0.4)
 			main.audio.play("cash", g.tgt, -4.0)
 		else:
-			msg = "DEFENDEU..." if saved else ("NA TRAVE!" if post else "PRA FORA...")
+			msg = ("ELE SEGUROU..." if catch else "ELE ESPALMOU...") if saved else ("NA TRAVE!" if post else "PRA FORA...")
 			col = Color(1.0, 0.4, 0.3)
 	main.hud.banner(msg, col, 1.3)
 	var dir: Vector3 = (g.tgt - g.from).normalized()
 	if goal:
 		g.bv = dir * 4.0 + Vector3(0, -1, 0)
-	elif saved or post:
+	elif saved and catch:
+		g.catch = true
+		g.bv = Vector3.ZERO
+		main.audio.play("hit", g.tgt, -8.0)
+	elif saved:
+		# espalmou: a bola sai pela linha de fundo, para o lado do pulo
+		var side: float = signf(tx - gx) if absf(tx - gx) > 0.2 else (1.0 if rng.randf() < 0.5 else -1.0)
+		g.bv = Vector3(side * rng.randf_range(4.0, 6.5), rng.randf_range(2.5, 4.0), -rng.randf_range(1.0, 2.5))
+		main.audio.play("hit", g.tgt, -4.0)
+	elif post:
 		g.bv = Vector3(-dir.x * 3.0 + rng.randf_range(-2, 2), 2.0, -dir.z * 5.0)
 		main.audio.play("hit", g.tgt, -4.0)
 	else:

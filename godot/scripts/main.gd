@@ -182,6 +182,7 @@ func _ready() -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.enter_pressed.connect(_toggle_car)
+	hud.crouch_pressed.connect(_toggle_crouch)
 	for k in city.N + 1:
 		hud.map_roads.append((k - city.N * 0.5) * city.CELL)
 	hud.map_roadw = city.ROADW
@@ -415,7 +416,11 @@ func _visit_police(vs: Dictionary, dt: float) -> void:
 	if not gs.is_empty() and alive > 0 and vs.t < 180.0:
 		vs.fight = true
 		return
-	if (vs.get("fight", false) and gs.is_empty()) or vs.t > 32.0 or alive == 0:
+	if alive == 0:
+		# (Lote 38) os dois policiais mortos: a viatura fica parada, sem ninguém para dirigir
+		_visit_release(vs, true)
+		return
+	if (vs.get("fight", false) and gs.is_empty()) or vs.t > 32.0:
 		for q in incidents._gangsters_near(vs.target, 80.0) if incidents else []:
 			q.alt_target = null
 		_visit_leave(vs)
@@ -424,9 +429,10 @@ func _visit_police(vs: Dictionary, dt: float) -> void:
 func _visit_medic(vs: Dictionary, dt: float) -> void:
 	var car = vs.car
 	var back := 0
+	var gone := 0
 	for cr in vs.crew:
 		if not is_instance_valid(cr) or cr.down:
-			back += 1
+			gone += 1
 			continue
 		var st: String = cr.get_meta("vst", "go")
 		var goal: Vector3 = player.global_position
@@ -459,7 +465,11 @@ func _visit_medic(vs: Dictionary, dt: float) -> void:
 			back += 1
 		else:
 			cr.body.animate(0.0, dt)
-	if back >= vs.crew.size() or vs.t > 45.0:
+	# (Lote 38) equipe toda morta: a van fica parada ali (ninguém para dirigir)
+	if gone >= vs.crew.size():
+		_visit_release(vs, true)
+		return
+	if back + gone >= vs.crew.size() or (vs.t > 45.0 and back > 0):
 		_visit_leave(vs)
 
 ## a equipe sai do controle da visita (carro roubado/destruído)
@@ -468,8 +478,19 @@ func _visit_release(vs: Dictionary, free_crew: bool) -> void:
 		if not is_instance_valid(cr):
 			continue
 		if vs.kind == "police":
-			if free_crew and not cr.down:
-				cr.target = player if wanted > 0 else null
+			if not cr.down:
+				police.patrol_cops.erase(cr)
+				if not free_crew or wanted > 0:
+					# roubaram a viatura deles (ou você é procurado): partem para cima de você
+					cr.target = player
+					cr.searching = false
+					cr.patrol = []
+					if not police.cops.has(cr):
+						if not cr.shot_player.is_connected(combat._on_cop_shot):
+							cr.shot_player.connect(combat._on_cop_shot)
+						police.cops.append(cr)
+				else:
+					cr.target = null
 			continue
 		if cr.down:
 			continue
@@ -498,6 +519,11 @@ func _visit_arrive(vs: Dictionary) -> void:
 		car.set_door(1.0)
 	car.siren_on = false
 	car.beacon = true
+	# o motorista é um dos que descem: o banco fica vazio (morreram = o carro fica ali)
+	var dn = car.get_meta("drv_node", null)
+	if is_instance_valid(dn):
+		dn.queue_free()
+	car.remove_meta("drv_node")
 	for k in 2:
 		var side: float = 1.0 if k == 0 else -1.0
 		var pos: Vector3 = car.global_position + car.global_transform.basis.x * (car.body_size.x * 0.5 + 0.8) * side + Vector3(0, 0.2, 0)
@@ -533,9 +559,12 @@ func _visit_leave(vs: Dictionary) -> void:
 	for cr in vs.crew:
 		if is_instance_valid(cr):
 			police.patrol_cops.erase(cr)
-			cr.queue_free()        # voltaram para o carro
+			if not cr.down:
+				cr.queue_free()        # voltaram para o carro (os mortos ficam no chão)
 	vs.crew = []
 	var car = vs.car
+	if not is_instance_valid(car.get_meta("drv_node", null)):
+		seat_npc(car)                  # o motorista voltou ao volante
 	if car.has_method("set_door"):
 		car.set_door(0.0)
 	# vai embora pelas ruas até um ponto longe
@@ -1522,7 +1551,7 @@ func _make_shark() -> Node3D:
 	return n
 
 func _inputs() -> void:
-	var map := {"move_f": [KEY_W, KEY_UP], "move_b": [KEY_S, KEY_DOWN], "move_l": [KEY_A, KEY_LEFT], "move_r": [KEY_D, KEY_RIGHT], "enter": [KEY_E, KEY_F], "jump": [KEY_SPACE], "sprint": [KEY_SHIFT], "fire": [KEY_J, KEY_CTRL], "weapon": [KEY_Q, KEY_TAB], "shop": [KEY_B], "pause": [KEY_ESCAPE, KEY_P], "aim": [KEY_R], "camera": [KEY_V]}
+	var map := {"move_f": [KEY_W, KEY_UP], "move_b": [KEY_S, KEY_DOWN], "move_l": [KEY_A, KEY_LEFT], "move_r": [KEY_D, KEY_RIGHT], "enter": [KEY_E, KEY_F], "jump": [KEY_SPACE], "sprint": [KEY_SHIFT], "fire": [KEY_J, KEY_CTRL], "weapon": [KEY_Q, KEY_TAB], "shop": [KEY_B], "pause": [KEY_ESCAPE, KEY_P], "aim": [KEY_R], "camera": [KEY_V], "crouch": [KEY_C]}
 	for a in map:
 		if not InputMap.has_action(a):
 			InputMap.add_action(a)
@@ -1600,6 +1629,10 @@ func _toggle_car() -> void:
 		return
 	if not bus_ride.is_empty():
 		leave_bus()
+		return
+	# (Lote 38) 2º toque no botão de sair caía logo depois da animação e entrava de novo no carro
+	# (motor e rádio "continuavam ligados"): depois de sair, entrar só 0,8 s depois
+	if player.vehicle == null and (Time.get_ticks_msec() < _exit_lock_ms or Engine.get_process_frames() < _exit_lock_f):
 		return
 	var uc = missions.ride_car()
 	if player.vehicle == null and uc != null and is_instance_valid(uc) and uc.global_position.distance_to(player.global_position) < 4.5:
@@ -1851,7 +1884,14 @@ func leave_passenger() -> void:
 	if c != null and is_instance_valid(c):
 		finish_exit(c, c.global_transform * Vector3(-c.body_size.x * 0.5 - 0.8, 0.3, 0.0))
 
+## agachar / levantar (botão AGACHAR, tecla C): anda devagar e abaixado
+func _toggle_crouch() -> void:
+	if player.vehicle != null or player.swimming or combat.dead or combat.down_t > 0.0:
+		return
+	player.crouch = not player.crouch
+
 func finish_enter(best) -> Node3D:
+	player.crouch = false
 	player.ride = null
 	if player.chute:
 		player.close_chute()
@@ -1869,6 +1909,18 @@ func finish_enter(best) -> Node3D:
 	# roubo: tráfego, ônibus e viaturas
 	if best.police and not best.has_meta("incident") and not (jobs and jobs.cop_ok(best)):
 		police.cop_attacked(best.global_position)       # roubar viatura/moto da polícia = +2 estrelas
+	# (Lote 38) viatura da polícia: colete a 100% e uma arma do porta-armas (pistola, escopeta ou
+	# sniper, sorteada) — uma vez por viatura
+	if best.police and not best.has_meta("military") and best.get("kind") != "tank" and not best.has_meta("kit_taken"):
+		best.set_meta("kit_taken", true)
+		armor = 100.0
+		var gw: String = ["pistol", "shotgun", "sniper"][rng.randi() % 3]
+		var first: bool = not combat.owned.get(gw, false)
+		combat.owned[gw] = true
+		var got: int = combat.add_ammo(gw, {"pistol": 36, "shotgun": 16, "sniper": 10}[gw])
+		var gname: String = {"pistol": "Pistola", "shotgun": "Escopeta", "sniper": "Sniper"}[gw]
+		_msg("Viatura: colete 100%% e %s%s (+%d balas)" % [gname, " nova" if first else "", got], true)
+		audio.play("reload", null, -6.0)
 	if best.has_meta("military") and not best.get_meta("stolen", false):
 		best.set_meta("stolen", true)
 		if armybase:
@@ -2061,7 +2113,11 @@ func _moto_tip_tick(dt: float) -> void:
 
 ## veículos que o jogador dirigiu e largou: ficam marcados no minimapa (os 4 mais recentes)
 var used_cars: Array = []
+var _exit_lock_ms := 0
+var _exit_lock_f := 0
 func finish_exit(c, pos: Vector3) -> void:
+	_exit_lock_ms = Time.get_ticks_msec() + 800
+	_exit_lock_f = Engine.get_process_frames() + 24
 	c.throttle = 0
 	c.brake_in = 1.0
 	c.driver = null
@@ -2136,6 +2192,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("shop"): _shop_action()
 	if e.is_action_pressed("pause"): ui.show_pause()
 	if e.is_action_pressed("aim"): hud.aim = not hud.aim
+	if e.is_action_pressed("crouch"): _toggle_crouch()
 
 var _tp: Dictionary = {}       # perfil: grupo -> [nós]
 var _tp_acc: Dictionary = {}   # grupo -> [usec, chamadas]
@@ -2937,8 +2994,27 @@ func _process(dt: float) -> void:
 		var v = player.vehicle
 		var rpm := clampf(absf(v.forward_speed()) / 30.0, 0.0, 1.0) * 0.8 + absf(v.throttle) * 0.2
 		audio.set_engine(v.get("variant") != "bike", rpm, absf(v.throttle))      # bicicleta não tem motor
+		# (Lote 38) pneu cantando: freio forte andando ou derrapando de lado
+		var sk := 0.0
+		if v is VehicleBody3D and v.get("variant") != "bike":
+			var fsp: float = v.forward_speed()
+			var lat: float = absf(v.global_transform.basis.x.dot(v.linear_velocity))
+			var braking: bool = v.brake_in > 0.3 or v.handbrake or (v.throttle < -0.05 and fsp > 1.5)
+			if braking and fsp > 4.0:
+				sk = clampf((fsp - 4.0) / 14.0, 0.25, 1.0)
+			if lat > 3.5:
+				sk = maxf(sk, clampf((lat - 3.5) / 6.0, 0.2, 1.0))
+			var on_ground := false
+			for w in v.wheels:
+				if w.is_in_contact():
+					on_ground = true
+					break
+			if not on_ground:
+				sk = 0.0
+		audio.set_skid(sk, get_process_delta_time())
 	else:
 		audio.set_engine(false, 0.0, 0.0)
+		audio.set_skid(0.0, get_process_delta_time())
 		var hs := Vector2(player.velocity.x, player.velocity.z).length()
 		if player.ride != null:
 			hs = player.move_input.length() * 3.0       # em cima de um carro: passo só se andar de verdade
@@ -3099,6 +3175,7 @@ func _process(dt: float) -> void:
 				tune_shop = sh
 	if _tp_in: _ts("h_shops")
 	hud.action_kind = shop_action
+	hud.crouch_on = player.crouch
 	hud.weapon_kind = combat.weapon
 	hud.heli = player.vehicle != null and player.vehicle.kind == "heli"
 	# botão do carro só aparece com um veículo por perto
@@ -4222,12 +4299,27 @@ func _test9(v: String) -> void:
 			var hel = cars.filter(func(c): return is_instance_valid(c) and c.has_meta("medical"))
 			print("PLC heli=", hel.map(func(c): return c.global_position.snapped(Vector3.ONE * 0.1)), " pad=", city.hospital.heli)
 			print("PLC ", frames, " peds_near=", near, " swimmers=", sw, " p=", player.global_position.snapped(Vector3.ONE * 0.1), " action=", shop_action)
-	if v in ["copclimb", "copclimb2", "copclimb3"]:
+	if v in ["copclimb", "copclimb2", "copclimb3", "copwall"]:
 		if frames == 4:
 			god = true
 			var tgt_pos: Vector3
 			var start: Vector3
 			match v:
+				"copwall":        # cela da delegacia (térreo), policial lá fora na frente
+					tgt_pos = city.station.cell + Vector3(0, 0.5, 0)
+					start = city.station.door + (city.station.door - city.station.front).normalized() * 8.0
+					print("CLB station door=", city.station.door, " front=", city.station.front, " cell=", city.station.cell)
+					# rastro como se o jogador tivesse entrado andando: porta → saguão → corredor → cela
+					var fr: Vector3 = city.station.front
+					var cl: Vector3 = city.station.cell
+					var wps := [city.station.door, fr + Vector3(0, 0, 1.5), Vector3(fr.x, 0.3, fr.z + 8.5), Vector3(cl.x, 0.3, fr.z + 8.5), cl]
+					Cop.trail = []
+					for k in wps.size() - 1:
+						var a: Vector3 = wps[k]
+						var b: Vector3 = wps[k + 1]
+						var nn := maxi(1, int(a.distance_to(b) / 1.2))
+						for j in nn:
+							Cop.trail.append(a.lerp(b, float(j) / nn) + Vector3(0, 0.3, 0))
 				"copclimb":       # telhado do hospital (escada)
 					tgt_pos = city.hospital.heli + Vector3(-3, 0.5, 3)
 					start = city.hospital_pos + Vector3(0, 0, -8)
@@ -4248,7 +4340,7 @@ func _test9(v: String) -> void:
 		if frames % 20 == 0 and has_meta("cc"):
 			var cc2 = get_meta("cc")
 			print("CLB vel=", cc2.velocity.snapped(Vector3.ONE * 0.1), " speed=", cc2.speed, " side=", snappedf(cc2._side_t, 0.1), " wp=", cc2._route[cc2._ri] if cc2._ri < cc2._route.size() else "-", " floor=", cc2.is_on_floor(), " anim=", cc2.anim, " cover=", cc2.cover_pos, " los=", cc2._los, " edge=", cc2._edge, " pref=", cc2.pref)
-			print("CLB ", frames, " cop=", cc2.global_position.snapped(Vector3.ONE * 0.1), " ri=", cc2._ri, "/", cc2._route.size(), " pl=", player.global_position.snapped(Vector3.ONE * 0.1), " d=", snappedf(cc2.global_position.distance_to(player.global_position), 0.1))
+			print("CLB ", frames, " cop=", cc2.global_position.snapped(Vector3.ONE * 0.1), " ri=", cc2._ri, "/", cc2._route.size(), " pl=", player.global_position.snapped(Vector3.ONE * 0.1), " d=", snappedf(cc2.global_position.distance_to(player.global_position), 0.1), " tg=", cc2._trail_goal.snapped(Vector3.ONE * 0.1) if cc2._trail_goal != Vector3.INF else "-", " sa=", snappedf(cc2._steer_a, 0.01), " los=", cc2._los, " side=", snappedf(cc2._side_t, 0.1))
 	if v == "roofpanic":
 		var rt: Dictionary = city.rooftops[0]
 		if frames == 4:
@@ -6429,7 +6521,7 @@ func _test_views() -> void:
 			if police.units.size() > 0:
 				var u0 = police.units[0]
 				print("  U0 pos=", u0.car.global_position.snapped(Vector3.ONE), " v=", snappedf(u0.car.forward_speed(), 0.1), " thr=", u0.car.throttle, " str=", snappedf(u0.car.steer_in, 0.01), " brk=", u0.car.brake_in, " out=", u0.out, " nav=", u0.get("nav", {}).get("pts", []).slice(0, 3), " back=", u0.get("nav", {}).get("back", 0.0), " eng=", u0.car.engine_force, " dead=", u0.car.dead)
-			print("WNT ", frames, " knows=", police.knows, " sk=", police._sk.global_position.snapped(Vector3.ONE), " pp=", player.global_position.snapped(Vector3.ONE), " nearest=", snappedf(dmin, 1), " stars=", wanted, " units=", police.units.size(), " cops=", police.cops.size(), " heli=", police.heli != null, " hp=", snappedf(hp, 1), " seen=", police.seen)
+			print("WNT ", frames, " knows=", police.knows, " sk=", police._sk.global_position.snapped(Vector3.ONE), " pp=", player.global_position.snapped(Vector3.ONE), " nearest=", snappedf(dmin, 1), " stars=", wanted, " units=", police.units.size(), " cops=", police.cops.size(), " heli=", (snappedf(police.heli.global_position.distance_to(player.global_position), 1) if police.heli != null and is_instance_valid(police.heli) else -1), " hp=", snappedf(hp, 1), " seen=", police.seen)
 	if v == "aimshot":
 		if frames == 4:
 			player.global_position = my_car.global_position + Vector3(-5.0, 0, 12.0)
@@ -6719,7 +6811,10 @@ func _test_views() -> void:
 			_toggle_car()
 		if frames == 60:
 			_toggle_car()
+		if OS.get_environment("EXIT2") != "" and frames in [61, 62, 63, 64, 66, 70, 75, 80, 84]:
+			_toggle_car()
 		if frames % 10 == 0 and frames > 50:
+			print("EXTB ", frames, " eng_vol=", snappedf(audio.eng_target_vol, 0.01), " in_car=", music._in_car, " station=", music.station, " seated=", seated != null)
 			print("EXIT ", frames, " anim=", vehanim.state, " car_v=", snappedf(my_car.linear_velocity.length(), 0.01), " car_y=", snappedf(my_car.global_position.y, 0.01), " hp=", my_car.hp, " veh=", player.vehicle != null)
 	if v == "bump":
 		if frames == 4:
