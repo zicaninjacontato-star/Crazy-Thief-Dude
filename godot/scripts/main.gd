@@ -1365,6 +1365,7 @@ func _water_tick(dt: float) -> void:
 	else:
 		breath = minf(100.0, breath + dt * 30.0)
 	hud.breath = breath if (player.swimming and breath < 99.5) else -1.0
+	_stamina_tick(dt)
 	# sem ar: a tela escurece nas bordas e treme em espasmos (cada vez mais forte)
 	var suf := 0.0
 	if (player.underwater or in_sunk) and not combat.dead:
@@ -2250,7 +2251,7 @@ func _physics_process(dt: float) -> void:
 	elif player.vehicle == null:
 		player.move_input = Vector2(mv.x, mv.y)
 		player.cam_yaw = cam_yaw + PI
-		player.sprint = hud.sprint or Input.is_action_pressed("sprint")
+		player.sprint = (hud.sprint or Input.is_action_pressed("sprint")) and (player.swimming or not _stam_out)
 	elif passenger_ride:
 		pass       # passageiro do Uber: quem dirige é o motorista
 	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"]:
@@ -2631,7 +2632,10 @@ func _runover_by(vc) -> void:
 						c.hit(vc, vc.linear_velocity, gore and spd2 > 18.0 and randf() < 0.4)
 					run_over(vc, c.global_position, spd2)
 					audio.play("hit", c.global_position, 4.0)
-					_add_wanted(2 if c in combat.cops else 0)
+					if c in combat.cops:
+						combat.cop_crime(c, 2, c.down)
+					else:
+						_add_wanted(0)
 
 ## atropelamento: o carro sente o impacto (amassa um pouco pela velocidade e fica com sangue onde bateu)
 func run_over(vc, pos: Vector3, spd: float) -> void:
@@ -2650,6 +2654,74 @@ func gore_blood_on() -> bool:
 var crime_pending := 0
 var crime_pos := Vector3.ZERO
 var witness = null
+## veículos com sirene: viaturas e ambulâncias (van/ambulância/helicóptero do hospital)
+var _sir_t := 0.0
+var _sir_src = null
+func has_siren(c) -> bool:
+	if c == null or not is_instance_valid(c):
+		return false
+	return c.get("police") == true or c.has_meta("amb") or c.has_meta("medic_v") or c.get("variant") == "ambulancia"
+
+## Lote 40: fumaça nas rodas de trás ao frear andando / derrapar (só o carro do jogador)
+var _ts_car = null
+func _tire_smoke(v, on: bool) -> void:
+	if _ts_car != null and _ts_car != v:
+		if is_instance_valid(_ts_car) and _ts_car.has_meta("tsmoke"):
+			for e in _ts_car.get_meta("tsmoke"):
+				if is_instance_valid(e): e.emitting = false
+		_ts_car = null
+	if v == null or not (v is VehicleBody3D) or v.get("variant") == "bike":
+		return
+	if not v.has_meta("tsmoke"):
+		if not on:
+			return
+		var ems := []
+		var minz := 1e9
+		for w in v.wheels:
+			minz = minf(minz, w.position.z)
+		for w in v.wheels:
+			if absf(w.position.z - minz) < 0.3:
+				ems.append(FX.tire_smoke_emitter(v, w.position + Vector3(0, -w.wheel_radius * 0.8, 0)))
+		v.set_meta("tsmoke", ems)
+	_ts_car = v
+	for e in v.get_meta("tsmoke"):
+		if is_instance_valid(e) and e.emitting != on:
+			e.emitting = on
+
+## Lote 40: stamina — correr gasta, parado/andando recupera; a esteira da academia aumenta o máximo
+## e a recuperação. Acabou = para de correr (volta a deixar com 30%).
+var stamina := 100.0
+var _stam_out := false
+var _stam_rest := 0.0
+var _was_foot := true
+func stamina_max() -> float:
+	return 100.0 + (places.stamina if places else 0.0) * 1.2      # academia: até 220
+
+func _stamina_tick(dt: float) -> void:
+	var mx := stamina_max()
+	var running: bool = player.vehicle == null and not player.swimming and player.sprint and player.move_input.length() > 0.2 and player.is_on_floor()
+	if god:
+		running = false
+	if running:
+		stamina = maxf(0.0, stamina - dt * 11.0)
+		_stam_rest = 0.0
+		if stamina <= 0.0:
+			_stam_out = true
+			hud.run_on = false
+			hud.sprint = false
+	else:
+		_stam_rest += dt
+		if _stam_rest > 0.8:
+			stamina = minf(mx, stamina + dt * (14.0 + (places.stamina if places else 0.0) * 0.16))
+	if _stam_out and stamina >= mx * 0.3:
+		_stam_out = false
+	var on_foot: bool = player.vehicle == null and not player.swimming
+	if not on_foot and _was_foot:
+		hud.run_on = false
+		hud.sprint = false      # entrou no carro/água: a corrida liga/desliga não fica presa
+	_was_foot = on_foot
+	hud.stamina = (stamina / mx) if stamina < mx - 0.5 and player.vehicle == null else -1.0
+
 func _add_wanted(n: int) -> void:
 	if interior != "" or n <= 0:
 		return
@@ -3016,9 +3088,11 @@ func _process(dt: float) -> void:
 			if not on_ground:
 				sk = 0.0
 		audio.set_skid(sk, get_process_delta_time())
+		_tire_smoke(v, sk > 0.3)
 	else:
 		audio.set_engine(false, 0.0, 0.0)
 		audio.set_skid(0.0, get_process_delta_time())
+		_tire_smoke(null, false)
 		var hs := Vector2(player.velocity.x, player.velocity.z).length()
 		if player.ride != null:
 			hs = player.move_input.length() * 3.0       # em cima de um carro: passo só se andar de verdade
@@ -3029,8 +3103,8 @@ func _process(dt: float) -> void:
 				audio.play("step_" + _surface(), null, -6.0 if hs < 4.0 else -3.0)
 	# sirene: viatura da polícia mais próxima, ou a viatura que o jogador dirige com a sirene ligada
 	var pv = player.vehicle
-	var own_siren: bool = pv != null and pv.get("police") == true and pv.get("siren_on") == true
-	hud.siren_avail = pv != null and pv.get("police") == true
+	var own_siren: bool = pv != null and has_siren(pv) and pv.get("siren_on") == true
+	hud.siren_avail = pv != null and has_siren(pv)
 	hud.radio_avail = pv != null and pv.get("police") != true and pv is VehicleBody3D
 	hud.radio_on = music != null and music.station >= 0
 	hud.hbrake_avail = pv != null and pv is VehicleBody3D
@@ -3040,8 +3114,20 @@ func _process(dt: float) -> void:
 	if own_siren:
 		audio.set_siren(true, 0.0)
 	else:
-		var sc_on: bool = police_car != null and police_car.get("siren_on") == true
-		audio.set_siren(sc_on, police_car.global_position.distance_to(player.global_position) if sc_on else 999.0)
+		# Lote 40: qualquer veículo com sirene ligada (viatura OU ambulância), o mais perto
+		_sir_t -= dt
+		if _sir_t <= 0.0:
+			_sir_t = 0.2
+			_sir_src = null
+			var bd := 1e9
+			for c in cars:
+				if is_instance_valid(c) and c != pv and c.get("siren_on") == true and not c.get("dead"):
+					var d2: float = c.global_position.distance_squared_to(player.global_position)
+					if d2 < bd:
+						bd = d2
+						_sir_src = c
+		var sc_on: bool = _sir_src != null and is_instance_valid(_sir_src) and _sir_src.get("siren_on") == true
+		audio.set_siren(sc_on, _sir_src.global_position.distance_to(player.global_position) if sc_on else 999.0)
 	if _tp_in: _ts("f_audio")
 	# HUD
 	fps_acc += dt
@@ -4736,7 +4822,54 @@ func _test9(v: String) -> void:
 			if T.get("car") != null and is_instance_valid(T.car):
 				print("JOB car spd=", snappedf(T.car.linear_velocity.length(), 0.1), " d=", snappedf(T.car.global_position.distance_to(player.global_position), 0.1), " slow=", T.get("slow_t"), " mode=", traffic_sys._agent_of(T.car).get("mode", "?"))
 			print("JOB f=", frames, " kind=", T.get("kind", "-"), " st=", T.get("state", ""), " t=", snappedf(float(T.get("t", 0.0)), 0.1), " act=", shop_action, " lbl=", hud.shop_label, " money=", money, " earned=", J.earned, " done=", J.done_n, " pv=", pv != null, " pp=", player.global_position.snapped(Vector3.ONE))
-		if T.is_empty() or frames < 20:
+		if J._busy_custody() and frames > 20 and frames % 12 == 0:
+			# Lote 40: custódia — algemado → viatura → delegacia → cela; paciente → ambulância → maca
+			var ca: String = J.action_at()
+			var vh = J.veh
+			if ca in ["job_load", "job_unload", "job_cell", "job_bed"]:
+				J.do_action(ca)
+				print("JOB custody ", ca, " esc=", J.escorts.size(), " car=", J.in_car.size(), " carry=", J.carry_v != null, " amb=", J.amb_load.size(), " money=", money, " earned=", J.earned)
+			elif J.duty == "cop":
+				if not J.in_car.is_empty() and J.escorts.is_empty():
+					if pv == null and not J._at_station(vh.global_position):
+						finish_enter(vh)
+					elif pv != null:
+						var fr: Vector3 = city.station.front
+						pv.global_position = fr + Vector3(0, 0.8, 0)
+						pv.linear_velocity = Vector3.ZERO
+						finish_exit(pv, fr + Vector3(2.5, 0.3, 0))
+					else:
+						player.global_position = vh.global_position + Vector3(2.5, 0.3, 0)
+				elif not J.escorts.is_empty():
+					if J._at_station(vh.global_position):
+						player.global_position = city.station.cell + Vector3(0, 0.4, 0)
+					else:
+						if pv != null:
+							finish_exit(pv, pv.global_position + Vector3(2.5, 0, 0))
+						player.global_position = vh.global_position + Vector3(2.6, 0.3, 0)
+			else:
+				if J.carry_v != null:
+					if J._at_hospital(player.global_position):
+						var hs: Dictionary = city.hospital
+						for i in hs.beds.size():
+							if i % 3 == 2:
+								player.global_position = hs.beds[i] + Vector3(0.9, -0.4, 0)
+								break
+					else:
+						if pv != null:
+							finish_exit(pv, pv.global_position + Vector3(2.5, 0, 0))
+						player.global_position = vh.global_position + Vector3(2.6, 0.3, 0)
+				elif not J.amb_load.is_empty() and (T.is_empty() or T.victims.all(func(q): return q.loaded)):
+					var ap: Vector3 = city.hospital.ambulances[0][0]
+					if pv == null and not J._at_hospital(vh.global_position):
+						finish_enter(vh)
+					elif pv != null:
+						pv.global_position = ap + Vector3(0, 0.8, 0)
+						pv.linear_velocity = Vector3.ZERO
+						finish_exit(pv, ap + Vector3(2.5, 0.3, 0))
+					else:
+						player.global_position = vh.global_position + Vector3(2.5, 0.3, 0)
+		elif T.is_empty() or frames < 20:
 			pass
 		elif T.kind == "carchase" and T.state == "chase" and frames == 120:
 			# encosta a viatura atrás do suspeito e o "encurrala" (para o carro)
@@ -4812,7 +4945,9 @@ func _test9(v: String) -> void:
 						pv.linear_velocity = Vector3.ZERO
 						finish_exit(pv, pv.global_position + Vector3(-2.5, 0, 0))
 					player.global_position = vv.node.global_position + Vector3(1.3, 0.3, 0)
-			hud.act_held = shop_action == "job_hold"
+				if J.action_at() == "job_pick":
+					J.do_action("job_pick")
+					print("JOB pick carry=", J.carry_v != null)
 		elif T.kind == "suicide":
 			if frames == 120:
 				finish_exit(pv, pv.global_position + Vector3(2.5, 0, 0))
@@ -6878,6 +7013,23 @@ func _test_views() -> void:
 
 ## Modo de captura para testes automáticos: --shot=arquivo.png --view=nome
 func _shot_tick() -> void:
+	if OS.get_environment("HUDAB") != "" and frames > 120:
+		# A/B do custo de desenho do HUD: 0 tudo, 1 sem minimapa, 2 sem botões, 3 sem HUD
+		var ph: int = ((frames - 120) / 150) % 4
+		var us := Time.get_ticks_usec()
+		if has_meta("hab_us"):
+			set_meta("hab_acc", get_meta("hab_acc", 0.0) + (us - int(get_meta("hab_us"))) / 1000.0)
+			set_meta("hab_n", get_meta("hab_n", 0) + 1)
+		set_meta("hab_us", us)
+		if (frames - 120) % 150 == 0:
+			if get_meta("hab_n", 0) > 0:
+				print("HAB ph=", get_meta("hab_ph", -1), " ms=", snappedf(get_meta("hab_acc") / get_meta("hab_n"), 0.01))
+			set_meta("hab_acc", 0.0)
+			set_meta("hab_n", 0)
+			set_meta("hab_ph", ph)
+			hud.visible = ph != 3
+			hud.mm_group.visible = ph != 1
+			hud.root.visible = ph != 2
 	# teste da pausa (Lote 39): PAUSE=quadro abre a pausa; MGTEST=gym|bb liga um minijogo
 	if OS.get_environment("PAUSE") != "" and frames == int(OS.get_environment("PAUSE")):
 		ui.show_pause()
@@ -7379,7 +7531,7 @@ func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 
 func _toggle_siren() -> void:
 	var pv = player.vehicle
-	if pv and pv.get("police") == true:
+	if pv and has_siren(pv):
 		pv.siren_on = not pv.siren_on
 		pv.beacon = false
 		audio.play("click", null, -4.0)
@@ -7757,6 +7909,7 @@ func _spawn_places() -> void:
 			var v = _spawn_car(a[0], a[1], Color(0.97, 0.97, 0.97), false, "van")
 			v.parked = true
 			v.set_meta("amb", true)
+			v._light_bar()          # giroflex + sirene (o jogador liga ao dirigir)
 	# trabalhadores: operários/segurança na obra, seguranças na porta das lojas (sorteio próprio: o mapa não muda)
 	var wr := RandomNumberGenerator.new()
 	wr.seed = 913

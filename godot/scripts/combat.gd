@@ -36,6 +36,21 @@ var cops: Array:
 		# inclui os policiais que patrulham a pé (antes soco/tiro passavam direto por eles)
 		return main.police.cops + main.police.patrol_cops.filter(func(c): return is_instance_valid(c))
 
+## Lote 40: em serviço (polícia/médico), acertar um policial (aliado) não dá estrela; só MATAR dá.
+## Fora de serviço tudo continua igual.
+func on_duty() -> bool:
+	return main.jobs != null and main.jobs.duty != ""
+
+func cop_crime(t, n: int, killed: bool) -> void:
+	if on_duty() and t in cops:
+		if killed:
+			main._raise_wanted(2)
+			main.police.knows = true
+			main.police.seen = true
+			main.police.last_known = main.player.global_position
+		return
+	main._add_wanted(n)
+
 func setup(m: Node3D) -> void:
 	main = m
 	rng.seed = 99
@@ -607,7 +622,7 @@ func _punch(fwd: Vector3) -> void:
 				t.hit(p, (tp0 - p.global_position).normalized() * 2.0, false)
 				main.hud.flash_col = Color(0.85, 0.0, 0.0)
 				main.hud.flash = 0.45
-				main._add_wanted(2 if t in cops else 1)
+				cop_crime(t, 2 if t in cops else 1, true)
 				lock = null
 			return
 	if t:
@@ -643,7 +658,7 @@ func _punch(fwd: Vector3) -> void:
 				return
 			if t.has_method("hit") and finisher and t.hp - dmg <= 0.0:
 				t.hit(p, dir * 7.0 + Vector3(0, 2.5 if kind == 3 else 1.5, 0), false)
-				main._add_wanted(2 if t in cops else 1)
+				cop_crime(t, 2 if t in cops else 1, true)
 				if not (t in cops):
 					main.audio.play("scream", t.global_position, -4.0)
 			elif t.has_method("knock") and finisher and t.hp - dmg > 0.0 and rng.randf() < 0.7:
@@ -658,7 +673,7 @@ func _punch(fwd: Vector3) -> void:
 					t.global_position += dir * (0.25 + 0.1 * kind)
 				_damage(t, dmg, dir)
 			if t in cops and main.wanted == 0:
-				main._add_wanted(1)
+				cop_crime(t, 1, false)
 			return
 	main.audio.play("swoosh", p.global_position, -6.0)
 
@@ -965,6 +980,13 @@ func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
 		if t is CollisionObject3D:
 			ex.append(t.get_rid())
 		FX.wall_splat(main, t.global_position + Vector3(0, hy, 0) + dir.normalized() * 0.3, (dir.normalized() + Vector3(0, -0.12, 0)), 3.5, ex, 0.7 + minf(dmg, 80.0) * 0.006)
+	if was_cop and on_duty():
+		# aliado em serviço: só a morte conta
+		if t.damage(dmg, dir, main.gore, null, zone):
+			cop_crime(t, 2, true)
+			main.audio.play("scream", t.global_position, -4.0)
+			main.missions.on_kill(t)
+		return
 	if t.damage(dmg, dir, main.gore, null, zone):
 		if not hostile:
 			main._add_wanted(2 if was_cop else 1)
@@ -1382,7 +1404,7 @@ func _threat_tick(dt: float) -> void:
 	_thr_t = 0.15
 	var rob := false
 	# policial a pé com arma apontada para ele: saca a arma e a polícia entra em ação
-	if aim and weapon not in ["fist", "grenade", "molotov"] and p.vehicle == null and not dead and main.wanted == 0:
+	if aim and weapon not in ["fist", "grenade", "molotov"] and p.vehicle == null and not dead and main.wanted == 0 and not on_duty():
 		for cp in main.police.patrol_cops:
 			if is_instance_valid(cp) and not cp.down and aiming_at(cp):
 				cp.body.rotation.y = atan2(p.global_position.x - cp.global_position.x, p.global_position.z - cp.global_position.z)

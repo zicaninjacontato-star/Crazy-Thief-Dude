@@ -21,7 +21,8 @@ var layout_ovr := {}          # nome -> [dx, dy, escala]
 var hud_alpha := 1.0        # botões e joystick
 var mm_alpha := 1.0         # minimapa
 var txt_alpha := 1.0        # textos (dinheiro, vida, missão, avisos)
-var mm_group: CanvasGroup
+var mm_group: TextureRect      # minimapa pronto (textura do SubViewport mm_vp)
+var mm_vp: SubViewport
 func _apply_alpha() -> void:
 	var lo := 0.3 if edit_mode else 0.0
 	root.self_modulate.a = 1.0 if map_full else maxf(lo, hud_alpha)
@@ -90,6 +91,11 @@ var joy := Vector2.ZERO
 var gas := false
 var brk := false
 var sprint := false
+## Lote 40: a pé, CORRER é um botão só: 1 toque liga/desliga a corrida, 2 toques rápidos = pula
+var run_on := false
+var stamina := -1.0          # 0–1 (barra amarela; <0 = escondida)
+var _sprint_tap_ms := -10000
+var _sprint_prev := false
 var fire := false
 var fire_tap := false
 var flash := 0.0
@@ -217,12 +223,23 @@ func _ready() -> void:
 	mm_ctrl = Control.new()
 	mm_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mm_ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
-	# CanvasGroup: o minimapa é desenhado inteiro e só depois fica transparente (antes cada rua
-	# sobreposta somava a transparência e o desenho ficava "bugado")
-	mm_group = CanvasGroup.new()
-	root.add_child(mm_group)
-	mm_group.add_child(mm_ctrl)
+	# OTIMIZAÇÃO (Lote 40): o minimapa é desenhado num SubViewport pequeno (só o círculo) e
+	# só é refeito a 20 Hz; na tela vai como 1 textura com a transparência escolhida. Antes era
+	# um CanvasGroup do tamanho da tela inteira: no celular isso copiava a tela toda a cada quadro.
+	mm_vp = SubViewport.new()
+	mm_vp.transparent_bg = true
+	mm_vp.disable_3d = true
+	mm_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	mm_vp.size = Vector2i(64, 64)
+	add_child(mm_vp)
+	mm_vp.add_child(mm_ctrl)
+	mm_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	mm_ctrl.size = root.get_viewport_rect().size
+	mm_group = TextureRect.new()
+	mm_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mm_group.texture = mm_vp.get_texture()
+	mm_group.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	root.add_child(mm_group)
 	mm_ctrl.draw.connect(func():
 		var r0 := root
 		root = mm_ctrl
@@ -314,6 +331,7 @@ func use_arrows() -> bool:
 func _okey(k: String) -> String:
 	return k if k in ["minimap", "joy"] else mode + ":" + k
 
+var _lay_fr := -1
 func _layout() -> void:
 	var s := root.get_viewport_rect().size
 	buttons.clear()
@@ -375,9 +393,8 @@ func _layout() -> void:
 			buttons["enter"] = _rc(1534, 334, 60)
 		buttons["aim"] = _rc(1426, 412, 58)
 		buttons["fire"] = _rc(1309, 510, 72, "r", "b")
-		buttons["sprint"] = _rc(1477, 586, 88, "r", "b")
+		buttons["sprint"] = _rc(1477, 586, 88, "r", "b")      # correr (1 toque) / pular (2 toques)
 		buttons["crouch"] = _rc(1318, 654, 46, "r", "b")
-		buttons["jump"] = _rc(1200, 650, 50, "r", "b")
 		if dodge_avail:
 			buttons["dodge"] = _rc(1180, 520, 46, "r", "b")
 		if rob_avail or hostage_on:
@@ -437,7 +454,11 @@ func _input(e: InputEvent) -> void:
 	if mn and mn.get("ui") != null and mn.ui and (mn.ui.overlay != null or mn.ui.wheel != null):
 		_release_all()
 		return
-	_layout()
+	# vários eventos de toque no mesmo quadro (multitoque) usam o mesmo layout
+	var fr := Engine.get_process_frames()
+	if fr != _lay_fr or e is InputEventScreenTouch:
+		_lay_fr = fr
+		_layout()
 	if map_full:
 		_map_input(e)
 		return
@@ -505,7 +526,22 @@ func _press(k: String, on: bool) -> void:
 		"gas": gas = on
 		"brake": brk = on
 		"hbrake": hbrk = on
-		"sprint": sprint = on
+		"sprint":
+			if mode == "foot":
+				if on:
+					var now := Time.get_ticks_msec()
+					if now - _sprint_tap_ms < 320:
+						# 2º toque: desfaz a troca do 1º e pula
+						run_on = _sprint_prev
+						_sprint_tap_ms = -10000
+						jump_pressed.emit()
+					else:
+						_sprint_prev = run_on
+						run_on = not run_on
+						_sprint_tap_ms = now
+				sprint = run_on
+			else:
+				sprint = on
 		"fire", "fire2":
 			fire = on
 			if on: fire_tap = true     # toque rápido (aperta e solta no mesmo quadro) não se perde
@@ -588,7 +624,7 @@ func _draw_controls() -> void:
 	var font := ThemeDB.fallback_font
 	for k in buttons:
 		var r: Rect2 = buttons[k]
-		var on: bool = k in _btn_ids.values() or (k == "aim" and aim) or (k == "siren" and siren_on) or (k == "lights" and lights_on) or (k == "crouch" and crouch_on)
+		var on: bool = k in _btn_ids.values() or (k == "aim" and aim) or (k == "siren" and siren_on) or (k == "lights" and lights_on) or (k == "crouch" and crouch_on) or (k == "sprint" and mode == "foot" and run_on)
 		var c2 := r.get_center()
 		var rad := minf(r.size.x, r.size.y) * 0.5
 		var white := Color(1, 1, 1, 0.92)
@@ -610,7 +646,7 @@ func _draw_controls() -> void:
 			"left": ik = "s_left"
 			"right": ik = "s_right"
 			"mg_exit": ik = "exit"
-			"sprint": ik = "run"
+			"sprint": ik = "run_jump" if mode == "foot" else "run"
 			"gas": ik = "up" if heli else "gas"
 			"brake": ik = "down" if heli else "brake"
 			"shop":
@@ -642,6 +678,12 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 	match kind:
 		"run":
 			_figure(c, r, col, w, [Vector2(-0.35, -0.2), Vector2(0.4, -0.45)], [Vector2(0.45, 0.85), Vector2(-0.5, 0.65)], 0.18)
+		"run_jump":
+			# correr (1 toque) / pular (2 toques): boneco correndo + "×2" com seta para cima
+			_figure(c + Vector2(-r * 0.15, 0), r * 0.9, col, w, [Vector2(-0.35, -0.2), Vector2(0.4, -0.45)], [Vector2(0.45, 0.85), Vector2(-0.5, 0.65)], 0.18)
+			var up := c + Vector2(r * 0.62, -r * 0.35)
+			root.draw_colored_polygon(PackedVector2Array([up + Vector2(0, -0.3) * r, up + Vector2(0.2, -0.05) * r, up + Vector2(-0.2, -0.05) * r]), col)
+			root.draw_string(ThemeDB.fallback_font, up + Vector2(-r * 0.25, r * 0.3), "×2", HORIZONTAL_ALIGNMENT_LEFT, -1, int(maxf(10.0, r * 0.38)), col)
 		"jump":
 			_figure(c, r, col, w, [Vector2(-0.5, -0.85), Vector2(0.5, -0.85)], [Vector2(-0.3, 0.45), Vector2(0.35, 0.4)], 0.0)
 		"dive":
@@ -947,13 +989,11 @@ func _draw_rating() -> void:
 var _root_t := 0.0
 func _process(_dt: float) -> void:
 	_apply_alpha()
-	if mm_ctrl and mm_ctrl.size != root.get_viewport_rect().size:
-		mm_ctrl.size = root.get_viewport_rect().size
 	rating_t = maxf(0.0, rating_t - _dt)
 	_mm_t -= _dt
 	if _mm_t <= 0.0 and mm_ctrl:
 		_mm_t = 0.05
-		mm_ctrl.queue_redraw()
+		_mm_refresh()
 	var s := root.get_viewport_rect().size
 	# morte/prisão: some o HUD inteiro, fica só a vinheta, o texto e o botão de renascer
 	var dying := wasted != ""
@@ -1005,6 +1045,21 @@ func _process(_dt: float) -> void:
 		_root_t = 0.05
 		root.queue_redraw()
 
+## refaz a textura do minimapa: só a área do círculo (+ margem para o selo de pausa e ícones)
+func _mm_refresh() -> void:
+	var c := mm_center()
+	var r := mm_radius() + 34.0
+	var o := (c - Vector2(r, r)).floor()
+	var sz := Vector2i(int(ceil(r * 2.0)) + 2, int(ceil(r * 2.0)) + 2)
+	if mm_vp.size != sz:
+		mm_vp.size = sz
+	mm_ctrl.position = -o
+	mm_ctrl.size = root.get_viewport_rect().size
+	mm_group.position = o
+	mm_group.size = Vector2(sz)
+	mm_ctrl.queue_redraw()
+	mm_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
 func take_cam_drag() -> Vector2:
 	var d := cam_drag
 	cam_drag = Vector2.ZERO
@@ -1014,6 +1069,10 @@ func _draw_bars(s: Vector2) -> void:
 	var r := Rect2(s.x - 320, 160, 304, 18)
 	root.draw_rect(r, Color(0, 0, 0, 0.45))
 	root.draw_rect(Rect2(r.position + Vector2(3, 3), Vector2((r.size.x - 6) * clampf(hp / 100.0, 0.0, 1.0), r.size.y - 6)), Color(0.85, 0.12, 0.12))
+	if stamina >= 0.0:
+		var rs := Rect2(s.x - 320, 204 if breath >= 0.0 else 192, 304, 10)
+		root.draw_rect(rs, Color(0, 0, 0, 0.45))
+		root.draw_rect(Rect2(rs.position + Vector2(3, 2), Vector2((rs.size.x - 6) * clampf(stamina, 0.0, 1.0), rs.size.y - 4)), Color(1.0, 0.82, 0.2) if stamina > 0.2 else Color(1.0, 0.45, 0.15))
 	if breath >= 0.0:
 		var rb := Rect2(s.x - 320, 192, 304, 10)
 		root.draw_rect(rb, Color(0, 0, 0, 0.45))

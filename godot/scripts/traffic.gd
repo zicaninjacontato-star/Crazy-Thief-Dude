@@ -830,25 +830,47 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 		if st.t <= 0.0 or not st.has("pts"):
 			st.t = 1.5
 			# a rota começa no cruzamento À FRENTE da viatura (senão ela volta e fica rodando)
-			var ahead: Vector3 = pos + c.global_transform.basis.z * 22.0
+			# (Lote 40) ...mas se o alvo ficou para TRÁS e ela está devagar, a rota sai daqui e ela
+			# faz o retorno (antes seguia em frente e dava a volta no quarteirão = "fugia" do jogador)
+			var gl: Vector3 = c.global_transform.affine_inverse() * goal
+			var fwd_d := 22.0 if (gl.z > -10.0 or absf(c.forward_speed()) > 12.0) else 0.0
+			var ahead: Vector3 = pos + c.global_transform.basis.z * fwd_d
+			st.uturn = fwd_d == 0.0
 			# GPS completo (grade + ruas extras + pontes + vila); antes só a grade = não seguia até a ilha
 			var rp: PackedVector3Array = main.route_path(ahead, goal) if main.has_method("route_path") else PackedVector3Array()
 			st.pts = Array(rp) if rp.size() > 1 else route(ahead, goal)
 			while st.pts.size() > 1:
 				var lp: Vector3 = c.global_transform.affine_inverse() * st.pts[0]
-				if lp.z < 2.0 or Vector2(st.pts[0].x - pos.x, st.pts[0].z - pos.z).length() < 10.0:
+				var dd0 := Vector2(st.pts[0].x - pos.x, st.pts[0].z - pos.z).length()
+				# só descarta o ponto que já ficou para trás (antes descartava também o cruzamento a
+				# menos de 10 m À FRENTE — justamente onde ela tinha que virar para a sua rua)
+				if (lp.z < 1.0 and dd0 < 30.0 and not st.uturn) or dd0 < 3.5:
 					st.pts.pop_front()
 				else:
 					break
 		var pts: Array = st.pts
 		if pts.size() > 0:
 			target = pts[0]
-			if Vector2(target.x - pos.x, target.z - pos.z).length() < 9.0:
+			var lt0: Vector3 = c.global_transform.affine_inverse() * target
+			if Vector2(target.x - pos.x, target.z - pos.z).length() < 7.0 or (lt0.z < -1.0 and Vector2(lt0.x, lt0.z).length() < 14.0 and not st.get("uturn", false)):
 				if pts.size() > 1:
 					pts.pop_front()
 					target = pts[0]
 				else:
 					target = lead_goal       # chegou no último cruzamento: vai direto (antes ficava rodando nele)
+			# (Lote 40) freia ANTES da curva: velocidade de entrada pela distância até o cruzamento
+			if pts.size() > 1 and target != lead_goal:
+				var a1 := Vector2(target.x - pos.x, target.z - pos.z)
+				var a2 := Vector2(pts[1].x - target.x, pts[1].z - target.z)
+				if a1.length() > 0.5 and a2.length() > 0.5:
+					var tang := absf(a1.angle_to(a2))
+					if tang > 0.45:
+						var vc := lerpf(13.0, 7.0, clampf(tang / (PI * 0.5), 0.0, 1.0))
+						st.vcap = sqrt(vc * vc + 2.0 * 7.5 * maxf(0.0, a1.length() - 8.0))
+					else:
+						st.vcap = 99.0
+			else:
+				st.vcap = 99.0
 			if target != lead_goal:
 				# anda na FAIXA da direita, não no eixo da rua: no eixo ficam os pilares do trem elevado
 				# e da via expressa (a viatura batia neles, manobrava para sempre e "sumia")
@@ -866,7 +888,11 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 		return
 	c.steer_in = clampf(ang * 2.0, -1.0, 1.0)
 	var turn_slow := clampf(1.0 - absf(ang) * 0.7, 0.35, 1.0)
-	var vt := vmax * turn_slow
+	var vt := minf(vmax * turn_slow, float(st.get("vcap", 99.0)) if d_goal > 34.0 else 99.0)
+	# retorno: alvo bem atrás e devagar → vira tudo (o lado mais livre é escolhido pela antena)
+	if local.z < -2.0 and d_goal >= 14.0 and absf(fs) < 9.0:
+		c.steer_in = 1.0 if local.x >= 0.0 else -1.0
+		vt = minf(vt, 6.0)
 	# antena da frente: parede/poste/carro parado no caminho → vira para o lado livre e freia
 	st.wt = st.get("wt", 0.0) - dt
 	if st.wt <= 0.0:
@@ -902,6 +928,11 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 		c.steer_in = -c.steer_in
 		c.brake_in = 0.0
 		return
+	if fs > vt + 2.0:
+		c.throttle = 0.0
+		c.brake_in = clampf((fs - vt) / 8.0, 0.3, 1.0)       # freia de verdade antes da curva
+		return
+	c.brake_in = 0.0
 	c.throttle = 1.0 if fs < vt else 0.2
 	c.brake_in = 0.6 if fs > vt + 4.0 else 0.0
 	if absf(fs) < 0.6 and c.throttle > 0.5:

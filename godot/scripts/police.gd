@@ -307,12 +307,14 @@ func tick(dt: float) -> void:
 	boat_cd -= dt
 	heli_cd -= dt
 	var sea_heli := in_sea and sea_t > 35.0 / (1.0 + (s - 1) * 0.35)
-	if (s >= 4 or sea_heli) and heli_cd <= 0.0 and (heli == null or not is_instance_valid(heli) or heli.dead):
+	if (s >= 3 or sea_heli) and heli_cd <= 0.0 and (heli == null or not is_instance_valid(heli) or heli.dead):
 		if heli == null or not is_instance_valid(heli):
 			_spawn_heli(pp)
 	if heli and is_instance_valid(heli):
 		# helicóptero: devagar até 4★ (dá para fugir); no máximo de estrelas, a toda velocidade
-		heli.ai_speed = 34.0 if s >= 5 else 12.0
+		# (Lote 40) perto acompanha a velocidade do jogador (antes 12 m/s: ficava para trás de carro)
+		var pspd: float = main.player.vehicle.linear_velocity.length() if main.player.vehicle else main.player.velocity.length()
+		heli.ai_speed = 34.0 if s >= 5 else clampf(pspd * 1.05 + 4.0, 14.0, 30.0)
 	_army_tick(dt, s, real_p.global_position)
 	_units_tick(dt, s, p, pp)
 	_cops_tick(dt, s, p)
@@ -496,12 +498,12 @@ func _spawn_heli(pp: Vector3) -> void:
 		main.add_child(h)
 		h.setup("heli", Color(0.1, 0.18, 0.45))
 		var a := rng.randf() * TAU
-		h.global_position = pp + Vector3(cos(a) * 160.0, 45.0, sin(a) * 160.0)
+		h.global_position = pp + Vector3(cos(a) * 120.0, 60.0, sin(a) * 120.0)
 		for k in 8:
 			if hidden_from_player(h.global_position):
 				break
 			a += TAU / 8.0
-			h.global_position = pp + Vector3(cos(a) * 160.0, 45.0, sin(a) * 160.0)
+			h.global_position = pp + Vector3(cos(a) * 120.0, 60.0, sin(a) * 120.0)
 		if not st_far:
 			# decola do heliponto da delegacia (acima dele se o heliponto estiver ocupado)
 			h.global_position = main.city.station.heli + (Vector3(0, 14, 0) if pad_busy else Vector3.ZERO)

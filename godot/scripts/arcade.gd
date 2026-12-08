@@ -626,6 +626,10 @@ func _plane_phys(dt: float) -> void:
 	basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch) * Basis(Vector3.FORWARD, -roll)
 
 # ---------------------------------------------------------------- helicóptero
+var _av_t := 0.0
+var _av_y := 0.0
+var _av_slow := 1.0
+var _av_floor := -100.0
 func _heli_phys(dt: float) -> void:
 	engine_on = (driver != null or ai_mode != "") and not dead
 	var target_v := Vector3.ZERO
@@ -636,8 +640,37 @@ func _heli_phys(dt: float) -> void:
 		var to := c - global_position
 		to.y = 0
 		# longe do alvo vem a toda (senão demorava minutos para chegar); perto segue a velocidade da estrela
-		target_v = to.limit_length(ai_speed if to.length() < 80.0 else maxf(ai_speed, 32.0))
-		climb = clampf((ai_target.global_position.y + 22.0 - global_position.y) * 0.8, -6.0, 6.0)
+		target_v = to.limit_length(ai_speed if to.length() < 80.0 else maxf(ai_speed, 36.0))
+		# Lote 40: longe voa ALTO (acima dos prédios) e só desce perto; sondas à frente e embaixo
+		# sobem por cima do que estiver no caminho (antes batia em prédio e caía antes de chegar)
+		var hd := to.length()
+		var want_y: float = ai_target.global_position.y + (22.0 if hd < 70.0 else lerpf(22.0, 58.0, clampf((hd - 70.0) / 60.0, 0.0, 1.0)))
+		_av_t -= dt
+		if _av_t <= 0.0:
+			_av_t = 0.2
+			_av_y = 0.0
+			var ss := get_world_3d().direct_space_state
+			var hv0 := Vector3(velocity.x, 0, velocity.z)
+			var dirv: Vector3 = hv0.normalized() if hv0.length() > 1.0 else to.normalized()
+			for k in 3:
+				var o: Vector3 = global_position + Vector3(0, -2.0 + k * 1.5, 0)
+				var q := PhysicsRayQueryParameters3D.create(o, o + dirv * clampf(10.0 + hv0.length() * 1.6, 12.0, 60.0), 1)
+				q.exclude = [get_rid()]
+				var r := ss.intersect_ray(q)
+				if not r.is_empty() and r.collider != ai_target:
+					_av_y = maxf(_av_y, 14.0)
+					_av_slow = 0.35
+			var qd := PhysicsRayQueryParameters3D.create(global_position, global_position + Vector3(0, -60, 0), 1)
+			qd.exclude = [get_rid()]
+			var rd := ss.intersect_ray(qd)
+			_av_floor = rd.position.y if not rd.is_empty() and rd.collider != ai_target else -100.0
+		if _av_floor > -99.0:
+			want_y = maxf(want_y, _av_floor + 12.0)
+		if _av_y > 0.0:
+			want_y = maxf(want_y, global_position.y + _av_y)
+			target_v *= _av_slow
+		_av_slow = minf(1.0, _av_slow + dt * 0.6)
+		climb = clampf((want_y - global_position.y) * 0.9, -6.0, 12.0)
 		var face := ai_target.global_position - global_position
 		yaw = lerp_angle(yaw, atan2(face.x, face.z), dt * 1.5)
 	elif ai_mode == "leave":

@@ -584,6 +584,9 @@ func _mode_tick(dt: float) -> void:
 	if mode == "crawl":
 		_crawl_tick(dt, main, pl)
 		return
+	if mode == "escort":
+		_escort_tick(dt, pl)
+		return
 	if mode == "fish":
 		body.animate(0.0, dt)
 		return
@@ -721,7 +724,68 @@ func _process(dt: float) -> void:
 			return
 		dt = _acc
 	_acc = 0.0
+	var p0 := position
 	_ped_tick(dt)
+	# missão: sempre; qualquer pedestre fugindo/ligando perto do jogador também
+	if (nav_safe or (not _is_far and (flee > 0.0 or mode == "call"))) and not down and knocked <= 0.0 and mode != "swim" and mode != "party":
+		_nav_check(p0)
+
+## Lote 40: preso algemado seguindo o jogador (logo atrás, um pouco ao lado)
+func _escort_tick(dt: float, pl) -> void:
+	body.arm_pose = "cuffed"
+	var ry: float = pl.body.rotation.y if pl.body else 0.0
+	var fwd := Vector3(sin(ry), 0, cos(ry))
+	var rt := Vector3(fwd.z, 0, -fwd.x)
+	var tgt: Vector3 = pl.global_position - fwd * 1.15 + rt * 0.35
+	var to := tgt - position
+	to.y = 0.0
+	var d := to.length()
+	var sp := 0.0
+	if d > 14.0 or absf(pl.global_position.y - position.y) > 3.0:
+		position = tgt          # ficou para trás (escada, pulo): alcança
+	elif d > 0.3:
+		sp = clampf(d * 2.6, 0.8, 6.8)
+		position += to / d * minf(d, sp * dt)
+		body.rotation.y = lerp_angle(body.rotation.y, atan2(to.x, to.z), minf(1.0, dt * 8.0))
+	else:
+		body.rotation.y = lerp_angle(body.rotation.y, ry, minf(1.0, dt * 4.0))
+	position.y = lerpf(position.y, pl.global_position.y, minf(1.0, dt * 10.0))
+	body.animate(sp, dt)
+
+## Lote 40: NPC de missão que foge (suspeito, fugitivo, refém...) não atravessa parede, prédio,
+## coluna do metrô nem carro parado: o passo é testado com 2 raios (quadril e peito) e, se bater,
+## desliza ao longo da parede; preso de frente para a parede = 'blocked' sobe (a missão desvia).
+var nav_safe := false
+var nav_blocked := 0.0
+func _nav_check(p0: Vector3) -> void:
+	var mv := position - p0
+	mv.y = 0.0
+	var dl := mv.length()
+	if dl < 0.001:
+		return
+	var sp := get_world_3d().direct_space_state
+	var dir := mv / dl
+	var hit := {}
+	for hy in [0.45, 1.2]:
+		var q := PhysicsRayQueryParameters3D.create(p0 + Vector3(0, hy, 0), p0 + Vector3(0, hy, 0) + dir * (dl + 0.35), 1)
+		hit = sp.intersect_ray(q)
+		if not hit.is_empty():
+			break
+	if hit.is_empty():
+		nav_blocked = maxf(0.0, nav_blocked - 0.05)
+		return
+	var n: Vector3 = hit.normal
+	n.y = 0.0
+	if n.length() < 0.1:
+		return          # rampa/chão: deixa passar
+	n = n.normalized()
+	var slide := mv - n * mv.dot(n)
+	position = p0
+	if slide.length() > 0.001:
+		var q2 := PhysicsRayQueryParameters3D.create(p0 + Vector3(0, 0.8, 0), p0 + Vector3(0, 0.8, 0) + slide.normalized() * (slide.length() + 0.35), 1)
+		if sp.intersect_ray(q2).is_empty():
+			position = p0 + slide
+	nav_blocked += 0.05
 
 ## chuva (`weather` atualiza): metade das pessoas abre guarda-chuva, o resto apressa o passo
 static var RAIN := 0.0

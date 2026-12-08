@@ -209,12 +209,23 @@ func _open(title: String, side := false) -> VBoxContainer:
 	scroll.custom_minimum_size.y = minf(h, 640.0)
 	return box
 
+func _tip_cycle(tip: Label, TT) -> void:
+	while is_instance_valid(tip):
+		await get_tree().create_timer(TT.TIP_SECS, true, false, true).timeout
+		if is_instance_valid(tip):
+			tip.text = TT.pick_tip()
+
 func _close() -> void:
 	if wheel:
 		_close_wheel()
 	if overlay:
 		overlay.queue_free()
 		overlay = null
+	if _menu_hud:
+		_menu_hud = false
+		_bg_kind = "pause"
+		if main and main.hud:
+			main.hud.visible = true
 	get_tree().paused = false
 
 func _btn(box: Container, text: String, cb: Callable, enabled := true) -> Button:
@@ -413,13 +424,8 @@ func loading(on: bool, text := "Carregando...") -> void:
 	var TT = preload("res://scripts/title.gd")
 	tip.text = TT.pick_tip()
 	# uma dica diferente a cada 15 s enquanto a tela estiver aberta (tempo real: ignora a câmera lenta da morte)
-	var tm := Timer.new()
-	tm.wait_time = TT.TIP_SECS
-	tm.ignore_time_scale = true
-	tm.process_mode = Node.PROCESS_MODE_ALWAYS
-	tm.autostart = true
-	tm.timeout.connect(func(): tip.text = TT.pick_tip())
-	bg.add_child(tm)
+	# (Timer.ignore_time_scale não existe no 4.3: SceneTreeTimer com ignore_time_scale)
+	_tip_cycle(tip, TT)
 	tip.add_theme_font_size_override("font_size", 20)
 	tip.add_theme_color_override("font_color", Color(0.7, 0.7, 0.72))
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -610,19 +616,182 @@ func show_race_menu() -> void:
 	_btn(box, "CONTINUAR", _close)
 
 var _slot_back := Callable()
+var _menu_bg: Texture2D        # fundo do menu inicial: o jogo sem HUD, desfocado
+var _menu_hud := false         # o menu inicial escondeu o HUD (volta ao fechar)
+var _bg_kind := "pause"        # qual fundo as telas no estilo da pausa usam
 func show_main_menu() -> void:
 	_slot_back = show_main_menu
-	var box := _open("CRAZY THIEF DUDE")
-	_info(box, "versão Godot · fatia de teste", Color(0.6, 0.6, 0.6))
+	_bg_kind = "menu"
+	if _menu_bg == null:
+		# esconde o HUD, espera 1 quadro e fotografa o jogo (o fundo fica desfocado)
+		_close()
+		get_tree().paused = true
+		main.hud.visible = false
+		_menu_hud = true
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		if img and not img.is_empty():
+			img.resize(maxi(16, img.get_width() / 8), maxi(9, img.get_height() / 8), Image.INTERPOLATE_BILINEAR)
+			_menu_bg = ImageTexture.create_from_image(img)
+	var root := _pstage()
+	main.hud.visible = false
+	_menu_hud = true
+	var s := get_viewport().get_visible_rect().size
+	var x0 := 40.0
+	var y := maxf(36.0, s.y * 0.5 - 250.0)
 	var ls := last_slot()
-	_btn(box, "CONTINUAR" + (" (slot %d)" % ls if ls > 0 else ""), func(): slot = ls; main.load_game(); _close(), ls > 0)
-	_btn(box, "CARREGAR JOGO", func(): show_slots("load"), ls > 0)
-	_btn(box, "NOVO JOGO", func(): show_slots("new"))
-	_btn(box, "CONFIGURAÇÕES", func(): show_settings(show_main_menu))
+	var cont := _pbtn(root, Rect2(x0, y, 560, 104), "CONTINUAR" + ("  ·  slot %d" % ls if ls > 0 else ""), "play", Color(0.2, 0.55, 1.0), 46, func(): slot = ls; main.load_game(); _close())
+	cont.disabled = ls <= 0
+	y += 122.0
+	_pbtn(root, Rect2(x0 + 10, y, 470, 74), "NOVO JOGO", "plus", Color(1, 1, 1, 0.35), 32, func(): show_slots("new"))
+	y += 86.0
+	_pbtn(root, Rect2(x0 + 10, y, 470, 74), "CONFIGURAÇÕES", "gear", Color(1, 1, 1, 0.35), 32, func(): show_settings(show_main_menu))
+	y += 86.0
+	var ld := _pbtn(root, Rect2(x0 + 10, y, 470, 50), "CARREGAR OUTRO SLOT", "save", Color(1, 1, 1, 0.25), 22, func(): show_slots("load"))
+	ld.disabled = ls <= 0
+	y += 64.0
+	_pbtn(root, Rect2(x0 + 10, y, 300, 68), "SAIR", "exit", Color(0.95, 0.2, 0.2), 30, func(): get_tree().quit())
+	# nome do jogo à direita
+	var t := Label.new()
+	t.text = "CRAZY\nTHIEF\nDUDE"
+	t.add_theme_font_override("font", _pf())
+	t.add_theme_font_size_override("font_size", 92)
+	t.add_theme_color_override("font_color", Color(1, 0.82, 0.2))
+	t.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+	t.add_theme_constant_override("outline_size", 14)
+	t.add_theme_constant_override("line_spacing", -18)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	t.position = Vector2(s.x - 640, s.y * 0.5 - 200)
+	t.size = Vector2(600, 400)
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(t)
+
+## fundo das telas no estilo da pausa: imagem do jogo desfocada (ou escuro se não houver)
+func _pstage() -> Control:
+	var keep := _menu_hud
+	var kind := _bg_kind
+	_close()
+	_bg_kind = kind
+	if keep:
+		main.hud.visible = false
+		_menu_hud = true
+	get_tree().paused = true
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(root)
+	overlay = root
+	var tex: Texture2D = _menu_bg if _bg_kind == "menu" else _pause_bg
+	var bg: Control
+	if tex:
+		var tr := TextureRect.new()
+		tr.texture = tex
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		tr.material = _blur()
+		bg = tr
+	else:
+		var cr := ColorRect.new()
+		cr.color = Color(0.04, 0.05, 0.08, 0.92)
+		bg = cr
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(bg)
+	return root
+
+func _blur() -> ShaderMaterial:
+	if _blur_mat == null:
+		_blur_mat = ShaderMaterial.new()
+		var sh := Shader.new()
+		sh.code = BLUR_SHADER
+		_blur_mat.shader = sh
+	return _blur_mat
+
+func _pf() -> FontVariation:
+	if _pfont == null:
+		_pfont = FontVariation.new()
+		_pfont.base_font = ThemeDB.fallback_font
+		_pfont.variation_embolden = 1.0
+		_pfont.variation_transform = Transform2D(Vector2(1, 0), Vector2(0.2, 1), Vector2.ZERO)
+	return _pfont
+
+var _plist_w := 760.0
+## tela de lista no estilo da pausa (configurações, códigos, coleções, slots): título
+## inclinado em cima, lista de botões inclinados com rolagem pelo dedo
+var _plast := ""
+func _popen(title: String, icon := "gear") -> VBoxContainer:
+	# a mesma tela redesenhada (ex.: trocar uma opção) mantém a rolagem
+	var keep_sc := -1
+	if _plast == title and overlay and _scrolls.size() > 0 and is_instance_valid(_scrolls[-1]):
+		keep_sc = _scrolls[-1].scroll_vertical
+	_plast = title
+	var root := _pstage()
+	var s := get_viewport().get_visible_rect().size
+	_plist_w = minf(s.x - 80.0, 900.0)
+	var hd := Control.new()
+	hd.position = Vector2(40, 22)
+	hd.size = Vector2(_plist_w, 70)
+	hd.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hd)
+	hd.draw.connect(func():
+		hd.draw_colored_polygon(PackedVector2Array([Vector2(14, 0), Vector2(26, 0), Vector2(12, 70), Vector2(0, 70)]), Color(1, 0.82, 0.2))
+		_picon(hd, icon, Vector2(70, 35), 22.0))
+	var t := Label.new()
+	t.text = title
+	t.add_theme_font_override("font", _pf())
+	t.add_theme_font_size_override("font_size", 44)
+	t.add_theme_color_override("font_color", Color(0.97, 0.97, 0.99))
+	t.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	t.add_theme_constant_override("outline_size", 8)
+	t.position = Vector2(110, 0)
+	t.size = Vector2(_plist_w - 110, 70)
+	t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hd.add_child(t)
+	var scroll := ScrollContainer.new()
+	scroll.position = Vector2(40, 108)
+	scroll.size = Vector2(_plist_w + 30, s.y - 124)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	root.add_child(scroll)
+	_scrolls.append(scroll)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	box.custom_minimum_size.x = _plist_w
+	scroll.add_child(box)
+	if keep_sc > 0:
+		_keep_scroll(scroll, keep_sc)
+	return box
+
+func _keep_scroll(sc: ScrollContainer, v: int) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(sc):
+		sc.scroll_vertical = v
+
+## botão inclinado dentro da lista de `_popen`
+func _pb(box: Container, text: String, cb: Callable, enabled := true, icon := "", accent := Color(1, 1, 1, 0.35), h := 60.0, fs := 25) -> Button:
+	var holder := Control.new()
+	holder.custom_minimum_size = Vector2(_plist_w, h)
+	box.add_child(holder)
+	var b := _pbtn(holder, Rect2(14, 0, _plist_w - 28, h), text, icon, accent, fs, cb)
+	b.disabled = not enabled
+	if not enabled:
+		b.modulate = Color(1, 1, 1, 0.45)
+	return b
+
+## texto à esquerda na lista de `_popen`
+func _pinfo(box: Container, text: String, color := Color(0.85, 0.85, 0.88), fs := 20) -> Label:
+	var l := _info(box, text, color)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	l.add_theme_font_size_override("font_size", fs)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	l.add_theme_constant_override("outline_size", 5)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = _plist_w - 30
+	return l
 
 ## slots de save: carregar, novo jogo (escolhe onde salvar) ou salvar
 func show_slots(mode: String) -> void:
-	var box := _open({"load": "CARREGAR JOGO", "new": "NOVO JOGO · escolha o slot", "save": "SALVAR JOGO"}[mode])
+	var box := _popen({"load": "CARREGAR JOGO", "new": "NOVO JOGO · escolha o slot", "save": "SALVAR JOGO"}[mode], "plus" if mode == "new" else "save")
 	for n in range(1, SLOTS + 1):
 		var d := slot_info(n)
 		var txt := "SLOT %d · vazio" % n
@@ -633,14 +802,14 @@ func show_slots(mode: String) -> void:
 		var nn := n
 		match mode:
 			"load":
-				_btn(box, txt, func(): slot = nn; main.load_game(); _close(), not d.is_empty())
+				_pb(box, txt, func(): slot = nn; main.load_game(); _close(), not d.is_empty(), "play", Color(0.2, 0.55, 1.0), 66, 22)
 			"new":
-				_btn(box, txt + ("  (será apagado)" if not d.is_empty() else ""), func(): slot = nn; main.new_game(); _close())
+				_pb(box, txt + ("  (será apagado)" if not d.is_empty() else ""), func(): slot = nn; main.new_game(); _close(), true, "plus", Color(0.3, 0.9, 0.4), 66, 22)
 			"save":
-				_btn(box, txt, func(): slot = nn; save_game(); show_slots("save"))
+				_pb(box, txt, func(): slot = nn; save_game(); show_slots("save"), true, "save", Color(1, 1, 1, 0.35), 66, 22)
 	if mode == "save":
-		_info(box, "Jogando no slot %d" % slot, Color(0.4, 1, 0.4))
-	_btn(box, "VOLTAR", (func(): show_pause(true)) if mode == "save" else (_slot_back if _slot_back.is_valid() else show_main_menu))
+		_pinfo(box, "Jogando no slot %d" % slot, Color(0.4, 1, 0.4))
+	_pb(box, "VOLTAR", (func(): show_pause(true)) if mode == "save" else (_slot_back if _slot_back.is_valid() else show_main_menu), true, "exit", Color(0.95, 0.2, 0.2))
 
 ## ---------------------------------------------------------------- pausa (Lote 39)
 ## Abre ao tocar no minimapa. Fundo = imagem do próprio jogo desfocada (as últimas capturas
@@ -678,6 +847,7 @@ func _capture_bg() -> void:
 		_snaps.pop_front()
 
 func show_pause(keep_bg := false) -> void:
+	_bg_kind = "pause"
 	if not keep_bg and (overlay == null or _pause_bg == null):
 		_capture_bg()
 		if not _snaps.is_empty():
@@ -784,12 +954,7 @@ func _pbtn(parent: Control, r: Rect2, text: String, icon: String, accent: Color,
 	var lb := Label.new()
 	lb.text = text
 	lb.add_theme_font_size_override("font_size", fs)
-	if _pfont == null:
-		_pfont = FontVariation.new()
-		_pfont.base_font = ThemeDB.fallback_font
-		_pfont.variation_embolden = 1.0
-		_pfont.variation_transform = Transform2D(Vector2(1, 0), Vector2(0.2, 1), Vector2.ZERO)
-	lb.add_theme_font_override("font", _pfont)
+	lb.add_theme_font_override("font", _pf())
 	lb.add_theme_color_override("font_color", Color(0.95, 0.95, 0.97))
 	lb.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	lb.add_theme_constant_override("outline_size", 6)
@@ -858,38 +1023,36 @@ func _to_title() -> void:
 
 ## coleções: relíquias, carros raros e fotos de lugares (Lote 28b)
 func show_collections() -> void:
-	var box := _open("COLEÇÕES")
+	var box := _popen("COLEÇÕES", "star")
 	if main.collect:
 		for ln in main.collect.lines():
-			var l := _info(box, ln[0], ln[1])
-			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			l.add_theme_font_size_override("font_size", 17)
-	_btn(box, "VOLTAR", func(): show_pause(true))
+			_pinfo(box, ln[0], ln[1], 19)
+	_pb(box, "VOLTAR", func(): show_pause(true), true, "exit", Color(0.95, 0.2, 0.2))
 
 ## códigos (por enquanto só liga/desliga; os nomes dos códigos virão depois)
 func show_cheats() -> void:
-	var box := _open("CÓDIGOS")
-	_btn(box, "Vida infinita: %s" % _on(main.god), func(): main.god = not main.god; show_cheats())
-	_btn(box, "Muito dinheiro (+$99.999)", func(): main.money += 99999; main.audio.play("cash"); show_cheats())
-	_info(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4))
-	_btn(box, "VOLTAR", func(): show_pause(true))
+	var box := _popen("CÓDIGOS", "code")
+	_pb(box, "Vida infinita: %s" % _on(main.god), func(): main.god = not main.god; show_cheats())
+	_pb(box, "Muito dinheiro (+$99.999)", func(): main.money += 99999; main.audio.play("cash"); show_cheats())
+	_pinfo(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4), 24)
+	_pb(box, "VOLTAR", func(): show_pause(true), true, "exit", Color(0.95, 0.2, 0.2))
 
 func show_settings(back: Callable) -> void:
-	var box := _open("CONFIGURAÇÕES")
-	_btn(box, "Sangue: %s" % _on(settings.blood), func(): settings.blood = not settings.blood; _apply(); show_settings(back))
-	_btn(box, "Gore (membros arrancados): %s" % _on(settings.gore), func(): settings.gore = not settings.gore; _apply(); show_settings(back))
-	_btn(box, "Qualidade gráfica: %s" % QUAL[settings.quality], func(): settings.quality = (settings.quality + 1) % 3; _apply(); show_settings(back))
-	_btn(box, "Renderização (distância): %s" % ["Baixa (neblina perto)", "Média", "Alta (sem neblina)"][clampi(int(settings.get("render", 1)), 0, 2)], func(): settings.render = (clampi(int(settings.get("render", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
-	_btn(box, "População (pedestres/trânsito): %s" % ["Muito baixa (até 5)", "Baixa (~15)", "Média (~30)", "Alta (40+)"][clampi(int(settings.get("pop", 2)), 0, 3)], func(): settings.pop = (clampi(int(settings.get("pop", 2)), 0, 3) + 1) % 4; _apply(); show_settings(back))
-	_btn(box, "Clima: %s" % CLIMA[clampi(int(settings.get("weather", 0)), 0, 3)], func(): settings.weather = (clampi(int(settings.get("weather", 0)), 0, 3) + 1) % 4; _apply(); show_settings(back))
-	_btn(box, "Música do jogo (perseguição, praia): %s" % _on(settings.get("music", true)), func(): settings.music = not settings.get("music", true); _apply(); show_settings(back))
-	_btn(box, "Volume do rádio do carro: %d%%" % int(settings.get("radio_vol", 80)), func(): settings.radio_vol = (int(settings.get("radio_vol", 80)) + 20) % 120; _apply(); show_settings(back))
-	_btn(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
-	_btn(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
-	_btn(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
-	_btn(box, "Direção do carro: %s" % ["Setas ◀ ▶", "Analógico"][clampi(int(settings.get("steer", 0)), 0, 1)], func(): settings.steer = 1 - clampi(int(settings.get("steer", 0)), 0, 1); _apply(); show_settings(back))
-	_btn(box, "EDITAR HUD (posição e tamanho dos botões)", func(): open_hud_editor(back))
-	_btn(box, "VOLTAR", back)
+	var box := _popen("CONFIGURAÇÕES", "gear")
+	_pb(box, "Sangue: %s" % _on(settings.blood), func(): settings.blood = not settings.blood; _apply(); show_settings(back))
+	_pb(box, "Gore (membros arrancados): %s" % _on(settings.gore), func(): settings.gore = not settings.gore; _apply(); show_settings(back))
+	_pb(box, "Qualidade gráfica: %s" % QUAL[settings.quality], func(): settings.quality = (settings.quality + 1) % 3; _apply(); show_settings(back))
+	_pb(box, "Renderização (distância): %s" % ["Baixa (neblina perto)", "Média", "Alta (sem neblina)"][clampi(int(settings.get("render", 1)), 0, 2)], func(): settings.render = (clampi(int(settings.get("render", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
+	_pb(box, "População (pedestres/trânsito): %s" % ["Muito baixa (até 5)", "Baixa (~15)", "Média (~30)", "Alta (40+)"][clampi(int(settings.get("pop", 2)), 0, 3)], func(): settings.pop = (clampi(int(settings.get("pop", 2)), 0, 3) + 1) % 4; _apply(); show_settings(back))
+	_pb(box, "Clima: %s" % CLIMA[clampi(int(settings.get("weather", 0)), 0, 3)], func(): settings.weather = (clampi(int(settings.get("weather", 0)), 0, 3) + 1) % 4; _apply(); show_settings(back))
+	_pb(box, "Música do jogo (perseguição, praia): %s" % _on(settings.get("music", true)), func(): settings.music = not settings.get("music", true); _apply(); show_settings(back))
+	_pb(box, "Volume do rádio do carro: %d%%" % int(settings.get("radio_vol", 80)), func(): settings.radio_vol = (int(settings.get("radio_vol", 80)) + 20) % 120; _apply(); show_settings(back))
+	_pb(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
+	_pb(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
+	_pb(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
+	_pb(box, "Direção do carro: %s" % ["Setas ◀ ▶", "Analógico"][clampi(int(settings.get("steer", 0)), 0, 1)], func(): settings.steer = 1 - clampi(int(settings.get("steer", 0)), 0, 1); _apply(); show_settings(back))
+	_pb(box, "EDITAR HUD (posição e tamanho dos botões)", func(): open_hud_editor(back))
+	_pb(box, "VOLTAR", back, true, "exit", Color(0.95, 0.2, 0.2))
 
 const CLIMA := ["Automático (muda sozinho)", "Sempre limpo", "Sempre chuva", "Tempestade"]
 const CAMS := ["Perto", "Média", "Longe", "Primeira pessoa"]

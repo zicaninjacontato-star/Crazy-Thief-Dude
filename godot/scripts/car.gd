@@ -624,6 +624,11 @@ func take_damage(d: float) -> void:
 		return
 	d *= dmg_mult
 	hp -= d
+	if variant == "bike":
+		# Lote 40: bicicleta não tem motor nem tanque — não solta fumaça nem pega fogo, só quebra
+		if hp <= 0.0:
+			explode()
+		return
 	if hp < 35.0 and _smoke == null:
 		_smoke = FX.smoke_emitter(model_root, Vector3(0, body_size.y * 0.6, body_size.z * 0.38))
 	if hp < 12.0 and _fire == null:
@@ -640,7 +645,7 @@ var _burn_fx_t := 0.0
 var _soot := 0
 var _burn_fire: CPUParticles3D
 func ignite(t := 12.0) -> void:
-	if dead:
+	if dead or variant == "bike":
 		return
 	freeze = false
 	hold_far = false
@@ -674,6 +679,9 @@ func _burn_tick(dt: float) -> void:
 func explode() -> void:
 	if dead:
 		return
+	if variant == "bike":
+		_wreck_bike()
+		return
 	dead = true
 	hp = 0.0
 	throttle = 0.0
@@ -692,6 +700,30 @@ func explode() -> void:
 	apply_torque_impulse(Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * mass * 1.5)
 	destroyed.emit(self)
 	get_tree().create_timer(14.0).timeout.connect(func(): if is_instance_valid(_fire): _fire.emitting = false)
+
+## bicicleta destruída: fica torta e largada no chão (sem explosão, fogo ou fumaça)
+func _wreck_bike() -> void:
+	dead = true
+	hp = 0.0
+	throttle = 0.0
+	ai_target = null
+	engine_force = 0.0
+	brake = 3.0
+	var mn = get_tree().current_scene
+	for k in 3:
+		FX.debris(mn, global_position + Vector3(0, 0.6, 0), Color(0.15, 0.15, 0.16), linear_velocity * 0.5 + Vector3(randf_range(-2, 2), 2.5, randf_range(-2, 2)), Vector3(0.05, 0.05, 0.5))
+	if fork:
+		fork.rotation.y = randf_range(-0.9, 0.9)
+	for n in model_root.find_children("*", "MeshInstance3D", true, false):
+		if n.position.length() > 0.4 and randf() < 0.25:
+			n.rotation += Vector3(randf_range(-0.4, 0.4), randf_range(-0.4, 0.4), randf_range(-0.4, 0.4))
+	apply_torque_impulse(global_transform.basis.z * mass * randf_range(-2.0, 2.0))
+	if mn and mn.get("player") and mn.player.vehicle == self:
+		var vel := linear_velocity
+		mn.eject_player(Vector3.ZERO)
+		mn.combat.knockdown(vel + Vector3(0, 3.0, 0), 1.5)
+	if mn and mn.get("audio"):
+		mn.audio.play("hit", global_position, 0.0)
 
 var _lastv_prev := Vector3.INF
 var _dv_local := Vector3.ZERO
@@ -831,7 +863,7 @@ func _impact_at(local_dir: Vector3, sev: float) -> void:
 	# batida de frente estraga o motor e quebra os faróis
 	if front:
 		engine_hp -= e * 5.5
-		if engine_hp < 35.0 and _smoke == null:
+		if engine_hp < 35.0 and _smoke == null and variant != "bike":
 			_smoke = FX.smoke_emitter(model_root, Vector3(0, body_size.y * 0.6, hz * 0.75))
 		if engine_hp <= 0.0 and engine_hp + e * 5.5 > 0.0:
 			engine_died.emit(self)
@@ -1251,13 +1283,14 @@ func _physics_process(dt: float) -> void:
 	# (Lote 38) vale também para o botão FREIO (brake_in) e começa mais cedo; virando + freando a
 	# traseira solta de verdade e o carro escorrega de lado
 	var braking: bool = (throttle < -0.05 or brake_in > 0.3) and not hold
-	var bdrift: bool = kind == "car" and braking and fs > 9.0 and not down
+	var bdrift: bool = kind == "car" and braking and fs > 7.0 and not down
 	var turning: bool = bdrift and absf(steer_in) > 0.1
+	# Lote 40: escorrega bem mais freando na curva (antes quase não saía de traseira)
 	if turning:
-		apply_torque(Vector3.UP * steer_in * mass * clampf(fs / 18.0, 0.7, 1.9) * 1.5)
+		apply_torque(Vector3.UP * steer_in * mass * clampf(fs / 16.0, 0.8, 2.2) * 2.4)
 	for w in wheels:
 		if w.use_as_traction and not (w in broken_wheels) and not (w in burst):
-			w.wheel_friction_slip = 1.6 if handbrake else (1.05 if turning else (1.55 if bdrift else 2.6))
+			w.wheel_friction_slip = 1.6 if handbrake else (0.72 if turning else (1.35 if bdrift else 2.6))
 
 ## empinar: acelerando e puxando o joystick para trás a roda da frente sobe; passou do ponto = cai
 ## moto: as rodas visuais ficam no modelo (presas ao chassi) e a suspensão mole abaixa o chassi —

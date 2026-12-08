@@ -21,6 +21,13 @@ var _cv: Control
 var prisoners := 0        # presos dentro da viatura
 var patients := 0         # feridos/corpos dentro da ambulância/helicóptero
 var _hold := 0.0          # segurar ação (socorrer/resgatar)
+## Lote 40: custódia — presos algemados seguindo você (escorts), dentro da viatura (in_car) e na cela
+var escorts: Array = []
+var in_car: Array = []          # [{cols, pay, node}]
+var _cell_peds: Array = []
+## socorro: ferido/corpo no seu ombro e dentro da ambulância
+var carry_v = null              # {cols, dead, node}
+var amb_load: Array = []        # [{cols, dead, node}]
 
 func setup(m: Node3D) -> void:
 	main = m
@@ -57,6 +64,7 @@ func excuse_crime() -> bool:
 
 func reset() -> void:
 	_end_task(false, "")
+	_clear_custody()
 	duty = ""
 	veh = null
 	prisoners = 0
@@ -72,12 +80,32 @@ func action_at() -> String:
 			if uniform() == "medic" and _is_duty_veh(pv, "medic"):
 				return "job_med"
 		return ""
+	var p: Vector3 = main.player.global_position
+	# custódia / socorro (a pé, perto da viatura, da delegacia, da cela, da maca)
+	if pv == null:
+		var near_veh: bool = veh != null and is_instance_valid(veh) and p.distance_to(veh.global_position) < 5.5
+		if duty == "cop":
+			if not escorts.is_empty() and _near_cell(p):
+				return "job_cell"
+			if not escorts.is_empty() and near_veh and not _at_station(veh.global_position):
+				return "job_load"
+			if not in_car.is_empty() and near_veh and _at_station(veh.global_position) and escorts.size() < 3:
+				return "job_unload"
+			if not escorts.is_empty() and near_veh and _at_station(veh.global_position) and in_car.size() < 4:
+				pass
+		else:
+			if carry_v != null:
+				if _free_bed(p) >= 0 and _at_hospital(p):
+					return "job_bed"
+				if near_veh and not _at_hospital(veh.global_position):
+					return "job_load"
+			elif not amb_load.is_empty() and near_veh and _at_hospital(veh.global_position):
+				return "job_unload"
 	if task.is_empty() or pv != null:
-		if pv != null and pv == veh and task.is_empty():
+		if pv != null and pv == veh and task.is_empty() and escorts.is_empty() and in_car.is_empty() and amb_load.is_empty() and carry_v == null:
 			return "job_off"
 		return ""
 	# a pé, no chamado
-	var p: Vector3 = main.player.global_position
 	match task.kind:
 		"carchase", "footchase", "fight", "homicide", "hostage", "robbery":
 			var s = _cuff_target(p)
@@ -87,9 +115,10 @@ func action_at() -> String:
 			if p.distance_to(task.pos) < 3.2:
 				return "job_hold"
 		"injured", "accident":
-			for v in task.victims:
-				if not v.loaded and is_instance_valid(v.node) and p.distance_to(v.node.global_position) < 2.6:
-					return "job_hold"
+			if carry_v == null:
+				for v in task.victims:
+					if not v.loaded and is_instance_valid(v.node) and p.distance_to(v.node.global_position) < 2.6:
+						return "job_pick"
 		"suicide":
 			if task.state == "edge" and is_instance_valid(task.npc) and p.distance_to(task.npc.global_position) < 3.5 and absf(p.y - task.npc.global_position.y) < 1.5:
 				return "job_talk"
@@ -105,14 +134,26 @@ func label(a: String) -> String:
 			if v != null and v.dead:
 				t = "RECOLHER"
 		return t + (" %d%%" % int(_hold / 2.2 * 100.0) if _hold > 0.0 else "")
-	return {"job_cop": "PATRULHA", "job_med": "PLANTÃO", "job_off": "ENCERRAR", "job_cuff": "ALGEMAR", "job_talk": "CONVERSAR"}.get(a, "")
+	if a == "job_pick":
+		var v = _near_victim(main.player.global_position)
+		return "RECOLHER" if v != null and v.dead else "PEGAR"
+	if a == "job_load":
+		return "COLOCAR NA VIATURA" if duty == "cop" else "COLOCAR NA AMBULÂNCIA"
+	if a == "job_unload":
+		return "TIRAR O PRESO" if duty == "cop" else "TIRAR DA AMBULÂNCIA"
+	return {"job_cop": "PATRULHA", "job_med": "PLANTÃO", "job_off": "ENCERRAR", "job_cuff": "ALGEMAR", "job_talk": "CONVERSAR", "job_cell": "COLOCAR NA CELA", "job_bed": "DEITAR NA MACA"}.get(a, "")
 
 func hint(a: String) -> String:
 	match a:
 		"job_cop": return "Serviço de policial · chamados pelo rádio, prender paga mais que matar"
 		"job_med": return "Serviço de socorrista · " + ("resgate no mar com o helicóptero" if veh_is_heli(main.player.vehicle) else "feridos, acidentes e emergências")
 		"job_off": return "Encerrar o serviço · ganhos de hoje $%d (%d chamados)" % [earned, done_n]
-		"job_cuff": return "Suspeito rendido · algeme e leve para a delegacia"
+		"job_cuff": return "Suspeito rendido · algeme e leve até a viatura"
+		"job_load": return "Ponha no banco de trás" if duty == "cop" else "Ponha na maca da ambulância"
+		"job_unload": return "Tire do carro e leve até a cela" if duty == "cop" else "Tire da ambulância e leve até uma maca"
+		"job_cell": return "Cela da delegacia · o preso fica aqui"
+		"job_bed": return "Maca livre · deite o paciente"
+		"job_pick": return "Pegue no colo e leve até a ambulância"
 		"job_hold": return "Segure o botão (a ambulância precisa estar perto)" if task.get("kind", "") != "animal" else "Segure o botão para pegar o bichinho"
 		"job_talk": return "Acerte o momento no verde para acalmar (3 acertos)"
 	return ""
@@ -130,6 +171,16 @@ func do_action(a: String) -> void:
 			_stop("SERVIÇO ENCERRADO · $%d" % earned)
 		"job_cuff":
 			_cuff()
+		"job_load":
+			_load()
+		"job_unload":
+			_unload()
+		"job_cell":
+			_to_cell()
+		"job_pick":
+			_pick_victim()
+		"job_bed":
+			_to_bed()
 		"job_hold":
 			_hold += 0.22         # um toque adianta; segurar o botão completa (hold_tick)
 			_hold_check()
@@ -150,6 +201,7 @@ func _start(kind: String) -> void:
 
 func _stop(msg: String) -> void:
 	_end_task(false, "")
+	_clear_custody()
 	if msg != "":
 		main.hud.banner(msg, Color(1, 1, 1), 2.5)
 	duty = ""
@@ -176,7 +228,10 @@ func tick(dt: float) -> void:
 	if main.hud.get("act_held") == true and main.shop_action == "job_hold":
 		_hold += dt
 		_hold_check()
+	_custody_tick(dt)
 	if task.is_empty():
+		if _busy_custody():
+			return             # primeiro leve os presos/pacientes
 		next_t -= dt
 		if next_t <= 0.0:
 			_new_task()
@@ -279,6 +334,7 @@ func _mk_ped(pos: Vector3, cols := []) -> Ped:
 		p.body.queue_free()
 		p._make_body()
 	p.global_position = pos
+	p.nav_safe = true          # Lote 40: não atravessa parede/prédio/coluna
 	p.died.connect(main._on_ped_died)
 	main.peds.append(p)
 	return p
@@ -415,25 +471,38 @@ func _cuff() -> void:
 	main.player.body.pose = "pull"
 	main.player.body.pose_t = 0.0
 	main.audio.play("click", s.global_position, -2.0)
-	main.audio.play("door", s.global_position, -10.0)
-	main.peds.erase(s)
-	s.queue_free()
+	# Lote 40: algemado ele segue você até a viatura (antes sumia na hora)
+	s.remove_meta("surr")
+	s.set_meta("cuffed", true)
+	s.mode = "escort"
+	s.mode_t = 9999.0
+	s.flee = 0.0
+	s.nav_safe = true
+	var pay: int = int(task.get("pay_arrest", 350))
 	if task.kind in ["carchase", "footchase"]:
-		task.cuffed = true
-		task.deliver = true
-		task.state = "deliver"
-		prisoners += 1
-		var st: Dictionary = main.city.station
-		task.pos = st.front if not st.is_empty() else main.city.police_pos
-		main.hud.alert("Preso algemado! Leve-o à delegacia na viatura", Color(0.5, 1.0, 0.6), 4.0)
-	else:
-		_pay(task.get("pay_arrest", 350), "PRESO · LEVADO PELO APOIO")
+		pay = 550 + maxi(0, 300 - int(task.t) * 2)
+	s.set_meta("pay", pay)
+	escorts.append(s)
+	task.nodes.erase(s)
+	if task.has("cuffables"):
+		task.cuffables.erase(s)
+	if task.get("suspect") == s:
+		task.suspect = null
+	prisoners += 1
+	main.hud.alert("Algemado! Leve-o até a viatura", Color(0.5, 1.0, 0.6), 3.5)
+	var left: bool = task.get("cuffables", []).any(func(q): return is_instance_valid(q) and not q.down and q.has_meta("surr"))
+	if task.kind in ["carchase", "footchase", "fight"] and not left:
+		task.fail = ""
 		_end_task(true, "")
+	elif task.kind == "fight":
+		task.fail = ""
 
 func _deliver_tick() -> void:
 	var pv = main.player.vehicle
 	if pv == null or pv != veh:
 		return
+	if duty == "medic" and not veh_is_heli(veh):
+		return       # ambulância: os pacientes são tirados e levados até a maca (Lote 40)
 	if pv.global_position.distance_to(task.pos) < 14.0 and pv.linear_velocity.length() < 3.0:
 		if duty == "cop":
 			_pay(550 + maxi(0, 300 - int(task.t) * 2), "PRESO ENTREGUE NA DELEGACIA")
@@ -491,7 +560,10 @@ func _footchase_tick(dt: float) -> void:
 			var n: int = s.loop.size()
 			var nxt: Vector3 = s.loop[(s.idx + 1) % n]
 			var away: Vector3 = s.global_position - main.player.global_position
-			if float(task.rev_t) <= 0.0 and d > 4.0 and (nxt - s.global_position).normalized().dot(away.normalized()) < -0.4:
+			var stuck: bool = s.nav_blocked > 0.6
+			if stuck:
+				s.nav_blocked = 0.0
+			if float(task.rev_t) <= 0.0 and d > 4.0 and (stuck or (nxt - s.global_position).normalized().dot(away.normalized()) < -0.4):
 				task.rev_t = 3.0
 				var old: int = s.idx
 				var lr: Array = s.loop.duplicate()
@@ -623,7 +695,7 @@ func _shoot_tick(dt: float) -> void:
 			return
 		if task.kind == "homicide" and not alive.is_empty() and not near:
 			alive[0].target = victim       # sem a polícia por perto ele vai matar
-	var cuff_left: bool = task.cuffables.any(func(p): return is_instance_valid(p) and not p.down)
+	var cuff_left: bool = task.cuffables.any(func(p): return is_instance_valid(p) and not p.down and not p.has_meta("cuffed"))
 	if alive.is_empty() and not cuff_left:
 		var base: int = {"robbery": 700, "hostage": 650, "homicide": 450}[task.kind]
 		_pay(base, {"robbery": "ASSALTO CONTIDO", "hostage": "REFÉM SALVO", "homicide": "MORADOR SALVO"}[task.kind])
@@ -674,7 +746,9 @@ func _hold_check() -> void:
 func _victim_node(pos: Vector3, dead: bool) -> Humanoid:
 	var h := Humanoid.new()
 	var skins := [Color(0.86, 0.66, 0.5), Color(0.55, 0.38, 0.25), Color(0.95, 0.8, 0.68)]
-	h.build(Color.from_hsv(rng.randf(), 0.5, 0.7), Color(0.15, 0.17, 0.25), skins[rng.randi() % 3], Color(0.08, 0.06, 0.05), {})
+	var cols := [Color.from_hsv(rng.randf(), 0.5, 0.7), Color(0.15, 0.17, 0.25), skins[rng.randi() % 3], Color(0.08, 0.06, 0.05)]
+	h.build(cols[0], cols[1], cols[2], cols[3], {})
+	h.set_meta("cols", cols)
 	main.add_child(h)
 	h.add_to_group("tmp")
 	var yaw := rng.randf() * TAU
@@ -727,29 +801,7 @@ func _near_victim(p: Vector3):
 	return null
 
 func _load_victim() -> void:
-	var v = _near_victim(main.player.global_position)
-	if v == null:
-		return
-	if veh.global_position.distance_to(main.player.global_position) > 18.0:
-		main.hud.alert("Traga a ambulância para mais perto", Color(1.0, 0.6, 0.4), 2.5)
-		return
-	v.loaded = true
-	v.node.queue_free()
-	patients += 1
-	if v.dead:
-		task.bodies = int(task.bodies) + 1
-	else:
-		task.saved = int(task.saved) + 1
-	main.audio.play("door", veh.global_position, -4.0)
-	var left: int = task.victims.filter(func(q): return not q.loaded).size()
-	if left == 0:
-		var hs: Dictionary = main.city.hospital
-		task.pos = hs.ambulances[0][0] if not hs.is_empty() and hs.ambulances.size() > 0 else main.city.hospital_pos
-		task.deliver = true
-		task.limit = float(task.t) + 150.0
-		main.hud.alert("Todos na ambulância! Vá para o hospital", Color(0.5, 1.0, 0.6), 3.5)
-	else:
-		main.hud.alert("Falta(m) %d" % left, Color(1, 1, 1), 2.0)
+	_pick_victim()
 
 func _injured_tick(dt: float) -> void:
 	# gemendo
@@ -872,15 +924,21 @@ func _drown_tick(dt: float) -> void:
 
 # ================================================================= navegação / HUD
 func target():
+	var ct = _custody_target()
+	if ct != null:
+		return ct
 	if task.is_empty():
 		return null
 	return task.pos
 
 func blips() -> Array:
 	var out := []
+	var col := Color(1.0, 0.2, 0.2) if duty == "cop" else Color(1.0, 0.95, 0.95)
+	var ct = _custody_target()
+	if ct != null:
+		out.append({"pos": ct, "col": Color(0.4, 0.8, 1.0), "icon": "cp"})
 	if task.is_empty():
 		return out
-	var col := Color(1.0, 0.2, 0.2) if duty == "cop" else Color(1.0, 0.95, 0.95)
 	out.append({"pos": task.pos, "col": col, "icon": "cp"})
 	return out
 
@@ -895,6 +953,9 @@ func _draw() -> void:
 		line += " · %ds" % maxi(0, int(float(task.limit) - float(task.t)))
 	if not task.is_empty() and task.get("deliver", false):
 		line += " · " + ("leve à DELEGACIA" if duty == "cop" else "leve ao HOSPITAL")
+	var cl := _custody_line()
+	if cl != "":
+		line = cl
 	_cv.draw_rect(Rect2(s.x * 0.5 - 280, 156, 560, 58), Color(0.05, 0.1, 0.25, 0.75) if duty == "cop" else Color(0.3, 0.05, 0.05, 0.75))
 	_cv.draw_string(f, Vector2(s.x * 0.5 - 280, 180), head, HORIZONTAL_ALIGNMENT_CENTER, 560, 20, Color(1, 1, 1))
 	_cv.draw_string(f, Vector2(s.x * 0.5 - 280, 206), line, HORIZONTAL_ALIGNMENT_CENTER, 560, 20, Color(1.0, 0.9, 0.5))
@@ -909,3 +970,289 @@ func _draw() -> void:
 	# corda do helicóptero
 	if not task.is_empty() and task.kind == "drowning" and task.get("rope", false):
 		_cv.draw_string(f, Vector2(0, s.y * 0.66), "SEGURE A POSIÇÃO · içando...", HORIZONTAL_ALIGNMENT_CENTER, s.x, 28, Color(0.5, 1.0, 0.6))
+
+
+# ================================================================= CUSTÓDIA (Lote 40)
+## presos: algemar → seguir até a viatura → COLOCAR NA VIATURA → dirigir até a delegacia →
+## TIRAR O PRESO → levar até a cela → COLOCAR NA CELA (paga aqui).
+## socorro: PEGAR o ferido/corpo → COLOCAR NA AMBULÂNCIA → hospital → TIRAR DA AMBULÂNCIA →
+## levar até uma maca livre → DEITAR NA MACA (paga por paciente).
+func _busy_custody() -> bool:
+	return not escorts.is_empty() or not in_car.is_empty() or carry_v != null or not amb_load.is_empty()
+
+func _station() -> Dictionary:
+	return main.city.station
+
+func _at_station(p: Vector3) -> bool:
+	var st := _station()
+	var f: Vector3 = st.front if not st.is_empty() else main.city.police_pos
+	return Vector2(p.x - f.x, p.z - f.z).length() < 26.0
+
+func _near_cell(p: Vector3) -> bool:
+	var st := _station()
+	if st.is_empty():
+		return false
+	var c: Vector3 = st.cell
+	return Vector2(p.x - c.x, p.z - c.z).length() < 3.2 and absf(p.y - c.y) < 1.6
+
+func _hosp() -> Dictionary:
+	return main.city.hospital
+
+func _at_hospital(p: Vector3) -> bool:
+	var hs := _hosp()
+	if hs.is_empty():
+		return p.distance_to(main.city.hospital_pos) < 35.0
+	var a: Vector3 = hs.ambulances[0][0] if hs.ambulances.size() > 0 else main.city.hospital_pos
+	var r: Vector3 = hs.reception
+	return Vector2(p.x - a.x, p.z - a.z).length() < 30.0 or Vector2(p.x - r.x, p.z - r.z).length() < 30.0
+
+var _beds_used := {}
+func _free_bed(p: Vector3) -> int:
+	var hs := _hosp()
+	if hs.is_empty():
+		return -1
+	for i in hs.beds.size():
+		var b: Vector3 = hs.beds[i]
+		if i % 3 != 2 or (_beds_used.has(i) and is_instance_valid(_beds_used[i])):
+			continue          # as outras macas já têm pacientes do hospital
+		if Vector2(p.x - b.x, p.z - b.z).length() < 2.6 and absf(p.y - (b.y - 0.72)) < 1.6:
+			return i
+	return -1
+
+func _custody_target():
+	if duty == "cop":
+		if not escorts.is_empty():
+			var st := _station()
+			if not in_car.is_empty() or (not st.is_empty() and _at_station(main.player.global_position)):
+				return st.cell if not st.is_empty() else null
+			return veh.global_position if veh and is_instance_valid(veh) and main.player.vehicle == null else null
+		if not in_car.is_empty():
+			var st2 := _station()
+			return st2.front if not st2.is_empty() else main.city.police_pos
+	else:
+		if carry_v != null:
+			if _at_hospital(main.player.global_position):
+				var hs := _hosp()
+				for i in hs.beds.size():
+					if i % 3 == 2 and not (_beds_used.has(i) and is_instance_valid(_beds_used[i])):
+						return hs.beds[i]
+			return veh.global_position if veh and is_instance_valid(veh) else null
+		if not amb_load.is_empty():
+			var hs2 := _hosp()
+			return hs2.ambulances[0][0] if not hs2.is_empty() and hs2.ambulances.size() > 0 else main.city.hospital_pos
+	return null
+
+func _custody_line() -> String:
+	if duty == "cop":
+		if not escorts.is_empty():
+			if _at_station(main.player.global_position) and in_car.is_empty():
+				return "Leve o preso até a CELA (%d)" % escorts.size()
+			return "Preso algemado (%d) · leve até a viatura" % escorts.size() if in_car.is_empty() and not _at_station(main.player.global_position) else "Leve o preso até a CELA"
+		if not in_car.is_empty():
+			return "Presos na viatura (%d) · vá à DELEGACIA" % in_car.size() if not _at_station(veh.global_position if veh else Vector3.ZERO) else "Desça e tire o preso da viatura"
+	else:
+		if carry_v != null:
+			return "Leve até uma MACA do hospital" if _at_hospital(main.player.global_position) else "Ponha o paciente na ambulância"
+		if not amb_load.is_empty() and (task.is_empty() or task.victims.all(func(q): return q.loaded)):
+			return "Pacientes (%d) · vá ao HOSPITAL" % amb_load.size() if not _at_hospital(veh.global_position if veh else Vector3.ZERO) else "Tire o paciente da ambulância"
+	return ""
+
+func _custody_tick(dt: float) -> void:
+	for e in escorts.duplicate():
+		if not is_instance_valid(e) or e.down:
+			escorts.erase(e)
+			continue
+		if e.mode != "escort":
+			e.mode = "escort"
+			e.mode_t = 9999.0
+	# carregando um paciente: pose no ombro sempre (outras animações não tiram)
+	if carry_v != null and main.player.body and main.player.vehicle == null:
+		main.player.body.pose = "carry"
+	for k in range(_cell_peds.size() - 1, -1, -1):
+		var c = _cell_peds[k]
+		if not is_instance_valid(c):
+			_cell_peds.remove_at(k)
+		elif c.global_position.distance_to(main.player.global_position) > 120.0:
+			main.peds.erase(c)
+			c.queue_free()
+			_cell_peds.remove_at(k)
+
+func _seat_dummy(cols: Array, lying: bool) -> Node3D:
+	var h := Humanoid.new()
+	h.build(cols[0], cols[1], cols[2], cols[3], {})
+	var host: Node3D = veh.model_root if veh.get("model_root") else veh
+	host.add_child(h)
+	h.scale = Vector3.ONE * 0.85
+	var sp: Vector3 = main.seat_pos(veh)
+	var n: int = in_car.size() if duty == "cop" else amb_load.size()
+	if lying:
+		h.rotation = Vector3(-PI * 0.5, 0, 0)
+		h.position = Vector3(-0.25 + 0.5 * (n % 2), sp.y + 0.35, sp.z - 2.2)
+	else:
+		h.sitting = true
+		h.arm_pose = "cuffed"
+		h.position = Vector3(-sp.x * (1.0 if n % 2 == 0 else -0.2), sp.y, sp.z - 1.05)
+	h.animate(0, 0)
+	h.set_far(45.0)
+	return h
+
+func _load() -> void:
+	if veh == null or not is_instance_valid(veh):
+		return
+	main.audio.play("door", veh.global_position, -4.0)
+	if duty == "cop":
+		for e in escorts:
+			if is_instance_valid(e):
+				var cols: Array = e._cols.duplicate()
+				var pay: int = int(e.get_meta("pay", 550))
+				main.peds.erase(e)
+				e.queue_free()
+				in_car.append({"cols": cols, "pay": pay, "node": _seat_dummy(cols, false)})
+		escorts.clear()
+		main.hud.alert("Presos na viatura (%d) · leve à DELEGACIA" % in_car.size(), Color(0.5, 1.0, 0.6), 3.0)
+	else:
+		if carry_v == null:
+			return
+		var cv = carry_v
+		_drop_carry_node()
+		amb_load.append({"cols": cv.cols, "dead": cv.dead, "node": _seat_dummy(cv.cols, true)})
+		patients += 1
+		var left: int = 0
+		if not task.is_empty() and task.has("victims"):
+			left = task.victims.filter(func(q): return not q.loaded).size()
+		if left == 0:
+			if not task.is_empty():
+				task.deliver = true
+				task.limit = float(task.t) + 180.0
+				var hs := _hosp()
+				task.pos = hs.ambulances[0][0] if not hs.is_empty() and hs.ambulances.size() > 0 else main.city.hospital_pos
+			main.hud.alert("Todos na ambulância! Vá para o hospital", Color(0.5, 1.0, 0.6), 3.5)
+		else:
+			main.hud.alert("Na ambulância · falta(m) %d" % left, Color(1, 1, 1), 2.0)
+
+func _unload() -> void:
+	if veh == null or not is_instance_valid(veh):
+		return
+	main.audio.play("door", veh.global_position, -4.0)
+	var pos: Vector3 = veh.global_transform * Vector3(veh.body_size.x * 0.5 + 0.9, 0, -0.8) if veh.get("body_size") != null else veh.global_position + Vector3(2, 0, 0)
+	pos.y = main.ground_at(pos + Vector3(0, 1.0, 0), [veh.get_rid()])
+	if duty == "cop":
+		var d: Dictionary = in_car.pop_back()
+		if is_instance_valid(d.node):
+			d.node.queue_free()
+		var p := _mk_ped(pos, d.cols)
+		p.mode = "escort"
+		p.mode_t = 9999.0
+		p.set_meta("cuffed", true)
+		p.set_meta("pay", d.pay)
+		p.body.arm_pose = "cuffed"
+		escorts.append(p)
+		main.hud.alert("Leve o preso até a CELA", Color(0.5, 1.0, 0.6), 3.0)
+	else:
+		var d2: Dictionary = amb_load.pop_back()
+		if is_instance_valid(d2.node):
+			d2.node.queue_free()
+		_make_carry(d2.cols, d2.dead)
+		main.hud.alert("Leve até uma MACA livre", Color(0.5, 1.0, 0.6), 3.0)
+
+func _to_cell() -> void:
+	var st := _station()
+	if st.is_empty():
+		return
+	var tot := 0
+	var k := 0
+	for e in escorts:
+		if not is_instance_valid(e):
+			continue
+		tot += int(e.get_meta("pay", 550))
+		e.mode = "clerk"
+		e.mode_t = 9999.0
+		e.body.arm_pose = ""
+		e.global_position = st.cell + Vector3(-0.8 + 0.8 * k, 0, 0)
+		e.nav_safe = false
+		_cell_peds.append(e)
+		k += 1
+	escorts.clear()
+	main.audio.play("door", st.cell, -2.0)
+	_pay(tot, "PRESO(S) NA CELA (%d)" % k)
+	prisoners = 0
+
+## socorro: pegar o ferido/corpo no ombro
+func _pick_victim() -> void:
+	var v = _near_victim(main.player.global_position)
+	if v == null or carry_v != null:
+		return
+	v.loaded = true
+	var cols: Array = v.node.get_meta("cols", [Color(0.6, 0.3, 0.3), Color(0.15, 0.17, 0.25), Color(0.86, 0.66, 0.5), Color(0.08, 0.06, 0.05)])
+	v.node.queue_free()
+	if v.dead:
+		task.bodies = int(task.bodies) + 1
+	else:
+		task.saved = int(task.saved) + 1
+	_make_carry(cols, v.dead)
+	main.hud.alert("Leve até a ambulância", Color(1, 1, 1), 2.0)
+
+func _make_carry(cols: Array, dead: bool) -> void:
+	var p = main.player
+	var h := Humanoid.new()
+	h.build(cols[0], cols[1], cols[2], cols[3], {})
+	h.pose = "carried"
+	p.body.bones.chest.add_child(h)
+	h.scale = Vector3.ONE * 0.95
+	h.position = Vector3(0.05, 0.45, -0.1)
+	h.rotation = Vector3(0, PI * 0.5, PI * 0.5)
+	h.animate(0, 0)
+	carry_v = {"cols": cols, "dead": dead, "node": h}
+	p.body.pose = "carry"
+	main.combat.weapon = "fist"
+	main.combat._equip()
+
+func _drop_carry_node() -> void:
+	if carry_v != null and is_instance_valid(carry_v.node):
+		carry_v.node.queue_free()
+	carry_v = null
+	if main.player.body:
+		main.player.body.pose = ""
+
+func _to_bed() -> void:
+	var i := _free_bed(main.player.global_position)
+	if i < 0 or carry_v == null:
+		return
+	var hs := _hosp()
+	var cv = carry_v
+	_drop_carry_node()
+	var h := Humanoid.new()
+	h.build(cv.cols[0], cv.cols[1], cv.cols[2], cv.cols[3], {})
+	main.add_child(h)
+	h.add_to_group("tmp")
+	var yaw: float = hs.bed_yaw[i] if hs.has("bed_yaw") and i < hs.bed_yaw.size() else 0.0
+	h.global_position = hs.beds[i] + Vector3(0, 0.1, 0) + Basis(Vector3.UP, yaw) * Vector3(0, 0, 0.88)
+	h.rotation = Vector3(-PI * 0.5, yaw, 0)
+	h.animate(0, 0)
+	h.set_far(60.0)
+	_beds_used[i] = h
+	get_tree().create_timer(150.0).timeout.connect(func(): if is_instance_valid(h): h.queue_free())
+	main.audio.play("door", h.global_position, -8.0)
+	var pay: int = 120 if cv.dead else 320
+	if amb_load.is_empty() and (task.is_empty() or task.get("victims", []).all(func(q): return q.loaded)):
+		if not task.is_empty():
+			pay += maxi(0, 200 - int(task.t))
+		_pay(pay, "PACIENTE NA MACA" if not cv.dead else "CORPO ENTREGUE")
+		patients = 0
+		if not task.is_empty() and task.kind in ["injured", "accident"]:
+			_end_task(true, "")
+	else:
+		_pay(pay, "PACIENTE NA MACA" if not cv.dead else "CORPO ENTREGUE")
+
+func _clear_custody() -> void:
+	for e in escorts:
+		if is_instance_valid(e):
+			main.peds.erase(e)
+			e.queue_free()
+	escorts.clear()
+	for d in in_car + amb_load:
+		if is_instance_valid(d.node):
+			d.node.queue_free()
+	in_car.clear()
+	amb_load.clear()
+	_drop_carry_node()

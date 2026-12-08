@@ -490,6 +490,29 @@ static func smoke_emitter(parent: Node3D, local: Vector3) -> CPUParticles3D:
 	parent.add_child(p)
 	return p
 
+## fumaça de pneu (freada/derrapagem): clara, baixa, espalha para trás; ligada/desligada por 'emitting'
+static func tire_smoke_emitter(parent: Node3D, local: Vector3) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = 16
+	p.lifetime = 1.4
+	p.mesh = _puff_mesh()
+	p.material_override = _smoke_mat(Color(0.86, 0.86, 0.86))
+	p.direction = Vector3(0, 0.4, -1)
+	p.spread = 35.0
+	p.initial_velocity_min = 0.6
+	p.initial_velocity_max = 1.6
+	p.gravity = Vector3(0, 0.35, 0)
+	p.damping_min = 0.8
+	p.damping_max = 1.5
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.5
+	p.color_ramp = _fade()
+	p.local_coords = false
+	p.emitting = false
+	p.position = local
+	parent.add_child(p)
+	return p
+
 static func fire_emitter(parent: Node3D, local: Vector3) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.amount = 22

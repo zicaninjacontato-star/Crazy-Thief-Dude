@@ -901,7 +901,9 @@ func _animate_core(speed: float, dt: float) -> void:
 	if ragdolled:
 		return
 	# longe da câmera: só o boneco simples aparece, não precisa mexer os ossos
-	if _lod_d > 0.0:
+	# (Lote 40: menos quem está SENTADO — o motorista/motociclista recebe a pose uma vez só, ao nascer;
+	# se nascesse longe ficava em pé "dentro" da moto quando você chegava perto)
+	if _lod_d > 0.0 and not sitting:
 		var cam := get_viewport().get_camera_3d()
 		if cam:
 			_far_now = global_position.distance_squared_to(cam.global_position) > (_lod_d + 2.0) * (_lod_d + 2.0)
@@ -1146,6 +1148,14 @@ func _upper(dt: float, up: Array, fo: Array) -> void:
 			up[k3].rotation = Vector3(-0.55, 0, -0.75 if k3 == 0 else 0.75)
 			fo[k3].rotation.x = -0.7
 		bones.head.rotation.x = 0.05
+		return
+	if arm_pose == "cuffed":
+		# algemado: mãos juntas atrás das costas
+		for k3 in 2:
+			var sg3 := 1.0 if k3 == 0 else -1.0
+			up[k3].rotation = Vector3(0.55, 0, sg3 * 0.28)
+			fo[k3].rotation = Vector3(-0.75, sg3 * 0.5, 0)
+		bones.head.rotation.x = 0.22
 		return
 	if arm_pose == "handsup":
 		for k3 in 2:

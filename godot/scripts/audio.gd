@@ -723,25 +723,44 @@ func _jet_loop() -> AudioStreamWAV:
 
 ## pneu cantando (freada/derrapagem): chiado agudo com tom que oscila, em laço sem emenda
 func _skid_loop() -> AudioStreamWAV:
+	# Lote 40: o tom senoidal com vibrato parecia "gato gemendo". Agora é RUÍDO filtrado (como pneu
+	# de verdade): 2 faixas ressonantes (~1,9 kHz e ~3,3 kHz) sobre chiado, com aspereza irregular
+	# (borracha agarrando e soltando) e sem nenhuma oscilação de altura.
 	var dur := 1.6
 	var n := int(dur * RATE)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var rs := RandomNumberGenerator.new()
 	rs.seed = 4477
-	var y := 0.0
-	var ph := 0.0
-	var ph2 := 0.0
+	var bp := []
+	for fc in [1900.0, 3300.0]:
+		var w0: float = TAU * fc / RATE
+		var q := 7.0
+		var al := sin(w0) / (2.0 * q)
+		var a0 := 1.0 + al
+		bp.append({"b0": al / a0, "b2": -al / a0, "a1": -2.0 * cos(w0) / a0, "a2": (1.0 - al) / a0, "x1": 0.0, "x2": 0.0, "y1": 0.0, "y2": 0.0})
+	var hp := 0.0
+	var px := 0.0
+	var grit := 1.0
+	var gt := 0.0
 	for i in n:
-		var t := i / RATE
-		var w := rs.randf() * 2.0 - 1.0
-		y += 0.55 * (w - y)
-		# tom do pneu: ~1 kHz que treme (borracha agarrando e soltando)
-		var f := 980.0 + sin(TAU * 7.0 * t) * 90.0 + sin(TAU * 2.5 * t) * 60.0
-		ph += TAU * f / RATE
-		ph2 += TAU * f * 1.51 / RATE
-		var am := 0.75 + 0.25 * sin(TAU * 13.0 * t)
-		out[i] = (sin(ph) * 0.3 + sin(ph2) * 0.12) * am + y * 0.16
+		var x := rs.randf() * 2.0 - 1.0
+		var o := 0.0
+		for k in bp.size():
+			var f: Dictionary = bp[k]
+			var y: float = f.b0 * x + f.b2 * f.x2 - f.a1 * f.y1 - f.a2 * f.y2
+			f.x2 = f.x1
+			f.x1 = x
+			f.y2 = f.y1
+			f.y1 = y
+			o += y * (1.0 if k == 0 else 0.6)
+		hp = 0.7 * (hp + x - px)       # chiado agudo
+		px = x
+		gt -= 1.0
+		if gt <= 0.0:
+			gt = rs.randf_range(80.0, 400.0)
+			grit = rs.randf_range(0.7, 1.0)
+		out[i] = (o * 1.9 + hp * 0.12) * grit
 	var fade := int(0.1 * RATE)
 	for i in fade:
 		var k := float(i) / fade
