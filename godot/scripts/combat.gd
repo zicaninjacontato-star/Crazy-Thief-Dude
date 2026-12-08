@@ -1156,9 +1156,9 @@ func request_respawn() -> void:
 	await main.get_tree().process_frame
 	var vl = main.city.village
 	if vl.has("clinic") and preload("res://scripts/village.gd").in_village(main.player.global_position):
-		_respawn(vl.clinic.pos, "Você acordou no Posto de Saúde da Vila (-$100)")
+		await _respawn(vl.clinic.pos, "Você acordou no Posto de Saúde da Vila (-$100)", true)
 	else:
-		_respawn(main.city.hospital_pos, "Você acordou no hospital (-$100)")
+		await _respawn(main.city.hospital_pos, "Você acordou no hospital (-$100)", true)
 	await main.get_tree().process_frame
 	main.ui.loading(false)
 	_respawning = false
@@ -1201,7 +1201,7 @@ func busted() -> void:
 		main.ui.loading(true, "Levando para a delegacia...")
 		await main.get_tree().process_frame
 		await main.get_tree().process_frame
-		_busted_end()
+		await _busted_end()
 		await main.get_tree().process_frame
 		main.ui.loading(false))
 
@@ -1212,8 +1212,8 @@ func _busted_end() -> void:
 	ammo = {}
 	weapon = "fist"
 	main.money += 100 - lost      # _respawn tira mais 100
-	_respawn(main.city.station.cell, "PRESO! Você está na cela da delegacia (perdeu as armas e $%d). Saia pela porta da frente." % lost)
 	main.hud.wasted = ""
+	await _respawn(main.city.station.cell, "PRESO! Você está na cela da delegacia (perdeu as armas e $%d). Saia pela porta da frente." % lost, true)
 
 ## mordida do tubarão etc.: morre mesmo com vida infinita
 func kill_now() -> void:
@@ -1342,7 +1342,7 @@ func reset_player_state(pos: Vector3) -> void:
 	p.collision_layer = 2
 	p.collision_mask = 1
 
-func _respawn(pos: Vector3, text: String) -> void:
+func _respawn(pos: Vector3, text: String, step := false) -> void:
 	main.end_tuning()
 	var p = main.player
 	reset_player_state(pos)
@@ -1357,7 +1357,7 @@ func _respawn(pos: Vector3, text: String) -> void:
 		main.estate.sync_time()
 	if main.perf:
 		main.perf.mark("renascer: jogador e polícia prontos")
-	main.reset_world()
+	await main.reset_world(step)
 	if main.perf:
 		main.perf.mark("renascer: mundo refeito")
 	main._msg(text)

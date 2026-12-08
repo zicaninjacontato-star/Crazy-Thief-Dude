@@ -729,16 +729,29 @@ func _process(_dt: float) -> void:
 func run_respawn() -> void:
 	if running:
 		return
-	_begin("renascer (morte → hospital)", false)
+	_begin("renascer (5 cenários de morte → hospital)", false)
 	main.diag_hold = false          # como no jogo de verdade (a manutenção repõe gente/carros)
 	resp.clear()
 	var secs := 15.0
 	if OS.get_environment("DIAGSECS") != "":
 		secs = float(OS.get_environment("DIAGSECS"))
-	for r in 3:
+	var scen: Array = ["simples", "perseguicao", "explosoes", "afogado", "aviao"]
+	if OS.get_environment("RSCEN") != "":
+		scen = OS.get_environment("RSCEN").split(",")
+	var nr: int = scen.size()
+	for r in nr:
 		if cancel: break
-		_status_text(r + 1, 3, "morrendo", "rodada %d" % (r + 1))
+		var sname: String = scen[r]
+		_status_text(r + 1, nr, "preparando: " + SCEN_NAMES.get(sname, sname), "rodada %d" % (r + 1))
+		main.perf.mark("teste renascer %d: preparando %s" % [r + 1, sname])
+		await _scenario(sname)
+		_status_text(r + 1, nr, "morrendo", "rodada %d" % (r + 1))
 		main.perf.mark("teste renascer %d: morte" % (r + 1))
+		var nodes_dead: int = get_tree().get_node_count()
+		var cars_dead: int = main.cars.size()
+		var peds_dead: int = main.peds.size()
+		var tmp_dead: int = get_tree().get_nodes_in_group("tmp").size()
+		var pol_dead: String = "%d★, %d viaturas/unidades, %d policiais a pé%s" % [main.wanted, main.police.units.size(), main.police.cops.size(), ", helicóptero" if main.police.heli != null else ""]
 		main.combat.kill_now()
 		var lim := Time.get_ticks_msec() + 20000
 		while not main.combat.dead and Time.get_ticks_msec() < lim:
@@ -779,20 +792,76 @@ func run_respawn() -> void:
 		for smp in _rs_samples:
 			amax = maxi(amax, smp[1])
 			pmax = maxi(pmax, smp[2])
-		resp.append({"r": r + 1, "resp_ms": t_resp, "s": sm, "long": longf, "amax": amax, "pmax": pmax,
+		resp.append({"r": r + 1, "scen": SCEN_NAMES.get(sname, sname), "n_nodes": nodes_dead, "n_cars": cars_dead, "n_peds": peds_dead, "n_tmp": tmp_dead, "pol": pol_dead, "resp_ms": t_resp, "s": sm, "long": longf, "amax": amax, "pmax": pmax,
 			"a_end": (_rs_samples[-1][1] if not _rs_samples.is_empty() else -1), "p_end": (_rs_samples[-1][2] if not _rs_samples.is_empty() else -1)})
 		await _wait(1.0)
 	_finish()
 
+const SCEN_NAMES := {"simples": "morte simples (parado na rua)", "perseguicao": "perseguição 5 estrelas (polícia + exército)",
+	"explosoes": "explosões e fogo (carros, molotov)", "afogado": "afogado no mar", "aviao": "queda de avião"}
+
+## monta a situação antes de morrer (o jogador tem vida infinita no teste; a morte vem de kill_now)
+func _scenario(name: String) -> void:
+	var pp: Vector3 = SPOT
+	match name:
+		"simples":
+			_place(pp, SPOT_YAW, SPOT_PITCH)
+			await _wait(3.0)
+		"perseguicao":
+			_place(pp, SPOT_YAW, SPOT_PITCH)
+			main.diag_hold = false
+			main.cop_kills = main.ARMY_COP_KILLS
+			main._raise_wanted(60)
+			main.police.knows = true
+			main.police.seen = true
+			await _wait(25.0)
+		"explosoes":
+			_place(pp, SPOT_YAW, SPOT_PITCH)
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 33
+			for k in 10:
+				var a := rng.randf() * TAU
+				var d := rng.randf_range(10.0, 30.0)
+				var c = main._spawn_car(pp + Vector3(cos(a) * d, 0.8, sin(a) * d), rng.randf() * TAU, Color(0.5, 0.1, 0.1))
+				await get_tree().process_frame
+				main.explode_at(c.global_position, 6.0, 400.0)
+				if k % 3 == 0 and main.fire:
+					main.fire.molotov_at(pp + Vector3(cos(a + 1.0) * d, 0.2, sin(a + 1.0) * d))
+				await _wait(0.4)
+			await _wait(4.0)
+		"afogado":
+			var sp := Vector3(main.world2.SHORE_X + 140.0, main.world2.WATER_Y - 0.5, 0.0)
+			main.player.global_position = sp
+			main.player.velocity = Vector3.ZERO
+			await _wait(6.0)
+			main.breath = 0.0
+			await _wait(2.0)
+		"aviao":
+			var pl = main._spawn_arcade("plane", pp + Vector3(0, 140.0, -120.0), 0.0, Color(0.9, 0.9, 0.9))
+			await get_tree().process_frame
+			main.player.global_position = pl.global_position
+			main.vehanim.cancel()
+			main.finish_enter(pl)
+			pl.throttle = 0.0
+			pl.stick = Vector2(0, 0.8)
+			await _wait(3.0)
+			# motor/asa estouram no ar: o destroço cai girando e explode no chão (como numa queda de verdade)
+			if is_instance_valid(pl) and not pl.dead:
+				pl.take_damage(99999.0)
+			await _wait(9.0)
+	main.diag_hold = true
+
 func _resp_lines() -> PackedStringArray:
 	var L := PackedStringArray()
-	L.append("== RENASCER (morte → hospital), 3 rodadas ==")
+	L.append("== RENASCER: morte em %d cenários → hospital ==" % resp.size())
+	L.append("O mundo é refeito em vários quadros atrás da tela de carregamento (antes: 1 quadro só).")
 	L.append("Cada rodada: tempo do botão até acordar (tela de carregamento) e os quadros dos segundos seguintes.")
 	L.append("Quadros longos: instante desde o botão · duração · fases (entrada, física = scripts + motor, lógica, pós, render) · corpos de física ativos · pares de contato · nós.")
 	for r in resp:
 		var s: Dictionary = r.s
 		L.append("")
-		L.append("[rodada %d] botão → acordou: %s ms · depois: FPS %s · quadro média %s ms · P95 %s · P99 %s · máx %s · travadas %d · >250 ms: %d" % [r.r, f1(r.resp_ms), f1(s.get("fps", 0.0)), f1(s.get("avg", 0.0)), f1(s.get("p95", 0.0)), f1(s.get("p99", 0.0)), f1(s.get("max", 0.0)), int(s.get("stutter", 0)), int(s.get("over250", 0))])
+		L.append("[rodada %d] %s · na hora da morte: %d nós, %d veículos, %d pedestres, %d temporários (efeitos/destroços/corpos) · polícia: %s" % [r.r, r.get("scen", "?"), r.get("n_nodes", 0), r.get("n_cars", 0), r.get("n_peds", 0), r.get("n_tmp", 0), r.get("pol", "?")])
+		L.append("  botão → acordou: %s ms · depois: FPS %s · quadro média %s ms · P95 %s · P99 %s · máx %s · travadas %d · >250 ms: %d" % [f1(r.resp_ms), f1(s.get("fps", 0.0)), f1(s.get("avg", 0.0)), f1(s.get("p95", 0.0)), f1(s.get("p99", 0.0)), f1(s.get("max", 0.0)), int(s.get("stutter", 0)), int(s.get("over250", 0))])
 		L.append("  física média %s ms (scripts %s + motor %s) · lógica %s · pós %s · render %s · corpos ativos máx %d (fim %d) · pares máx %d (fim %d)" % [f1(s.get("phys", 0.0)), f1(s.get("phys_sc", 0.0)), f1(s.get("phys_eng", 0.0)), f1(s.get("proc", 0.0)), f1(s.get("post", 0.0)), f1(s.get("rend", 0.0)), r.amax, r.a_end, r.pmax, r.p_end])
 		for q in r.long:
 			L.append("  +%s s: %s ms · entrada %s · física %s (scripts %s + motor %s, %d passos) · lógica %s · pós %s · render %s · ativos %d · pares %d · nós %d" % [f1(q.t), f1(q.ft), f1(q.pre), f1(q.phys), f1(q.psc), f1(q.phys - q.psc), int(q.steps), f1(q.proc), f1(q.post), f1(q.rend), q.act, q.pairs, q.nodes])

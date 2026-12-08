@@ -404,6 +404,9 @@ func loading(on: bool, text := "Carregando...") -> void:
 	if _load and is_instance_valid(_load):
 		_load.queue_free()
 		_load = null
+	# a tela é opaca: enquanto ela está aberta (o mundo sendo refeito em vários quadros) a cidade
+	# não precisa ser desenhada por trás — cada quadro custaria um desenho 3D inteiro à toa
+	get_viewport().disable_3d = on
 	if not on:
 		return
 	var s := get_viewport().get_visible_rect().size
@@ -1077,7 +1080,7 @@ func show_diag_confirm(back: Callable) -> void:
 	_pinfo(box, "2ª etapa (só medição, um recurso por vez, medidor no modo Simples):", Color(0.6, 0.9, 1), 19)
 	_pb(box, "TESTE DE EFEITOS GRÁFICOS / GPU (~11 min)", func(): main.diag.run_gpu(false), why == "", "", Color(1, 0.6, 0.2, 0.8))
 	_pb(box, "TESTE DE EFEITOS GRÁFICOS / GPU LONGO (~25 min)", func(): main.diag.run_gpu(true), why == "", "", Color(1, 0.6, 0.2, 0.8))
-	_pb(box, "TESTE DE RENASCER (morre e renasce 3 vezes, ~1 min)", func(): main.diag.run_respawn(), why == "", "", Color(1, 0.4, 0.4, 0.8))
+	_pb(box, "TESTE DE RENASCER (5 mortes diferentes, ~3 min)", func(): main.diag.run_respawn(), why == "", "", Color(1, 0.4, 0.4, 0.8))
 	_pb(box, "TESTE DE CARREGAMENTO (operações, ~1 min)", func(): main.diag.run_loadbench(), why == "", "", Color(0.3, 1, 0.8, 0.8))
 	_pb(box, "TESTE DE SCRIPTS / CPU (~4 min)", func(): main.diag.run_cpu(false), why == "", "", Color(0.8, 0.4, 1, 0.8))
 	_pb(box, "TESTE DE SCRIPTS / CPU LONGO (~7 min)", func(): main.diag.run_cpu(true), why == "", "", Color(0.8, 0.4, 1, 0.8))

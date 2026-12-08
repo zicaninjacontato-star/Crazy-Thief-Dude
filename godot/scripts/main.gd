@@ -106,6 +106,14 @@ var shark_t := 0.0
 
 var perf: Node            # Lote 41: medidor de desempenho verdadeiro (perfmon.gd)
 var diag: Node            # Lote 41: teste automático de desempenho (diag.gd)
+## renascer/prisão: o reset do mundo é espalhado por vários quadros atrás da tela de carregamento
+## (no celular eram ~2,5 s num quadro só). Fora disso tudo roda síncrono como antes.
+var resetting := false
+var _rstep := false
+func _ry() -> void:
+	if _rstep:
+		await get_tree().process_frame
+
 var diag_hold := false    # durante o teste: sem reposição/acordar pedestres (cenas controladas)
 
 func _ready() -> void:
@@ -7686,6 +7694,7 @@ func _spawn_population(first := true) -> void:
 		var pc = _spawn_car(pos, yaw, palette[k % palette.size()])
 		pc.parked = true
 	_lprof("  pop: carros parados")
+	await _ry()
 	# pedestres
 	# muito baixo: os poucos pedestres nascem perto do jogador
 	var near_loops: Array = []
@@ -7713,8 +7722,10 @@ func _spawn_population(first := true) -> void:
 	for p in peds:
 		p.died.connect(_on_ped_died)
 	_lprof("  pop: pedestres")
-	_spawn_places()
+	await _ry()
+	await _spawn_places()
 	_lprof("  pop: lugares (hospital, festas, racha)")
+	await _ry()
 	if dogs == null:
 		dogs = preload("res://scripts/dogs.gd").new()
 		add_child(dogs)
@@ -7722,8 +7733,10 @@ func _spawn_population(first := true) -> void:
 	if dogs:
 		dogs.spawn(peds, city.walk_loops, 6, 7, 0 if first else randi())
 	_lprof("  pop: cachorros")
-	_spawn_vehicles2()
+	await _ry()
+	await _spawn_vehicles2()
 	_lprof("  pop: veiculos/transito")
+	await _ry()
 	_spawn_bridge_traffic()
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
@@ -7985,6 +7998,7 @@ func _spawn_places() -> void:
 			v.parked = true
 			v.set_meta("amb", true)
 			v._light_bar()          # giroflex + sirene (o jogador liga ao dirigir)
+	await _ry()
 	# trabalhadores: operários/segurança na obra, seguranças na porta das lojas (sorteio próprio: o mapa não muda)
 	var wr := RandomNumberGenerator.new()
 	wr.seed = 913
@@ -8005,6 +8019,7 @@ func _spawn_places() -> void:
 		for k in rl.people.size():
 			_static_ped(rl.people[k][0], rl.people[k][1], [shirts[k % shirts.size()], Color(0.15, 0.17, 0.25), skin[k % 3], hair[k % 3]])
 		_static_ped(rl.giver + Vector3(0, 0, 1.6), PI, [Color(0.05, 0.05, 0.05), Color(0.05, 0.05, 0.05), skin[0], hair[0]])
+	await _ry()
 	_spawn_roof_party()
 	# viela das gangues: 2 gangsters passando serviço
 	for g in city.gang_hq.keys():
@@ -8088,6 +8103,7 @@ func _spawn_vehicles2() -> void:
 	for k in 2:
 		var b = _spawn_car(Vector3(0, 0.9, 0), 0.0, [Color(0.1, 0.45, 0.2), Color(0.7, 0.12, 0.1)][k], false, "bus")
 		traffic_sys.add_agent(b, Vector2i(1, 3) if k == 0 else Vector2i(4, 2), Vector2i(0, 1) if k == 0 else Vector2i(0, -1), true)
+	await _ry()
 	var bcols := [Color(0.1, 0.3, 0.7), Color(0.75, 0.1, 0.1), Color(0.1, 0.5, 0.3)]
 	for i in world2.boat_spots.size():
 		var bs: Array = world2.boat_spots[i]
@@ -8108,6 +8124,7 @@ func _spawn_vehicles2() -> void:
 		mc.set_meta("military", true)
 		mc.parked = true
 		mc.unlocked = true
+	await _ry()
 	# jet-ski no píer e embarcações com piloto dando a volta na ilha (dá para roubar)
 	var js = world2.boat_spots[0]
 	_spawn_arcade("jetski", js[0] + Vector3(0, 0, -11.0), js[1], Color(0.9, 0.85, 0.1))
@@ -8157,6 +8174,7 @@ func _spawn_vehicles2() -> void:
 	for sc in city.station_cars:
 		var pc = _spawn_car(sc[0], sc[1], Color.WHITE, true)
 		pc.parked = true
+	await _ry()
 	# banhistas nadando no mar, perto da praia
 	for k in 7:
 		var sx: float = world2.SHORE_X + rng.randf_range(10.0, 48.0)
@@ -8201,6 +8219,7 @@ func _spawn_vehicles2() -> void:
 		cp.global_position = loopw[0] + Vector3(0, 0.1, 0)
 		cp.patrol = loopw
 		police.patrol_cops.append(cp)
+	await _ry()
 	_spawn_clerks()
 	_spawn_fishers()
 	gangs.populate()
@@ -8221,11 +8240,13 @@ func race_reset_world(pos: Vector3) -> void:
 	if player.vehicle != null:
 		eject_player(Vector3.ZERO)
 	combat.reset_player_state(pos + Vector3(0, 0.3, 3.0))
-	reset_world()
+	await reset_world(true)
 	await get_tree().process_frame
 	ui.loading(false)
 
-func reset_world() -> void:
+func reset_world(step := false) -> void:
+	_rstep = step
+	resetting = true
 	_lt = Time.get_ticks_msec()
 	vehanim.cancel()
 	combat.release_hostage()
@@ -8280,14 +8301,19 @@ func reset_world() -> void:
 	cop_kills = 0
 	breath = 100.0
 	_lprof("reset: limpeza")
-	_spawn_population(false)
+	await _ry()
+	await _spawn_population(false)
 	_lprof("reset: populacao")
 	if airport and airport.main:
 		airport.reset()          # cerca de pé, portão fechado, seguranças novos
+	await _ry()
 	if islets and islets.main:
 		islets.spawn_animals()
 	if armybase and armybase.main:
 		armybase.spawn_soldiers()
+	_lprof("reset: aeroporto/ilhotas/base")
+	_rstep = false
+	resetting = false
 
 ## manutenção (a cada 2 s): tira referências mortas, apaga o fogo e depois a carcaça dos veículos
 ## destruídos (longe e fora da tela) e repõe trânsito e pedestres que sumiram, sempre fora da vista
@@ -8362,7 +8388,7 @@ func _sleep_tick(dt: float) -> void:
 			q.visible = true
 
 func _upkeep(dt: float) -> void:
-	if diag_hold:
+	if diag_hold or resetting:
 		return
 	_sleep_tick(dt)
 	_upkeep_t -= dt
