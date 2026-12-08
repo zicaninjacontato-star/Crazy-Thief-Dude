@@ -15,6 +15,7 @@ var cpu_res: Array = []        # por cena
 var cal_us := 0.0
 var test_kind := ""
 var _sv := {}                  # estado guardado pelo _begin
+var bench: Array = []          # teste de carregamento: [nome, total ms, itens, ms nos 3 quadros seguintes]
 
 func _ready() -> void:
 	super._ready()
@@ -359,6 +360,8 @@ func build_report2() -> String:
 		L.append_array(_gpu_lines())
 	if not cpu_res.is_empty():
 		L.append_array(_cpu_lines())
+	if not bench.is_empty():
+		L.append_array(_bench_lines())
 	L.append_array(loading_lines(_tl_n))
 	L.append("")
 	L.append("Arquivo .csv com todos os quadros de todas as janelas: colunas " + csv_rows[0])
@@ -493,5 +496,204 @@ func _cpu_lines() -> PackedStringArray:
 	L.append("script: parado · dirigindo · perseguição")
 	for t in top.slice(0, 20):
 		L.append("  %s: %s · %s · %s" % [t[0], f1(t[1]), f1(t[2]), f1(t[3])])
+	L.append("")
+	return L
+
+
+# ------------------------------------------------------------------ teste de carregamento (operações)
+## cronometra no aparelho cada tipo de operação que a montagem do mundo faz; o que custa muito aqui
+## e pouco no PC explica por que a abertura e o renascer levam ~120 s no celular
+func run_loadbench() -> void:
+	if running:
+		return
+	_begin("operações de carregamento", false)
+	bench.clear()
+	_place(SPOT, SPOT_YAW, SPOT_PITCH)
+	await _wait(2.0)
+	var cam: Camera3D = main.cam
+	var base: Vector3 = cam.global_position + (-cam.global_transform.basis.z) * 7.0
+	var holder := Node3D.new()
+	main.add_child(holder)
+	# A) GDScript puro (referência de velocidade do processador)
+	var t0 := Time.get_ticks_usec()
+	var acc := 0.0
+	for i in 200000:
+		acc += sin(i * 0.001) * 0.5 + float(i % 7)
+	bench.append(["GDScript puro (200 mil voltas de conta)", (Time.get_ticks_usec() - t0) / 1000.0, 1, -1.0])
+	# B) malhas criadas (envio para a GPU), fora da cena
+	var arr := _grid_arrays(2400)
+	t0 = Time.get_ticks_usec()
+	var keep: Array = []
+	for i in 60:
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		keep.append(am)
+	bench.append(["ArrayMesh nova com 2.400 vértices (fora da cena)", (Time.get_ticks_usec() - t0) / 1000.0, 60, -1.0])
+	await _bench_frames("ArrayMesh nova", 0)
+	# C) instâncias com malha e material compartilhados, na frente da câmera
+	var bm := BoxMesh.new()
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = Color(0.7, 0.6, 0.5)
+	t0 = Time.get_ticks_usec()
+	for i in 150:
+		var mi := MeshInstance3D.new()
+		mi.mesh = bm
+		mi.material_override = sm
+		holder.add_child(mi)
+		mi.global_position = base + Vector3((i % 15) * 0.4 - 3.0, (i / 15) * 0.4, 0)
+	bench.append(["MeshInstance3D (malha e material iguais) na tela", (Time.get_ticks_usec() - t0) / 1000.0, 150, await _after_frames()])
+	# D) material novo com o mesmo shader (só a cor muda)
+	t0 = Time.get_ticks_usec()
+	for i in 80:
+		var mi := MeshInstance3D.new()
+		mi.mesh = bm
+		var m2 := StandardMaterial3D.new()
+		m2.albedo_color = Color(randf(), randf(), randf())
+		mi.material_override = m2
+		holder.add_child(mi)
+		mi.global_position = base + Vector3((i % 10) * 0.5 - 2.5, 4.5 + (i / 10) * 0.5, 0)
+	bench.append(["Material novo, mesmo tipo (só muda a cor) na tela", (Time.get_ticks_usec() - t0) / 1000.0, 80, await _after_frames()])
+	# E) material com combinação nova de recursos (shader novo a compilar)
+	var combos := [["rim", "clearcoat"], ["anisotropy"], ["subsurf"], ["refraction"], ["detail", "rim"], ["backlight"], ["heightmap"], ["clearcoat", "backlight"]]
+	var tex := ImageTexture.create_from_image(Image.create(8, 8, false, Image.FORMAT_RGBA8))
+	var ec := 0
+	for cb in combos:
+		var m3 := StandardMaterial3D.new()
+		m3.albedo_color = Color(0.3, 0.5, 0.8)
+		for f in cb:
+			match f:
+				"rim": m3.rim_enabled = true
+				"clearcoat": m3.clearcoat_enabled = true
+				"anisotropy": m3.anisotropy_enabled = true
+				"subsurf": m3.subsurf_scatter_enabled = true
+				"refraction": m3.refraction_enabled = true
+				"detail":
+					m3.detail_enabled = true
+					m3.detail_albedo = tex
+				"backlight": m3.backlight_enabled = true
+				"heightmap":
+					m3.heightmap_enabled = true
+					m3.heightmap_texture = tex
+		t0 = Time.get_ticks_usec()
+		var mi := MeshInstance3D.new()
+		mi.mesh = bm
+		mi.material_override = m3
+		holder.add_child(mi)
+		mi.global_position = base + Vector3(ec * 0.6 - 2.4, -1.0, 0)
+		var c_ms := (Time.get_ticks_usec() - t0) / 1000.0
+		bench.append(["Material com recursos novos (%s): criar" % "+".join(cb), c_ms, 1, await _after_frames()])
+		ec += 1
+	# F) corpo estático com caixa (colisão simples)
+	t0 = Time.get_ticks_usec()
+	for i in 150:
+		var sb := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = Vector3(1, 1, 1)
+		cs.shape = bx
+		sb.add_child(cs)
+		holder.add_child(sb)
+		sb.global_position = Vector3(5000 + i * 2.0, 0, 5000)
+	bench.append(["StaticBody3D + caixa de colisão", (Time.get_ticks_usec() - t0) / 1000.0, 150, -1.0])
+	# G) 300 formas a mais num corpo que já tem 300 (como o corpo da cidade)
+	var big := StaticBody3D.new()
+	holder.add_child(big)
+	big.global_position = Vector3(6000, 0, 6000)
+	for i in 300:
+		var cs2 := CollisionShape3D.new()
+		var b2 := BoxShape3D.new()
+		cs2.shape = b2
+		cs2.position = Vector3(i * 2.0, 0, 0)
+		big.add_child(cs2)
+	t0 = Time.get_ticks_usec()
+	for i in 300:
+		var cs3 := CollisionShape3D.new()
+		var b3 := BoxShape3D.new()
+		cs3.shape = b3
+		cs3.position = Vector3(i * 2.0, 0, 4.0)
+		big.add_child(cs3)
+	bench.append(["Forma de colisão a mais num corpo grande (300→600)", (Time.get_ticks_usec() - t0) / 1000.0, 300, -1.0])
+	# H) colisão por malha (trimesh) de 2.400 vértices
+	t0 = Time.get_ticks_usec()
+	for i in 10:
+		var am2: ArrayMesh = keep[i]
+		var sh := am2.create_trimesh_shape()
+		var sb2 := StaticBody3D.new()
+		var cs4 := CollisionShape3D.new()
+		cs4.shape = sh
+		sb2.add_child(cs4)
+		holder.add_child(sb2)
+		sb2.global_position = Vector3(7000 + i * 50.0, 0, 7000)
+	bench.append(["Colisão de malha (trimesh, 800 triângulos)", (Time.get_ticks_usec() - t0) / 1000.0, 10, -1.0])
+	# I) SurfaceTool (como as fachadas/caixas da cidade são montadas)
+	t0 = Time.get_ticks_usec()
+	for i in 40:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for k in 200:
+			st.set_color(Color(0.5, 0.5, 0.5))
+			st.set_normal(Vector3.UP)
+			st.add_vertex(Vector3(k, 0, 0))
+			st.add_vertex(Vector3(k, 0, 1))
+			st.add_vertex(Vector3(k + 1, 0, 0))
+		keep.append(st.commit())
+	bench.append(["SurfaceTool: 600 vértices + commit", (Time.get_ticks_usec() - t0) / 1000.0, 40, -1.0])
+	# J) carros e pedestres do jogo (longe, fora da tela), depois apagados
+	t0 = Time.get_ticks_usec()
+	var tmp_cars: Array = []
+	for i in 6:
+		tmp_cars.append(main._spawn_car(Vector3(4000 + i * 12.0, 30.0, 4000), 0.0, Color(0.5, 0.5, 0.5), false, "sedan"))
+	bench.append(["Carro do jogo (sedã) criado", (Time.get_ticks_usec() - t0) / 1000.0, 6, await _after_frames()])
+	for c in tmp_cars:
+		if is_instance_valid(c):
+			main.cars.erase(c)
+			c.queue_free()
+	t0 = Time.get_ticks_usec()
+	var tmp_peds: Array = []
+	for i in 6:
+		var p = load("res://scripts/ped.gd").new()
+		main.add_child(p)
+		p.setup(main.city.walk_loops[0], 0, main.rng)
+		p.position = Vector3(4100 + i * 3.0, 0.3, 4100)
+		tmp_peds.append(p)
+	bench.append(["Pedestre do jogo criado", (Time.get_ticks_usec() - t0) / 1000.0, 6, await _after_frames()])
+	for p in tmp_peds:
+		if is_instance_valid(p):
+			p.queue_free()
+	holder.queue_free()
+	keep.clear()
+	await _wait(1.0)
+	_finish()
+
+func _grid_arrays(nv: int) -> Array:
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	var vs := PackedVector3Array()
+	var ns := PackedVector3Array()
+	for i in nv:
+		vs.append(Vector3(i % 40, (i / 40) % 3, i / 120))
+		ns.append(Vector3.UP)
+	a[Mesh.ARRAY_VERTEX] = vs
+	a[Mesh.ARRAY_NORMAL] = ns
+	return a
+
+## duração (ms) dos 3 quadros seguintes: pega o custo que só aparece ao desenhar (ex.: compilar shader)
+func _after_frames() -> float:
+	var t := Time.get_ticks_usec()
+	for i in 3:
+		await get_tree().process_frame
+	return (Time.get_ticks_usec() - t) / 1000.0
+
+func _bench_frames(_n: String, _x: int) -> void:
+	await get_tree().process_frame
+
+func _bench_lines() -> PackedStringArray:
+	var L := PackedStringArray()
+	L.append("== OPERAÇÕES DE CARREGAMENTO (cronometradas neste aparelho) ==")
+	L.append("Cada linha: tempo total · por item · e quanto duraram os 3 quadros desenhados logo depois (custo que só aparece ao desenhar).")
+	L.append("Para comparar, no PC de teste: GDScript puro 10 ms · carro 2,1 ms · pedestre 2,1 ms · trimesh 1,2 ms · SurfaceTool 0,11 ms por item.")
+	for b in bench:
+		var per: float = b[1] / maxf(1.0, float(b[2]))
+		L.append("  %s: %s ms no total · %s ms por item%s" % [b[0], f1(b[1]), ("%.2f" % per).replace(".", ","), (" · 3 quadros depois: %s ms" % f1(b[3])) if b[3] >= 0.0 else ""])
 	L.append("")
 	return L

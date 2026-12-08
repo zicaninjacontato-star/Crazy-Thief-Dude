@@ -39,28 +39,51 @@ func _ready() -> void:
 	if not manual:
 		build()
 
+var _lp_t := 0
+var _lp_on := OS.get_environment("LOADPROF") != ""
+func _lpm(n: String) -> void:
+	var pm = get_parent().get("perf") if get_parent() else null
+	if pm:
+		pm.mark("cidade: " + n)
+	if not _lp_on:
+		return
+	var now := Time.get_ticks_usec()
+	if _lp_t > 0:
+		print("CLP ", n, " ", (now - _lp_t) / 1000, " ms")
+	_lp_t = now
+
 func build(step: Callable = Callable()) -> void:
 	_party_rng.seed = 99
 	rng.seed = 2026
 	body = StaticBody3D.new()
 	body.name = "Colisao"
 	add_child(body)
+	_lpm("start")
 	_ground()
+	_lpm("ground")
 	for i in N:
 		for j in N:
 			_block(_center(i), _center(j))
 		if step.is_valid():
 			await step.call(0.05 + 0.45 * float(i + 1) / N, "Construindo a cidade")
+	_lpm("blocks")
 	_markings()
+	_lpm("markings")
 	_props()
+	_lpm("props")
 	_landmarks()
+	_lpm("landmarks")
 	_bus_line()
 	_race_lot()
+	_lpm("bus+race")
 	if step.is_valid():
 		await step.call(0.55, "Bairros, morros e ponte")
 	_districts()
+	_lpm("districts(rest)")
 	_rail()
+	_lpm("rail")
 	_roads_flush()
+	_lpm("roads_flush")
 	if step.is_valid():
 		await step.call(0.62, "Juntando a cidade")
 	_flush()
@@ -3154,9 +3177,12 @@ func _districts() -> void:
 			x0 = x1
 	# morros com estrada de terra até o mirante (noroeste)
 	hills = [[Vector2(-165, 385), 62.0, 24.0], [Vector2(-80, 418), 34.0, 11.0], [Vector2(-215, 330), 26.0, 8.0]]
+	_lpm("d:north")
 	for hl in hills:
 		_hill_mesh(hl[0], hl[1])
+	_lpm("d:hills")
 	_serra()
+	_lpm("d:serra")
 	# ---- SUL: rua sob o viaduto, viaduto com rampas, obra, galpões, casas
 	# (Lote 35) as duas ruas do sul vão de x −160 até a rua da ponte (x 210): sem pontas soltas
 	_road(Vector3(-160, 0, -330), Vector3(210, 0, -330), 12.0)
@@ -3165,10 +3191,13 @@ func _districts() -> void:
 	_road(Vector3(-160, 0, -400), Vector3(210, 0, -400), 11.0)      # chega até a ponte (acesso pelos dois lados)
 	_road(Vector3(-160, 0, -330), Vector3(-160, 0, -400), 11.0)
 	_expressway()
+	_lpm("d:expressway")
 	_tunnel()
+	_lpm("d:tunnel")
 	_construction(40.0, -282.0, 42.0)
 	_gang_hq(-90.0, -282.0, 42.0, "g", 0.0)
 	_warehouses(150.0, -282.0, 42.0)
+	_lpm("d:constr+gang+wh")
 	var xx2 := -190.0
 	while xx2 < 160.0:
 		if absf(xx2 + 160.0) > 13.0 and xx2 > -170.0:
@@ -3180,13 +3209,18 @@ func _districts() -> void:
 				_house(Transform3D(Basis(Vector3.UP, PI if sg > 0.0 else 0.0), lc2), 20.0, rng.randf() < 0.2)
 		xx2 += 24.0
 	# ---- PONTE para a ilha (Lote 34: ponte velha de vila, sem o concreto branco)
+	_lpm("d:south_houses")
 	_bridge(Vector3(210, 0, -414), Vector3(210, 0, -516), 3.2, true)
+	_lpm("d:bridge")
 	# ---- ILHA: VILA DO FAROL (village.gd). (Lote 35: sem as 3 casas brancas; a casa de praia foi
 	# para a areia, ao lado do quiosque de praia)
 	_beach_house(Transform3D(Basis(Vector3.UP, PI * 0.5), W2.BEACH_HOUSE))
+	_lpm("d:beach_house")
 	village = VILLAGE.new().build(self)
+	_lpm("d:village")
 	# ---- CENTRO DE LAZER (Lote 35): boliche, campinho de pênalti e fliperama do posto (sem sorteio)
 	leisure = LEISURE.new().build(self)
+	_lpm("d:leisure")
 
 ## SERRA (noroeste): trilhas (faixa de terra pintada sobre o relevo, sem caixas), um riacho que nasce
 ## num laguinho e desce até o mar ao norte (a leste da base do exército), com margens de terra e água
