@@ -184,7 +184,7 @@ func run(long_mode: bool) -> void:
 		scene_secs = float(OS.get_environment("DIAGSECS"))
 		settle_secs = 2.0
 	results.clear()
-	csv_rows = PackedStringArray(["cena,quadro_ms,entrada_ms,fisica_ms,fisica_scripts_ms,passos,logica_ms,pos_ms,render_thread_ms,render_cpu_godot_ms,gpu_godot_ms,draw_calls,objetos"])
+	csv_rows = PackedStringArray(["cena,quadro_ms,entrada_ms,fisica_ms,fisica_scripts_ms,passos,logica_ms,pos_ms,render_thread_ms,render_cpu_godot_ms,gpu_godot_ms,draw_calls,objetos,preparo_render_ms"])
 	_t0 = Time.get_ticks_msec()
 	_tl_n = main.perf.timeline.size()
 	main.perf.mark("início do teste de desempenho")
@@ -487,7 +487,7 @@ func _csv(id: String, cols: Array) -> void:
 		var row := PackedStringArray([id])
 		for i in main.perf.NF:
 			var v: float = cols[i][k]
-			row.append(("%.0f" % v) if i >= 10 or i == 4 else ("%.3f" % v))
+			row.append(("%.0f" % v) if i == 4 or i == 10 or i == 11 else ("%.3f" % v))
 		csv_rows.append(",".join(row))
 
 func _res(id: String) -> Dictionary:
@@ -609,21 +609,37 @@ func build_report() -> String:
 			L.append("  dentro do render: CPU do render %s ms · espera driver/vsync %s%s" % [f1(st.rcpu), _wait_txt(st.get("wait", 0.0)), (" · GPU %s ms" % f1(st.gpu)) if int(st.get("gpu_pos", 0)) > 0 else " · GPU não medida"])
 		L.append("  dentro da física: scripts %s ms · motor de física %s ms · %s passos por quadro" % [f1(st.phys_sc), f1(st.phys_eng), f1(st.steps)])
 	L.append("")
-	L.append("== ABERTURA DO JOGO (FPS real a cada segundo desde que o app abriu, contado pelo relógio) ==")
-	var tl: PackedFloat32Array = main.perf.timeline
-	var ev: Array = main.perf.events
-	var line2 := PackedStringArray()
-	var low := 0
-	for k in mini(_tl_n, 900):
-		line2.append(str(int(tl[k])))
-		if tl[k] < 10.0:
-			low += 1
-	L.append("Eventos: " + " · ".join(ev.map(func(e): return "%s s %s" % [f1(e[0]), e[1]])))
-	L.append("Segundos com menos de 10 FPS (até o teste): %d" % low)
-	L.append("FPS por segundo (do app abrir até o teste começar, %d s): " % _tl_n + " ".join(line2))
+	L.append_array(loading_lines(_tl_n))
 	L.append("")
 	L.append("Arquivo com todos os quadros (.csv): colunas " + csv_rows[0])
 	return "\n".join(L)
+
+## abertura do jogo: etapas (com quanto cada uma levou), segundos sem nenhum quadro e quadros longos
+func loading_lines(n_sec: int) -> PackedStringArray:
+	var L := PackedStringArray()
+	L.append("== ABERTURA DO JOGO (relógio real; cada número = quadros terminados naquele segundo) ==")
+	var ev: Array = main.perf.events
+	L.append("(\"pronto: X\" = a etapa X terminou; o número entre parênteses é quanto tempo passou desde o evento anterior = duração da etapa)")
+	for i in ev.size():
+		var prv: float = ev[i - 1][0] if i > 0 else 0.0
+		L.append("  %s s · %s  (+%s s)" % [f1(ev[i][0]), ev[i][1], f1(ev[i][0] - prv)])
+	var tl: PackedFloat32Array = main.perf.timeline
+	var n := mini(n_sec, tl.size())
+	var zero := 0
+	var low := 0
+	var line := PackedStringArray()
+	for k in mini(n, 900):
+		line.append(str(int(tl[k])))
+		if tl[k] < 0.5:
+			zero += 1
+		elif tl[k] < 10.0:
+			low += 1
+	L.append("Segundos sem NENHUM quadro: %d · segundos com 1–9 quadros: %d · total medido: %d s" % [zero, low, n])
+	var lf: Array = main.perf.long_frames
+	if not lf.is_empty():
+		L.append("Quadros acima de 1 s (início → duração): " + " · ".join(lf.slice(0, 30).map(func(e): return "%s s → %s s" % [f1(e[0]), f1(e[1])])))
+	L.append("Quadros por segundo, do app abrir até o teste: " + " ".join(line))
+	return L
 
 func _save() -> void:
 	saved_paths.clear()

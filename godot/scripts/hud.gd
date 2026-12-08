@@ -23,6 +23,7 @@ var mm_alpha := 1.0         # minimapa
 var txt_alpha := 1.0        # textos (dinheiro, vida, missão, avisos)
 var mm_group: TextureRect      # minimapa pronto (textura do SubViewport mm_vp)
 var mm_vp: SubViewport
+var mm_off := false              # só o teste de desempenho liga (mede o custo do minimapa)
 func _apply_alpha() -> void:
 	var lo := 0.3 if edit_mode else 0.0
 	root.self_modulate.a = 1.0 if map_full else maxf(lo, hud_alpha)
@@ -991,7 +992,7 @@ func _process(_dt: float) -> void:
 	_apply_alpha()
 	rating_t = maxf(0.0, rating_t - _dt)
 	_mm_t -= _dt
-	if _mm_t <= 0.0 and mm_ctrl:
+	if _mm_t <= 0.0 and mm_ctrl and not mm_off:
 		_mm_t = 0.05
 		_mm_refresh()
 	var s := root.get_viewport_rect().size

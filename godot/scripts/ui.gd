@@ -1074,6 +1074,11 @@ func show_diag_confirm(back: Callable) -> void:
 		_pinfo(box, why, Color(1, 0.4, 0.4), 22)
 	_pb(box, "INICIAR TESTE NORMAL (~5 min)", func(): main.diag.run(false), why == "", "", Color(0.3, 1, 0.4, 0.8))
 	_pb(box, "INICIAR TESTE LONGO (~10 min, pega oscilação e aquecimento)", func(): main.diag.run(true), why == "", "", Color(0.3, 0.8, 1, 0.8))
+	_pinfo(box, "2ª etapa (só medição, um recurso por vez, medidor no modo Simples):", Color(0.6, 0.9, 1), 19)
+	_pb(box, "TESTE DE EFEITOS GRÁFICOS / GPU (~11 min)", func(): main.diag.run_gpu(false), why == "", "", Color(1, 0.6, 0.2, 0.8))
+	_pb(box, "TESTE DE EFEITOS GRÁFICOS / GPU LONGO (~25 min)", func(): main.diag.run_gpu(true), why == "", "", Color(1, 0.6, 0.2, 0.8))
+	_pb(box, "TESTE DE SCRIPTS / CPU (~4 min)", func(): main.diag.run_cpu(false), why == "", "", Color(0.8, 0.4, 1, 0.8))
+	_pb(box, "TESTE DE SCRIPTS / CPU LONGO (~7 min)", func(): main.diag.run_cpu(true), why == "", "", Color(0.8, 0.4, 1, 0.8))
 	if FileAccess.file_exists("user://diagnostico/ultimo.txt"):
 		_pb(box, "VER ÚLTIMO RELATÓRIO", func(): show_diag_report(FileAccess.get_file_as_string("user://diagnostico/ultimo.txt"), [], false, func(): show_diag_confirm(back)))
 	_pb(box, "VOLTAR", func(): show_settings(back), true, "exit", Color(0.95, 0.2, 0.2))

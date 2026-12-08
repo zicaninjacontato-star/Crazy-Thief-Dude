@@ -119,7 +119,7 @@ func _ready() -> void:
 		perf.mode = 1
 	add_child(perf)
 	perf.mark("abertura do jogo")
-	diag = load("res://scripts/diag.gd").new()
+	diag = load("res://scripts/diag2.gd").new()
 	diag.main = self
 	add_child(diag)
 	FX.prewarm()          # texturas de sangue numa thread enquanto a cidade monta
@@ -278,6 +278,7 @@ func _ready() -> void:
 	ui.main = self
 	add_child(ui)
 	ui.apply_now()
+	perf.mark("esperando sons gerados em segundo plano")
 	while not audio.collect():
 		await get_tree().process_frame
 	if FX._splats.is_empty():
@@ -687,6 +688,8 @@ func _horror_tick(dt: float) -> void:
 var _lt := 0
 ## tempo gasto desde a última marca (só nos testes com LOADPROF=1)
 func _lprof(what: String) -> void:
+	if perf:
+		perf.mark("pronto: " + what.strip_edges())
 	if OS.get_environment("LOADPROF") == "":
 		return
 	var now := Time.get_ticks_msec()
@@ -696,6 +699,8 @@ func _lprof(what: String) -> void:
 
 ## passo do carregamento: atualiza a barra e deixa a tela desenhar (2 quadros)
 func _lstep(p: float, what: String) -> void:
+	if perf:
+		perf.mark("carregando: " + what)
 	if title:
 		title.progress(p, what)
 	await get_tree().process_frame
@@ -3844,6 +3849,10 @@ func _test9(v: String) -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 	if v == "diag" and frames == 30:
 		diag.run(OS.get_environment("DIAGLONG") != "")
+	if v == "diaggpu" and frames == 30:
+		diag.run_gpu(OS.get_environment("DIAGLONG") != "")
+	if v == "diagcpu" and frames == 30:
+		diag.run_cpu(OS.get_environment("DIAGLONG") != "")
 	if v == "prof2":
 		# perfil de CPU dirigindo: a cada 120 quadros desliga mais um sistema (rodar com --headless --fixed-fps 40)
 		if frames == 4:

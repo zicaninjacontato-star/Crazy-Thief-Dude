@@ -44,7 +44,8 @@ const F_RCPU := 8     # CPU do render medida pelo Godot (preparo + viewport)   (
 const F_GPU := 9      # GPU medida pelo Godot (consultas de tempo)              (modo 2)
 const F_DC := 10      # draw calls                                              (modo 2)
 const F_OBJ := 11     # objetos desenhados                                      (modo 2)
-const NF := 12
+const F_SETUP := 12   # preparo do render na CPU (culling etc.), medido pelo Godot SEM custo extra (todos os modos)
+const NF := 13
 var _ring: Array = []          # NF × PackedFloat32Array(RING)
 var _head := 0
 var _count := 0
@@ -54,10 +55,12 @@ var recording := false
 var rec: Array = []            # NF × PackedFloat32Array
 
 # ---- linha do tempo da sessão: FPS real por segundo desde a abertura (funciona com o medidor desligado)
-var timeline := PackedFloat32Array()     # FPS real a cada segundo (quadros ÷ tempo do relógio)
+var timeline := PackedFloat32Array()     # quadros terminados em cada segundo de relógio desde a abertura (0 = nenhum quadro)
+var long_frames: Array = []              # [segundo, duração em s] dos quadros acima de 1 s
 var events: Array = []                   # [segundo, texto]
-var _tl_last := 0
-var _tl_frames := 0
+var _tl_sec := 0
+var _tl_cnt := 0
+var _tl_prev := 0
 var _t_boot := 0
 
 # ---- contador na tela
@@ -128,17 +131,22 @@ func _physics_process(_dt: float) -> void:
 	_steps += 1
 
 func _process(dt: float) -> void:
-	# linha do tempo (sempre, custo desprezível: 1 leitura por segundo)
-	# (relógio real: o delta do jogo é limitado e "esticaria" os segundos quando o FPS cai)
+	# linha do tempo (sempre, custo desprezível): cada quadro conta no segundo de relógio em que terminou;
+	# segundos sem nenhum quadro (carregamento travado) entram como 0. Não usa o delta do jogo (é limitado).
 	var tn := Time.get_ticks_usec()
-	_tl_frames += 1
-	if _tl_last == 0:
-		_tl_last = tn
-	elif tn - _tl_last >= 1000000:
+	var sec := int((tn - _t_boot) / 1000000)
+	if sec > _tl_sec:
 		if timeline.size() < 7200:
-			timeline.append(_tl_frames * 1e6 / float(tn - _tl_last))
-		_tl_frames = 0
-		_tl_last = tn
+			timeline.append(_tl_cnt)
+		for k in range(_tl_sec + 1, sec):
+			if timeline.size() < 7200:
+				timeline.append(0)
+		_tl_sec = sec
+		_tl_cnt = 0
+	_tl_cnt += 1
+	if _tl_prev > 0 and tn - _tl_prev > 1000000 and long_frames.size() < 60:
+		long_frames.append([(_tl_prev - _t_boot) / 1e6, (tn - _tl_prev) / 1e6])
+	_tl_prev = tn
 	if mode == 0 and not recording:
 		return
 	_t_proc0 = Time.get_ticks_usec()
@@ -172,6 +180,7 @@ func _on_post_draw() -> void:
 		row[F_PROC] = (_t_proc1 - _t_proc0) / 1000.0
 		row[F_POST] = (_t_r0 - _t_proc1) / 1000.0
 		row[F_REND] = (now - _t_r0) / 1000.0
+		row[F_SETUP] = RenderingServer.get_frame_setup_time_cpu()
 		if _measuring_rs:
 			row[F_RCPU] = RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu()
 			var g := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
@@ -251,7 +260,7 @@ static func summarize(cols: Array) -> Dictionary:
 	for v in ft:
 		var_ += (v - r.avg) * (v - r.avg)
 	r.sd = sqrt(var_ / n)
-	for k in [[F_PRE, "pre"], [F_PHYS, "phys"], [F_PHSC, "phys_sc"], [F_STEPS, "steps"], [F_PROC, "proc"], [F_POST, "post"], [F_REND, "rend"]]:
+	for k in [[F_PRE, "pre"], [F_PHYS, "phys"], [F_PHSC, "phys_sc"], [F_STEPS, "steps"], [F_PROC, "proc"], [F_POST, "post"], [F_REND, "rend"], [F_SETUP, "setup"]]:
 		var a: PackedFloat32Array = cols[k[0]]
 		var t2 := 0.0
 		for v in a:

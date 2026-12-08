@@ -1,0 +1,497 @@
+extends "res://scripts/diag.gd"
+## Lote 41b — 2ª etapa do diagnóstico (só medição; nada do jogo muda de forma permanente).
+##  • TESTE DE EFEITOS (GPU): no mesmo lugar, com tudo ligado, desliga UM recurso por vez e compara
+##    com a base medida logo antes e logo depois (sequência B, F1, B, F2, …, B repetida em rodadas).
+##    Tudo no modo Simples (só relógio). No fim, uma janela curta no modo Completo por configuração
+##    lê o tempo de GPU (essa janela tem a interferência do medidor e é mostrada à parte).
+##  • TESTE DE SCRIPTS (CPU): 3 cenas; em cada uma, janelas alternadas sem perfil / com perfil
+##    (cpuprof.gd). As janelas sem perfil dão as fases sem interferência; a diferença entre elas dá o
+##    custo do perfil; uma janela no modo Completo separa a CPU do render da espera pela GPU.
+
+var prof: Node
+var gpu_res: Array = []        # por recurso: {id, name, deltas, base, var, full_base, full_var, ...}
+var gpu_base_full := {}
+var cpu_res: Array = []        # por cena
+var cal_us := 0.0
+var test_kind := ""
+var _sv := {}                  # estado guardado pelo _begin
+
+func _ready() -> void:
+	super._ready()
+	prof = load("res://scripts/cpuprof.gd").new()
+	prof.main = main
+	add_child(prof)
+
+# ------------------------------------------------------------------ início / fim comuns
+func _begin(kind: String, long_mode: bool) -> void:
+	running = true
+	cancel = false
+	long = long_mode
+	test_kind = kind
+	results.clear()
+	gpu_res.clear()
+	cpu_res.clear()
+	gpu_base_full = {}
+	csv_rows = PackedStringArray(["janela,quadro_ms,entrada_ms,fisica_ms,fisica_scripts_ms,passos,logica_ms,pos_ms,render_thread_ms,render_cpu_godot_ms,gpu_godot_ms,draw_calls,objetos,preparo_render_ms"])
+	_t0 = Time.get_ticks_msec()
+	_tl_n = main.perf.timeline.size()
+	main.perf.mark("início do teste: " + kind)
+	var ui = main.ui
+	ui.save_game()
+	ui._close()
+	get_tree().paused = false
+	Engine.time_scale = 1.0
+	_sv = {"god": main.god, "pm": main.perf.mode, "sh": main.sun.shadow_enabled if main.sun else false, "sc": get_viewport().scaling_3d_scale}
+	main.diag_hold = true
+	main.god = true
+	main.hud.input_block = true
+	main.wanted = 0
+	main.heat = 0.0
+	if main.police and main.police.has_method("clear"):
+		main.police.clear()
+	if main.weather:
+		main.weather.set_mode(1)
+	main.tod = 12.0
+	_make_ui()
+	main.perf.hide_overlay(true)
+	main.perf.set_mode(1)                 # Simples durante todo o teste (pedido: menos interferência)
+	header = _header()
+	prof.exclude = [main.perf, self, prof] + main.perf.get_children()
+
+func _finish() -> void:
+	_walk = false
+	main.hud.joy = Vector2.ZERO
+	if prof.on:
+		prof.stop()
+	if main.sun:
+		main.sun.shadow_enabled = _sv.sh
+	get_viewport().scaling_3d_scale = _sv.sc
+	_end_drive()
+	_restore_all()
+	main.god = _sv.god
+	main.perf.set_mode(_sv.pm)
+	report_text = build_report2()
+	_save()
+	running = false
+	main.perf.hide_overlay(false)
+	if _layer:
+		_layer.queue_free()
+		_layer = null
+	main.diag_hold = false
+	main.hud.input_block = false
+	if main.shot != "":
+		print(report_text)
+		print("DIAGFILES ", saved_paths)
+		main.ui.show_diag_report(report_text, saved_paths, true)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(main.shot)
+		get_tree().quit()
+		return
+	main.ui.show_diag_report(report_text, saved_paths, true)
+
+## janela de medição: espera `settle` (troca de estado), grava `secs` e devolve as colunas e o resumo
+func _window(label: String, secs: float, settle: float, full := false) -> Dictionary:
+	var warm := {}
+	if settle > 0.0:
+		main.perf.rec_start(false)
+		await _wait(settle)
+		warm = main.perf.summarize(main.perf.rec_stop())
+	main.perf.rec_start(full)
+	await _wait(secs)
+	var cols: Array = main.perf.rec_stop()
+	_csv(label, cols)
+	return {"cols": cols, "s": main.perf.summarize(cols), "warm": warm}
+
+static func _cat(list: Array) -> Array:
+	var out: Array = []
+	for i in 13:
+		out.append(PackedFloat32Array())
+	for cols in list:
+		for i in 13:
+			out[i].append_array(cols[i])
+	return out
+
+# ------------------------------------------------------------------ recursos gráficos (um por vez)
+var _tri_mats: Array = []
+var _mm_nodes: Array = []
+func _features() -> Array:
+	var env: Environment = main.world_env
+	var sun = main.sun
+	var vp := get_viewport()
+	var hud = main.hud
+	var F: Array = []
+	F.append({"id": "sombras", "name": "Sombras do sol", "ok": sun != null and sun.shadow_enabled,
+		"fn": func(v: bool): sun.shadow_enabled = not v})
+	F.append({"id": "glow", "name": "Glow (brilho)", "ok": env != null and env.glow_enabled,
+		"fn": func(v: bool): env.glow_enabled = not v})
+	F.append({"id": "neblina", "name": "Neblina (e perspectiva aérea)", "ok": env != null and env.fog_enabled,
+		"fn": func(v: bool): env.fog_enabled = not v})
+	var aa0: int = vp.screen_space_aa
+	F.append({"id": "fxaa", "name": "FXAA (antisserrilhado)", "ok": aa0 != Viewport.SCREEN_SPACE_AA_DISABLED,
+		"fn": func(v: bool): vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if v else aa0})
+	F.append({"id": "ajuste", "name": "Ajuste de cor (contraste/saturação)", "ok": env != null and env.adjustment_enabled,
+		"fn": func(v: bool): env.adjustment_enabled = not v})
+	var bg0: int = env.background_mode if env else 0
+	F.append({"id": "ceu", "name": "Céu desenhado (troca por cor lisa; a luz do céu continua)", "ok": env != null and bg0 == Environment.BG_SKY,
+		"fn": func(v: bool):
+			if v:
+				env.background_color = Color(0.62, 0.72, 0.84)
+				env.background_mode = Environment.BG_COLOR
+			else:
+				env.background_mode = bg0})
+	F.append({"id": "iluminacao", "name": "Iluminação dos materiais (modo sem luz; inclui sombras)", "ok": true,
+		"fn": func(v: bool): vp.debug_draw = Viewport.DEBUG_DRAW_UNSHADED if v else Viewport.DEBUG_DRAW_DISABLED})
+	_tri_mats = _triplanar_mats()
+	F.append({"id": "triplanar", "name": "Texturas triplanares (%d materiais: fachadas, chão…)" % _tri_mats.size(), "ok": _tri_mats.size() > 0,
+		"fn": func(v: bool):
+			for m in _tri_mats:
+				if is_instance_valid(m): m.uv1_triplanar = not v})
+	var water = main.world2.get("water") if main.world2 else null
+	F.append({"id": "agua", "name": "Água do mar (malha)", "ok": water != null and is_instance_valid(water) and water.visible,
+		"fn": func(v: bool): water.visible = not v})
+	_mm_nodes = []
+	for n in main.find_children("*", "MultiMeshInstance3D", true, false):
+		if n.visible and n.is_visible_in_tree():
+			_mm_nodes.append(n)
+	F.append({"id": "multimesh", "name": "Árvores, postes e semáforos (%d MultiMesh)" % _mm_nodes.size(), "ok": _mm_nodes.size() > 0,
+		"fn": func(v: bool):
+			for n in _mm_nodes:
+				if is_instance_valid(n): n.visible = not v})
+	F.append({"id": "minimapa", "name": "Minimapa (desenho e atualização)", "ok": hud.mm_group != null,
+		"fn": func(v: bool):
+			hud.mm_off = v
+			hud.mm_group.visible = not v})
+	F.append({"id": "hud", "name": "HUD inteiro (botões, textos e minimapa)", "ok": true,
+		"fn": func(v: bool):
+			hud.visible = not v
+			hud.mm_off = v})
+	var sc0: float = vp.scaling_3d_scale
+	var sc1: float = 0.5 if sc0 > 0.55 else snappedf(sc0 * 0.7, 0.01)
+	F.append({"id": "resolucao", "name": "Resolução 3D %d%% → %d%% (referência)" % [int(round(sc0 * 100)), int(round(sc1 * 100))], "ok": true,
+		"fn": func(v: bool): vp.scaling_3d_scale = sc1 if v else sc0})
+	return F.filter(func(f): return f.ok)
+
+func _triplanar_mats() -> Array:
+	var seen := {}
+	var out: Array = []
+	var add := func(m):
+		if m is BaseMaterial3D and m.uv1_triplanar and not seen.has(m.get_instance_id()):
+			seen[m.get_instance_id()] = true
+			out.append(m)
+	for n in main.find_children("*", "GeometryInstance3D", true, false):
+		if n.material_override:
+			add.call(n.material_override)
+		var mesh: Mesh = null
+		if n is MeshInstance3D:
+			mesh = n.mesh
+			if mesh:
+				for i in mesh.get_surface_count():
+					add.call(n.get_surface_override_material(i))
+		elif n is MultiMeshInstance3D and n.multimesh:
+			mesh = n.multimesh.mesh
+		if mesh:
+			for i in mesh.get_surface_count():
+				add.call(mesh.surface_get_material(i))
+	return out
+
+func run_gpu(long_mode: bool) -> void:
+	if running:
+		return
+	_begin("efeitos gráficos (GPU)", long_mode)
+	var rounds := 3 if long_mode else 2
+	var W := 15.0 if long_mode else 8.0
+	var S := 3.0
+	if OS.get_environment("DIAGSECS") != "":
+		W = float(OS.get_environment("DIAGSECS"))
+		S = 1.5
+		rounds = int(OS.get_environment("DIAGROUNDS")) if OS.get_environment("DIAGROUNDS") != "" else 2
+	_place(SPOT, SPOT_YAW, SPOT_PITCH)
+	var feats := _features()
+	if OS.get_environment("DIAGFEATS") != "":
+		var only := OS.get_environment("DIAGFEATS").split(",")
+		feats = feats.filter(func(f): return only.has(f.id))
+	for f in feats:
+		gpu_res.append({"id": f.id, "name": f.name, "deltas": [], "dphys": [], "dproc": [], "drend": [], "vcols": [], "bcols": [], "warm": 0.0})
+	var base_all: Array = []
+	var total := rounds * (feats.size() * 2 + 1)
+	var k := 0
+	_status_text(1, total, "aquecendo (base)", "preparando")
+	await _wait(5.0)
+	for r in rounds:
+		if cancel: break
+		k += 1
+		_status_text(k, total, "BASE (tudo ligado) · rodada %d/%d" % [r + 1, rounds], "medindo")
+		var prev: Dictionary = await _window("base_r%d" % r, W, S)
+		base_all.append(prev.cols)
+		for i in feats.size():
+			if cancel: break
+			var f: Dictionary = feats[i]
+			k += 1
+			_status_text(k, total, "SEM %s · rodada %d/%d" % [f.name, r + 1, rounds], "medindo")
+			f.fn.call(true)
+			var w: Dictionary = await _window("%s_r%d" % [f.id, r], W, S)
+			f.fn.call(false)
+			k += 1
+			_status_text(k, total, "BASE (tudo ligado) · rodada %d/%d" % [r + 1, rounds], "medindo")
+			var nxt: Dictionary = await _window("base_r%d_%d" % [r, i], W, S)
+			base_all.append(nxt.cols)
+			var g: Dictionary = gpu_res[i]
+			var bavg: float = (prev.s.avg + nxt.s.avg) * 0.5
+			g.deltas.append(w.s.avg - bavg)
+			g.dphys.append(w.s.phys - (prev.s.phys + nxt.s.phys) * 0.5)
+			g.dproc.append(w.s.proc - (prev.s.proc + nxt.s.proc) * 0.5)
+			g.drend.append(w.s.rend - (prev.s.rend + nxt.s.rend) * 0.5)
+			g.vcols.append(w.cols)
+			g.bcols.append(prev.cols)
+			g.bcols.append(nxt.cols)
+			g.warm = maxf(g.warm, w.warm.get("max", 0.0))
+			prev = nxt
+	# complemento: GPU medida pelo Godot (modo Completo, janelas curtas, com interferência do medidor);
+	# cada efeito é comparado com uma base medida logo antes dele
+	if not cancel:
+		var fulls: Array = []
+		for i in feats.size():
+			if cancel: break
+			var f: Dictionary = feats[i]
+			_status_text(total, total, "GPU medida (modo completo) · base para %s" % f.name, "medindo")
+			var fb: Dictionary = (await _window("full_base_" + f.id, 4.0, 1.5, true)).s
+			fulls.append(fb)
+			gpu_res[i].full_base = fb
+			_status_text(total, total, "GPU medida (modo completo) · sem %s" % f.name, "medindo")
+			f.fn.call(true)
+			gpu_res[i].full = (await _window("full_" + f.id, 4.0, 2.0, true)).s
+			f.fn.call(false)
+		if not fulls.is_empty():
+			gpu_base_full = fulls[0]
+	results = [{"base": _cat(base_all)}]
+	_finish()
+
+# ------------------------------------------------------------------ scripts (CPU)
+func run_cpu(long_mode: bool) -> void:
+	if running:
+		return
+	_begin("scripts (CPU)", long_mode)
+	var pairs := 3 if long_mode else 2
+	var W := 15.0 if long_mode else 10.0
+	if OS.get_environment("DIAGSECS") != "":
+		W = float(OS.get_environment("DIAGSECS"))
+	_drive_v = 8.0
+	cal_us = prof.calibrate()
+	var scenes := [["tudo", "Tudo ligado · parado"], ["dirigindo", "Dirigindo na avenida (~29 km/h)"], ["perseguicao", "Perseguição a pé com 3 estrelas"]]
+	var si := 0
+	for sd in scenes:
+		if cancel: break
+		si += 1
+		var id: String = sd[0]
+		match id:
+			"tudo":
+				_place(SPOT, SPOT_YAW, SPOT_PITCH)
+			"dirigindo":
+				_drive = main._spawn_car(Vector3(-230.0, 0.8, -332.6), PI * 0.5, Color(0.7, 0.1, 0.1), false, "sedan")
+				main.player.global_position = _drive.global_position
+				main.vehanim.cancel()
+				main.finish_enter(_drive)
+				main.cam_yaw = -PI * 0.5
+			"perseguicao":
+				_end_drive()
+				_place(SPOT, SPOT_YAW, SPOT_PITCH)
+				main._raise_wanted(6)
+				if main.police:
+					main.police.knows = true
+					main.police.last_known = main.player.global_position
+		_status_text(si, scenes.size(), sd[1], "aquecendo")
+		await _wait(6.0 if long_mode else 4.0)
+		var off_l: Array = []
+		var on_l: Array = []
+		for p in pairs:
+			if cancel: break
+			_loop_drive()
+			_status_text(si, scenes.size(), sd[1], "sem perfil %d/%d" % [p + 1, pairs])
+			off_l.append((await _window("%s_sem_perfil_%d" % [id, p], W, 1.0)).cols)
+			_loop_drive()
+			_status_text(si, scenes.size(), sd[1], "com perfil %d/%d" % [p + 1, pairs])
+			prof.start(p == 0)
+			await _wait(0.5)                    # 1ª recoleta já feita; deixa assentar
+			on_l.append((await _window("%s_com_perfil_%d" % [id, p], W, 0.0)).cols)
+			prof.stop()
+		if cancel: break
+		_loop_drive()
+		_status_text(si, scenes.size(), sd[1], "render × GPU (modo completo)")
+		var full: Dictionary = (await _window("%s_completo" % id, 6.0, 1.5, true)).s
+		cpu_res.append({"id": id, "name": sd[1], "off": main.perf.summarize(_cat(off_l)), "on": main.perf.summarize(_cat(on_l)),
+			"full": full, "table": prof.table(), "main": prof.main_sections(), "frames": prof.frames, "steps": prof.steps,
+			"released": prof.released, "speed": (_drive.linear_velocity.length() if _drive and is_instance_valid(_drive) else -1.0),
+			"wanted": main.wanted, "counts": _counts()})
+	_finish()
+
+## dirigindo: volta o carro ao começo da avenida entre as janelas (fora da medição)
+func _loop_drive() -> void:
+	if _drive and is_instance_valid(_drive) and _drive.global_position.x > 120.0:
+		var t: Transform3D = _drive.global_transform
+		t.origin = Vector3(-230.0, 0.8, -332.6)
+		_drive.global_transform = t
+
+# ------------------------------------------------------------------ relatório
+static func _mean(a: Array) -> float:
+	if a.is_empty():
+		return 0.0
+	var t := 0.0
+	for v in a:
+		t += v
+	return t / a.size()
+
+static func _sgn(v: float) -> String:
+	return ("+" if v >= 0.0 else "") + f1(v)
+
+func build_report2() -> String:
+	var L := PackedStringArray()
+	var h := header
+	L.append("RELATÓRIO DE DESEMPENHO (2ª etapa) — %s" % test_kind)
+	L.append("Data: %s · build b%s · teste %s%s · medidor no modo SIMPLES (só relógio) nas medições principais" % [h.date, h.build, ("LONGO" if long else "normal"), (" · CANCELADO no meio" if cancel else "")])
+	L.append("")
+	L.append("== APARELHO E CONFIGURAÇÃO ==")
+	for k in [["Godot", "godot"], ["Renderizador", "renderer"], ["GPU", "gpu"], ["Aparelho", "device"], ["Memória", "memory"], ["Tela", "display"], ["Antisserrilhado", "aa"], ["Motor", "engine"], ["Configurações do jogo", "settings"], ["Gráficos em uso", "graphics"]]:
+		L.append("%s: %s" % [k[0], h[k[1]]])
+	L.append("Temperatura: %s · frequência dos núcleos: %s" % [_tmax(h.temps), _freqs(h.freqs)])
+	L.append("")
+	if not gpu_res.is_empty():
+		L.append_array(_gpu_lines())
+	if not cpu_res.is_empty():
+		L.append_array(_cpu_lines())
+	L.append_array(loading_lines(_tl_n))
+	L.append("")
+	L.append("Arquivo .csv com todos os quadros de todas as janelas: colunas " + csv_rows[0])
+	return "\n".join(L)
+
+func _gpu_lines() -> PackedStringArray:
+	var L := PackedStringArray()
+	var b: Dictionary = main.perf.summarize(results[0].base) if not results.is_empty() else {}
+	L.append("== EFEITOS GRÁFICOS: UM POR VEZ (mesmo lugar, tudo ligado, sequência base/efeito/base) ==")
+	L.append("Como ler: \"ganho\" = quanto o quadro ficou mais curto SEM o efeito, comparado com a média da base medida logo antes e logo depois.")
+	L.append("Cada rodada é uma medição independente; o ganho final é a média das rodadas (os valores de cada rodada aparecem entre colchetes).")
+	L.append("Quando a GPU é o gargalo, o ganho no quadro mostra o custo do efeito. Se a CPU passar a ser o limite, o ganho no quadro para de crescer —")
+	L.append("por isso a última coluna traz o tempo de GPU medido pelo Godot (janela curta no modo completo, com interferência do medidor).")
+	if not b.is_empty():
+		L.append("BASE (todas as janelas de base juntas): FPS %s · quadro média %s ms · mediana %s · P95 %s · P99 %s · máx %s · ritmo %d%% · %d quadros" % [f1(b.fps), f1(b.avg), f1(b.p50), f1(b.p95), f1(b.p99), f1(b.max), int(round(b.rhythm * 100)), b.n])
+		L.append("  fases da base: física %s ms · lógica %s · pós %s · entrada %s · bloco do render %s (preparo do render na CPU %s, medido sem custo)" % [f1(b.phys), f1(b.proc), f1(b.post), f1(b.pre), f1(b.rend), f1(b.setup)])
+	if not gpu_base_full.is_empty():
+		var fb := gpu_base_full
+		L.append("  base no modo completo: GPU %s ms · CPU do render %s ms · espera da GPU/vsync %s · draw calls %d" % [f1(fb.gpu) if int(fb.get("gpu_pos", 0)) > 0 else "não medida", f1(fb.rcpu), _wait_txt(fb.get("wait", 0.0)), int(fb.dc)])
+	var rows: Array = []
+	for g in gpu_res:
+		if g.deltas.is_empty():
+			continue
+		var vs: Dictionary = main.perf.summarize(_cat(g.vcols))
+		var bs: Dictionary = main.perf.summarize(_cat(g.bcols))
+		var gain := -_mean(g.deltas)
+		var fg := -1.0
+		var fdc := -1
+		if g.has("full") and g.has("full_base") and int(g.full.get("gpu_pos", 0)) > 0 and int(g.full_base.get("gpu_pos", 0)) > 0:
+			fg = g.full_base.gpu - g.full.gpu
+			fdc = int(g.full.dc)
+		rows.append([gain, g, vs, bs, fg, fdc])
+	rows.sort_custom(func(x, y): return x[0] > y[0])
+	L.append("")
+	L.append("Ordem = maior ganho no quadro primeiro:")
+	var pos := 0
+	for r in rows:
+		pos += 1
+		var g: Dictionary = r[1]
+		var vs: Dictionary = r[2]
+		var bs: Dictionary = r[3]
+		L.append("%d) SEM %s: ganho %s ms por quadro %s · FPS %s → %s · P95 %s → %s · P99 %s → %s" % [pos, g.name, f1(r[0]),
+			"[" + ", ".join(g.deltas.map(func(d): return f1(-d))) + "]", f1(bs.fps), f1(vs.fps), f1(bs.p95), f1(vs.p95), f1(bs.p99), f1(vs.p99)])
+		L.append("     mudança por fase: bloco do render %s ms · física %s · lógica %s%s%s" % [_sgn(_mean(g.drend)), _sgn(_mean(g.dphys)), _sgn(_mean(g.dproc)),
+			(" · GPU (modo completo) %s → %s ms (%s), draw calls %d → %d" % [f1(g.full_base.gpu), f1(g.full.gpu), _sgn(g.full.gpu - g.full_base.gpu), int(g.full_base.dc), r[5]]) if r[5] >= 0 else " · GPU (modo completo): não medida",
+			(" · pior quadro ao trocar (fora da medição; ex.: compilar shader): %s ms" % f1(g.warm)) if g.warm > 100.0 else ""])
+	var byg := rows.filter(func(r): return r[5] >= 0)
+	byg.sort_custom(func(x, y): return x[4] > y[4])
+	if not byg.is_empty():
+		L.append("")
+		L.append("Ordem pelo tempo de GPU economizado (modo completo; janela curta, cada efeito contra a própria base):")
+		var q := 0
+		for r in byg:
+			q += 1
+			L.append("  %d) %s: GPU %s → %s ms (economia %s ms)" % [q, r[1].name, f1(r[1].full_base.gpu), f1(r[1].full.gpu), f1(r[4])])
+	L.append("Obs.: \"Iluminação dos materiais\" também tira as sombras e \"HUD inteiro\" também tira o minimapa — não somar esses ganhos com os outros.")
+	L.append("")
+	return L
+
+func _cpu_lines() -> PackedStringArray:
+	var L := PackedStringArray()
+	L.append("== SCRIPTS E FASES DA CPU (3 cenas; janelas sem perfil e com perfil alternadas) ==")
+	L.append("Custo do cronômetro (calibração no aparelho): %s µs por chamada medida." % ("%.2f" % cal_us).replace(".", ","))
+	L.append("As fases \"sem perfil\" são as medidas oficiais. Os tempos por script vêm das janelas com perfil e já têm o custo do cronômetro descontado.")
+	L.append("CPU executando = entrada + física + lógica + pós + CPU do render. A espera pela GPU/vsync é tempo parado, não é trabalho da CPU.")
+	L.append("O tempo de GPU corre em paralelo com a CPU: NÃO se soma com as fases.")
+	var agg := {}
+	for c in cpu_res:
+		var o: Dictionary = c.off
+		var on: Dictionary = c.on
+		var fu: Dictionary = c.full
+		L.append("")
+		L.append("[%s] %s" % [c.id, c.name])
+		if int(o.get("n", 0)) == 0:
+			L.append("  (sem dados)")
+			continue
+		L.append("  SEM perfil: FPS %s · quadro média %s ms · mediana %s · P95 %s · P99 %s · máx %s · ritmo %d%% · %d quadros" % [f1(o.fps), f1(o.avg), f1(o.p50), f1(o.p95), f1(o.p99), f1(o.max), int(round(o.rhythm * 100)), o.n])
+		L.append("  fases (média por quadro): entrada %s · FÍSICA %s (scripts %s + motor de física %s; %s passos) · LÓGICA %s · pós %s · bloco do RENDER %s (preparo na CPU %s)" % [f1(o.pre), f1(o.phys), f1(o.phys_sc), f1(o.phys_eng), f1(o.steps), f1(o.proc), f1(o.post), f1(o.rend), f1(o.setup)])
+		if int(fu.get("n", 0)) > 0 and fu.get("rcpu", -1.0) >= 0.0:
+			var cpu_exec: float = o.pre + o.phys + o.proc + o.post + fu.rcpu
+			L.append("  render (janela no modo completo, com interferência): CPU do render %s ms · espera da GPU/vsync %s · GPU %s · draw calls %d" % [f1(fu.rcpu), _wait_txt(fu.get("wait", 0.0)),
+				("%s ms" % f1(fu.gpu)) if int(fu.get("gpu_pos", 0)) > 0 else "não medida", int(fu.dc)])
+			L.append("  → CPU executando ≈ %s ms por quadro (teto só da CPU ≈ %s FPS) · GPU ≈ %s ms (teto só da GPU ≈ %s FPS)" % [f1(cpu_exec), f1(1000.0 / maxf(cpu_exec, 0.1)),
+				f1(fu.gpu) if int(fu.get("gpu_pos", 0)) > 0 else "?", f1(1000.0 / maxf(fu.gpu, 0.1)) if int(fu.get("gpu_pos", 0)) > 0 else "?"])
+		var calls_p := 0.0
+		var calls_i := 0.0
+		for t in c.table:
+			calls_p += t[4]
+			calls_i += t[5]
+		L.append("  custo do PERFIL: quadro %s ms (com %s × sem %s) · física %s · lógica %s · estimativa pela calibração: %s ms (%d chamadas por quadro)" % [_sgn(on.avg - o.avg), f1(on.avg), f1(o.avg),
+			_sgn(on.phys - o.phys), _sgn(on.proc - o.proc), f1((calls_p + calls_i) * cal_us / 1000.0), int(calls_p + calls_i)])
+		var sp := 0.0
+		var si := 0.0
+		var rows_p: Array = []
+		var rows_i: Array = []
+		for t in c.table:
+			var mp: float = maxf(0.0, t[1] - t[4] * cal_us / 1000.0)
+			var mi: float = maxf(0.0, t[2] - t[5] * cal_us / 1000.0)
+			sp += mp
+			si += mi
+			if mp > 0.005: rows_p.append([t[0], mp, t[3]])
+			if mi > 0.005: rows_i.append([t[0], mi, t[3]])
+			var a: Dictionary = agg.get(t[0], {})
+			a[c.id] = mp + mi
+			agg[t[0]] = a
+		rows_p.sort_custom(func(x, y): return x[1] > y[1])
+		rows_i.sort_custom(func(x, y): return x[1] > y[1])
+		L.append("  FÍSICA — scripts _physics_process (ms por quadro; % do total medido pelo perfil):")
+		for r in rows_p.slice(0, 14):
+			L.append("     %s: %s ms (%d%%) · %d nós" % [r[0], f1(r[1]), int(round(100.0 * r[1] / maxf(sp, 0.001))), r[2]])
+		L.append("     soma dos scripts %s ms · física-scripts medida pelo perfmon %s ms → fora dos scripts (laço do perfil, sinais e callbacks do motor) %s ms · motor de física %s ms" % [f1(sp), f1(on.phys_sc), f1(on.phys_sc - sp), f1(on.phys_eng)])
+		L.append("  LÓGICA — scripts _process (ms por quadro):")
+		for r in rows_i.slice(0, 14):
+			L.append("     %s: %s ms (%d%%) · %d nós" % [r[0], f1(r[1]), int(round(100.0 * r[1] / maxf(si, 0.001))), r[2]])
+		L.append("     soma dos scripts %s ms · fase lógica medida %s ms → nós nativos do motor (esqueletos, partículas, animações) + laço do perfil %s ms" % [f1(si), f1(on.proc), f1(on.proc - si)])
+		var ms: Array = c.main
+		if not ms.is_empty():
+			L.append("  dentro do main.gd (M_ = física, P_ = _process): " + " · ".join(ms.slice(0, 12).map(func(x): return "%s %s" % [x[0], f1(x[1])])))
+		if c.speed >= 0.0:
+			L.append("  velocidade do carro: %d km/h" % int(c.speed * 3.6))
+		if c.id == "perseguicao":
+			L.append("  estrelas no fim: %d" % c.wanted)
+		if c.released > 0:
+			L.append("  (%d callbacks foram religados pelo próprio jogo e saíram do perfil)" % c.released)
+	L.append("")
+	L.append("== SCRIPTS MAIS PESADOS (física + lógica, ms por quadro, cronômetro descontado) ==")
+	var top: Array = []
+	for k in agg:
+		var a: Dictionary = agg[k]
+		top.append([k, a.get("tudo", 0.0), a.get("dirigindo", 0.0), a.get("perseguicao", 0.0)])
+	top.sort_custom(func(x, y): return maxf(x[1], maxf(x[2], x[3])) > maxf(y[1], maxf(y[2], y[3])))
+	L.append("script: parado · dirigindo · perseguição")
+	for t in top.slice(0, 20):
+		L.append("  %s: %s · %s · %s" % [t[0], f1(t[1]), f1(t[2]), f1(t[3])])
+	L.append("")
+	return L
