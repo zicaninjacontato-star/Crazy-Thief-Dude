@@ -3797,7 +3797,7 @@ func _test9(v: String) -> void:
 				var top := ""
 				while o != null and o.get_parent() != self:
 					o = o.get_parent()
-				top = str(o.name) if o else "?"
+				top = (str(o.name) + "(" + (o.get_script().resource_path.get_file() if o and o.get_script() else "") + ")") if o else "?"
 				if o is Car or (o and o.get_script() == Arcade):
 					top = "VEHICLES"
 				elif o and (o.get_script() == Ped or o.get_script() == Cop or o is Humanoid):
@@ -3872,6 +3872,8 @@ func _test9(v: String) -> void:
 		diag.run(OS.get_environment("DIAGLONG") != "")
 	if v == "diaggpu" and frames == 30:
 		diag.run_gpu(OS.get_environment("DIAGLONG") != "")
+	if v == "bench5" and frames == 30:
+		diag.run_bench5()
 	if v == "diagresp" and frames == 30:
 		diag.run_respawn()
 	if v == "diagload" and frames == 30:

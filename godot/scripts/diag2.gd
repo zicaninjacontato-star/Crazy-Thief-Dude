@@ -367,6 +367,8 @@ func build_report2() -> String:
 		L.append_array(_bench_lines())
 	if not resp.is_empty():
 		L.append_array(_resp_lines())
+	if not b5.is_empty():
+		L.append_array(_b5_lines())
 	L.append_array(loading_lines(_tl_n))
 	L.append("")
 	L.append("Arquivo .csv com todos os quadros de todas as janelas: colunas " + csv_rows[0])
@@ -865,5 +867,181 @@ func _resp_lines() -> PackedStringArray:
 		L.append("  física média %s ms (scripts %s + motor %s) · lógica %s · pós %s · render %s · corpos ativos máx %d (fim %d) · pares máx %d (fim %d)" % [f1(s.get("phys", 0.0)), f1(s.get("phys_sc", 0.0)), f1(s.get("phys_eng", 0.0)), f1(s.get("proc", 0.0)), f1(s.get("post", 0.0)), f1(s.get("rend", 0.0)), r.amax, r.a_end, r.pmax, r.p_end])
 		for q in r.long:
 			L.append("  +%s s: %s ms · entrada %s · física %s (scripts %s + motor %s, %d passos) · lógica %s · pós %s · render %s · ativos %d · pares %d · nós %d" % [f1(q.t), f1(q.ft), f1(q.pre), f1(q.phys), f1(q.psc), f1(q.phys - q.psc), int(q.steps), f1(q.proc), f1(q.post), f1(q.rend), q.act, q.pairs, q.nodes])
+	L.append("")
+	return L
+
+# ------------------------------------------------------------------ BENCHMARK DE 5 CENAS (antes × depois)
+## Mesmas condições sempre: meio-dia, céu limpo, vida infinita, mesmos pontos e mesma sequência de eventos.
+## Medição principal no modo Simples (só relógio) + draw calls/triângulos lidos do RenderingServer a cada quadro;
+## depois 5 s no modo Completo só para ler a CPU do render e a GPU medidas pelo Godot.
+const PED_SCRIPT := preload("res://scripts/ped.gd")
+var b5: Array = []
+var _b5_extra: Array = []      # nós criados pelo benchmark (pedestres da multidão, carros do combate)
+var _b5_combat := false
+var _b5_rng := RandomNumberGenerator.new()
+
+const B5_SCENES := [["explorar", "Explorando a cidade a pé (andando em círculo)"],
+	["dirigindo", "Dirigindo na avenida com trânsito"],
+	["multidao", "Multidão: +30 pedestres em volta do jogador"],
+	["perseguicao", "Perseguição policial 3★ (a pé, polícia sabe onde você está)"],
+	["combate", "Armas, explosões, molotov e fumaça"]]
+
+func run_bench5() -> void:
+	if running:
+		return
+	_begin("benchmark de 5 cenas", false)
+	b5.clear()
+	var secs := 20.0
+	if OS.get_environment("DIAGSECS") != "":
+		secs = float(OS.get_environment("DIAGSECS"))
+	var only: String = OS.get_environment("B5ONLY")
+	var i := 0
+	for sd in B5_SCENES:
+		i += 1
+		if cancel: break
+		if only != "" and not (sd[0] in only.split(",")): continue
+		_status_text(i, B5_SCENES.size(), sd[1], "preparando")
+		await _b5_setup(sd[0])
+		_status_text(i, B5_SCENES.size(), sd[1], "aquecendo")
+		await _wait(4.0)
+		_status_text(i, B5_SCENES.size(), sd[1], "medindo")
+		main.perf.rec_start(false)
+		var dc := 0.0
+		var pr := 0.0
+		var nf := 0
+		var end := Time.get_ticks_msec() + int(secs * 1000.0)
+		while Time.get_ticks_msec() < end and not cancel:
+			await get_tree().process_frame
+			dc += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+			pr += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+			nf += 1
+		var cols: Array = main.perf.rec_stop()
+		_csv("b5_" + sd[0], cols)
+		var r := {"id": sd[0], "name": sd[1], "s": main.perf.summarize(cols), "dc": dc / maxi(nf, 1), "prims": pr / maxi(nf, 1)}
+		var ft: PackedFloat32Array = (cols[0] as PackedFloat32Array).duplicate()
+		ft.sort()
+		var k := maxi(1, ft.size() / 100)
+		var w := 0.0
+		for j in k:
+			w += ft[ft.size() - 1 - j]
+		r.low1 = 1000.0 / (w / k) if w > 0.0 else 0.0
+		# GPU e CPU do render: janela curta no modo Completo
+		main.perf.set_mode(2)
+		main.perf.rec_start(true)
+		await _wait(5.0)
+		var full: Dictionary = main.perf.summarize(main.perf.rec_stop())
+		main.perf.set_mode(1)
+		r.rcpu = full.get("rcpu", -1.0)
+		r.gpu = full.get("gpu", -1.0)
+		r.counts = _counts()
+		r.wanted = main.wanted
+		r.cops = main.police.cops.size() if main.police else 0
+		r.units = main.police.units.size() if main.police else 0
+		b5.append(r)
+		await _b5_teardown(sd[0])
+	_finish()
+
+func _b5_setup(id: String) -> void:
+	_b5_rng.seed = 4242
+	match id:
+		"explorar":
+			_place(SPOT, SPOT_YAW, SPOT_PITCH)
+			_walk = true
+		"dirigindo":
+			_drive_v = 11.0
+			_drive = main._spawn_car(Vector3(-230.0, 0.8, -332.6), PI * 0.5, Color(0.7, 0.1, 0.1), false, "sedan")
+			main.player.global_position = _drive.global_position
+			main.vehanim.cancel()
+			main.finish_enter(_drive)
+			main.cam_yaw = -PI * 0.5
+		"multidao":
+			_place(SPOT, SPOT_YAW, SPOT_PITCH)
+			var loops: Array = []
+			for l in main.city.walk_loops:
+				if (l[0] as Vector3).distance_to(SPOT) < 90.0:
+					loops.append(l)
+			if loops.is_empty():
+				loops = [main.city.walk_loops[0]]
+			for k in 30:
+				var p = PED_SCRIPT.new()
+				main.add_child(p)
+				var lp: Array = loops[k % loops.size()]
+				p.setup(lp, _b5_rng.randi() % lp.size(), main.rng)
+				p.died.connect(main._on_ped_died)
+				main.peds.append(p)
+				_b5_extra.append(p)
+				if k % 6 == 5:
+					await get_tree().process_frame
+		"perseguicao":
+			_place(SPOT, SPOT_YAW, SPOT_PITCH)
+			main.diag_hold = false
+			main._raise_wanted(6)
+			main.police.knows = true
+			main.police.seen = true
+			main.police.last_known = main.player.global_position
+			_walk = true
+		"combate":
+			_place(SPOT, SPOT_YAW, SPOT_PITCH)
+			main.combat.weapon = "smg"
+			main.combat.ammo["smg"] = 9999
+			main.combat.clip["smg"] = 999
+			_b5_combat = true
+			_b5_combat_loop()
+
+## combate: tiros contínuos, um carro explode a cada 1,5 s e um molotov a cada 3 s, sempre nos mesmos pontos
+func _b5_combat_loop() -> void:
+	var k := 0
+	while _b5_combat and not cancel:
+		if is_instance_valid(main.combat) and main.combat.cool <= 0.0:
+			main.combat.clip["smg"] = 999
+			main.combat.shoot()
+		if k % 45 == 0:
+			var a := _b5_rng.randf() * TAU
+			var d := _b5_rng.randf_range(12.0, 24.0)
+			var c = main._spawn_car(SPOT + Vector3(cos(a) * d, 0.8, sin(a) * d), _b5_rng.randf() * TAU, Color(0.5, 0.1, 0.1))
+			_b5_extra.append(c)
+			await get_tree().process_frame
+			if is_instance_valid(c):
+				main.explode_at(c.global_position, 6.0, 400.0)
+		if k % 90 == 30 and main.fire:
+			var a2 := _b5_rng.randf() * TAU
+			main.fire.molotov_at(SPOT + Vector3(cos(a2) * 9.0, 0.2, sin(a2) * 9.0))
+		k += 1
+		await get_tree().physics_frame
+
+func _b5_teardown(id: String) -> void:
+	_walk = false
+	main.hud.joy = Vector2.ZERO
+	_b5_combat = false
+	if id == "dirigindo":
+		_end_drive()
+	if id == "perseguicao":
+		main.wanted = 0
+		main.heat = 0.0
+		if main.police.has_method("clear"):
+			main.police.clear()
+		main.diag_hold = true
+	for n in _b5_extra:
+		if is_instance_valid(n):
+			main.peds.erase(n)
+			main.cars.erase(n)
+			n.queue_free()
+	_b5_extra.clear()
+	await _wait(1.5)
+
+func _b5_lines() -> PackedStringArray:
+	var L := PackedStringArray()
+	L.append("== BENCHMARK DE 5 CENAS ==")
+	L.append("FPS/quadro/CPU: modo Simples (só relógio). GPU e CPU do render: janela de 5 s no modo Completo (GPU = consultas de tempo do Godot; 0 ou -1 = não medida).")
+	L.append("CPU lógica = entrada + física + lógica + pós (thread principal, sem o render). Draw calls e triângulos = média por quadro do RenderingServer (inclui o passe de sombra).")
+	for r in b5:
+		var s: Dictionary = r.s
+		if s.get("n", 0) == 0: continue
+		var c: Dictionary = r.counts
+		L.append("")
+		L.append("[%s] %s" % [r.id, r.name])
+		L.append("  FPS médio %.1f · 1%% low %.1f FPS · quadro média %.1f ms · mediana %.1f · P99 %.1f · máx %.1f · travadas %d · ritmo %d%%" % [s.fps, r.low1, s.avg, s.p50, s.p99, s.max, s.stutter, int(s.rhythm * 100.0)])
+		L.append("  CPU lógica %.1f ms (física %.1f [scripts %.1f] · lógica %.1f · pós %.1f · entrada %.1f) · CPU do render %.1f ms · GPU %.1f ms" % [s.pre + s.phys + s.proc + s.post, s.phys, s.phys_sc, s.proc, s.post, s.pre, r.rcpu, r.gpu])
+		L.append("  draw calls %d · triângulos %d · memória %.0f MB · vídeo %.0f MB · nós %d · veículos ativos %d/%d · pessoas ativas %d/%d%s" % [int(r.dc), int(r.prims), c.mem_mb, c.vmem_mb, c.nodes, c.cars_on, c.cars, c.ppl_on, c.ppl, (" · %d★ %d unidades %d policiais" % [r.wanted, r.units, r.cops]) if r.id == "perseguicao" else ""])
 	L.append("")
 	return L

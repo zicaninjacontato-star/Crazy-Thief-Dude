@@ -1077,6 +1077,7 @@ func show_diag_confirm(back: Callable) -> void:
 		_pinfo(box, why, Color(1, 0.4, 0.4), 22)
 	_pb(box, "INICIAR TESTE NORMAL (~5 min)", func(): main.diag.run(false), why == "", "", Color(0.3, 1, 0.4, 0.8))
 	_pb(box, "INICIAR TESTE LONGO (~10 min, pega oscilação e aquecimento)", func(): main.diag.run(true), why == "", "", Color(0.3, 0.8, 1, 0.8))
+	_pb(box, "BENCHMARK DE 5 CENAS (explorar, dirigir, multidão, perseguição 3★, combate · ~3 min)", func(): main.diag.run_bench5(), why == "", "", Color(1, 0.9, 0.2, 0.8))
 	_pinfo(box, "2ª etapa (só medição, um recurso por vez, medidor no modo Simples):", Color(0.6, 0.9, 1), 19)
 	_pb(box, "TESTE DE EFEITOS GRÁFICOS / GPU (~11 min)", func(): main.diag.run_gpu(false), why == "", "", Color(1, 0.6, 0.2, 0.8))
 	_pb(box, "TESTE DE EFEITOS GRÁFICOS / GPU LONGO (~25 min)", func(): main.diag.run_gpu(true), why == "", "", Color(1, 0.6, 0.2, 0.8))
