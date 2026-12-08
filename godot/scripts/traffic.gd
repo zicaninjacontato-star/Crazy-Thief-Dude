@@ -483,12 +483,13 @@ func _physics_process(dt: float) -> void:
 		if c == main.player.vehicle:
 			continue
 		var fast: bool = a.get("mode", "") in ["ram", "chase", "flee"]
-		# OTIMIZAÇÃO: longe (>220 m) e fora da vista o carro congela (sem física/IA); volta a andar a <200 m
+		# OTIMIZAÇÃO: longe (>130 m) e fora da vista o carro congela (sem física/IA); volta a andar a <110 m,
+		# ou a <170 m se aparecer na tela (Lote 44: antes 220/200 m; a física das rodas é o maior custo de CPU)
 		var dh: float = c.global_position.distance_squared_to(_pp)
 		if (i + _tick) % 20 == 0:
-			if not c.hold_far and not fast and dh > 220.0 * 220.0 and main.police.hidden_from_player(c.global_position):
+			if not c.hold_far and not fast and dh > 130.0 * 130.0 and main.police.hidden_from_player(c.global_position):
 				c.hold_far = true
-			elif c.hold_far and (dh < 200.0 * 200.0 or fast):
+			elif c.hold_far and (dh < 110.0 * 110.0 or fast or (dh < 170.0 * 170.0 and not main.police.hidden_from_player(c.global_position))):
 				c.hold_far = false
 				c.freeze = false
 		if c.hold_far:

@@ -172,7 +172,8 @@ static func _recipe(n: Node):
 	return [cls, String(n.name), props, kids, (n as Node3D).transform if n is Node3D else null]
 static func _build_recipe(r: Array) -> Node:
 	var o: Node = ClassDB.instantiate(r[0])
-	o.name = r[1]
+	if r[1] != "":
+		o.name = r[1]
 	for p in r[2]:
 		o.set(p[0], p[1])
 	if r[4] != null:
@@ -468,16 +469,23 @@ func _mid_build(parts: Array, sig: int) -> void:
 					m = mi.mesh.surface_get_material(si)
 				# mesma superfície só com mesmo material E mesmo formato de vértice (misturar peça com e sem
 				# cor/tangente/UV estragava as normais: para-choque branco, traseira escura)
-				var fm: int = mi.mesh.surface_get_format(si) & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
+				# (Lote 44) formato pelos arrays de verdade: a malha amassada (MCPU.remember) pode não ter tangente
+				# mesmo com o formato dizendo que tem, e misturar com/sem tangente dava erro no SurfaceTool
+				var arr: Array = MCPU.surf(mi.mesh, si)
+				var nv: int = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+				var fm := 0
+				for c in [[Mesh.ARRAY_NORMAL, 1], [Mesh.ARRAY_TANGENT, 4], [Mesh.ARRAY_COLOR, 1], [Mesh.ARRAY_TEX_UV, 1], [Mesh.ARRAY_TEX_UV2, 1]]:
+					if arr[c[0]] != null and arr[c[0]].size() >= nv * c[1]:
+						fm |= 1 << c[0]
 				# com e sem índice também não podem se misturar (o SurfaceTool perde os triângulos sem índice)
-				var ix: bool = (mi.mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_INDEX) != 0
+				var ix: bool = arr[Mesh.ARRAY_INDEX] != null and (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() > 0
 				var key := [m, fm, ix]
 				if not sts.has(key):
 					var st := SurfaceTool.new()
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
 					sts[key] = st
 					mats.append(key)
-				MCPU.append(sts[key], MCPU.surf(mi.mesh, si), xf, cnt)      # sem ler de volta da GPU (Lote 42)
+				MCPU.append(sts[key], arr, xf, cnt)      # sem ler de volta da GPU (Lote 42)
 		am = ArrayMesh.new()
 		if OS.get_environment("MIDORD") == "1":
 			mats.reverse()

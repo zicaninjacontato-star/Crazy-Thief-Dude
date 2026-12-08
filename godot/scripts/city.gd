@@ -88,6 +88,7 @@ func build(step: Callable = Callable()) -> void:
 	if step.is_valid():
 		await step.call(0.62, "Juntando a cidade")
 	_flush()
+	_fade_lights()
 	for sc in _store_cars:
 		var b: Dictionary = preload("res://scripts/carmodel.gd").build(sc[2], sc[3])
 		var root: Node3D = b.root
@@ -141,11 +142,22 @@ func _bus_line() -> void:
 		lb.position = c - out * 0.55 + side * 2.2 + Vector3(0, 3.05, 0)
 		add_child(lb)
 
+## (Lote 44) luzes internas fixas (lojas, casas, hospital…) somem longe da câmera: cada malha recebe no
+## máximo 8 luzes, e com dezenas de luzes no mesmo setor as de perto podiam ficar de fora (sala escura).
+## Longe da câmera a luz pequena não aparece mesmo, e é uma luz a menos para a GPU calcular.
+func _fade_lights() -> void:
+	for li in find_children("*", "OmniLight3D", true, false):
+		var o := li as OmniLight3D
+		if o.omni_range <= 30.0 and not o.distance_fade_enabled:
+			o.distance_fade_enabled = true
+			o.distance_fade_begin = 55.0
+			o.distance_fade_length = 10.0
+
 func _flush() -> void:
 	if OS.get_cmdline_user_args().has("--view=matstat"):
 		var st := {}
-		for mat in _batch:
-			var m: StandardMaterial3D = mat
+		for bk in _batch:
+			var m: StandardMaterial3D = bk[0]
 			var k := "tex" if m.albedo_texture else "notex"
 			k += "_emi" if m.emission_enabled else ""
 			k += "_tri" if m.uv1_triplanar else ""
@@ -154,10 +166,40 @@ func _flush() -> void:
 			k += "_vc" if m.vertex_color_use_as_albedo else ""
 			st[k] = st.get(k, 0) + 1
 		print("MATSTAT ", st, " total=", _batch.size())
-	for mat in _batch:
+	# material com pouca geometria no mapa todo: dividir por setor só somaria draw calls (não há o que
+	# cortar), então os setores dele voltam a ser uma malha só
+	var groups := {}
+	var arrs := {}
+	for bk in _batch:
+		var a: Array = (_batch[bk] as SurfaceTool).commit_to_arrays()
+		arrs[bk] = a
+		var gk := [bk[0], bk[2]]
+		if not groups.has(gk):
+			groups[gk] = [0, []]
+		groups[gk][0] += (a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		groups[gk][1].append(bk)
+	var out := {}
+	for gk in groups:
+		var g: Array = groups[gk]
+		if g[0] >= SMALL_VERTS or g[1].size() == 1:
+			for bk in g[1]:
+				out[bk] = arrs[bk]
+			continue
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var cnt := {}
+		for bk in g[1]:
+			MCPU.append(st, arrs[bk], Transform3D(), cnt)
+		out[[gk[0], Vector2i(1 << 20, 0), gk[1]]] = st.commit_to_arrays()
+	for bk in out:
 		var mi := MeshInstance3D.new()
-		mi.mesh = _batch[mat].commit()
-		mi.material_override = mat
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out[bk])
+		mi.mesh = am
+		mi.material_override = bk[0]
+		# (Lote 44) peça rente ao chão (rua, calçada, grama, faixa) não projeta sombra visível: fora do passe de sombra
+		if bk[2]:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 	_batch.clear()
 	_bcount.clear()
@@ -200,6 +242,26 @@ func _vc_key(mat: Material):
 		_vc_mats[key] = vm
 	return key
 
+## (Lote 44) setor do lote estático (m). 64 m: cada setor fica do tamanho de uma quadra; a câmera desenha
+## só os setores dentro do campo de visão e a sombra (45–75 m) só os poucos em volta do jogador.
+const BCELL := 128.0
+const PCELL := 128.0   # setor dos postes/árvores (MultiMesh)
+const SMALL_VERTS := 6000   # material com menos vértices que isso no mapa inteiro fica numa malha só
+
+## peça rente ao chão (topo até 0,22 m: rua, calçada, grama, faixa, piso): a sombra dela não aparece
+## (fica dentro do viés da sombra), então ela sai do passe de sombra.
+func _ground_piece(arr: Array, xf: Transform3D, mat: Material) -> bool:
+	if xf.origin.y > 0.6:
+		return false
+	var b := xf.basis
+	var ymax := -1e9
+	var ymin := 1e9
+	for v in (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+		var y: float = b.x.y * v.x + b.y.y * v.y + b.z.y * v.z
+		ymax = maxf(ymax, y)
+		ymin = minf(ymin, y)
+	return ymax + xf.origin.y <= 0.22 and ymin + xf.origin.y > -2.0
+
 func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 	_batch_arrays(MCPU.prim(mesh), xf, mat)
 
@@ -207,18 +269,22 @@ func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 var _bcount := {}
 func _batch_arrays(arr: Array, xf: Transform3D, mat: Material) -> void:
 	var key = _vc_key(mat)
+	var bm: Material = mat if key == null else _vc_mats[key]
+	# (Lote 44) lote por material E por setor de BCELL m: antes cada material era UMA malha cobrindo o mapa
+	# inteiro, que nunca saía da câmera e era desenhada inteira em cada divisão da sombra (~450 mil triângulos
+	# só no passe de sombra). Por setor, a câmera e a sombra só desenham os setores que alcançam.
+	var o: Vector3 = xf.origin
+	var flat := _ground_piece(arr, xf, bm)
+	var cs: float = BCELL * 2.0 if flat else BCELL     # peça rente ao chão é barata: setor maior = menos draw calls
+	var bk := [bm, Vector2i(floori(o.x / cs), floori(o.z / cs)), flat]
+	var st0: SurfaceTool = _batch.get(bk)
+	if st0 == null:
+		st0 = SurfaceTool.new()
+		st0.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_batch[bk] = st0
 	if key == null:
-		if not _batch.has(mat):
-			var st := SurfaceTool.new()
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-			_batch[mat] = st
-		MCPU.append(_batch[mat], arr, xf, _bcount)
+		MCPU.append(st0, arr, xf, _bcount)
 		return
-	var vm: StandardMaterial3D = _vc_mats[key]
-	if not _batch.has(vm):
-		var st2 := SurfaceTool.new()
-		st2.begin(Mesh.PRIMITIVE_TRIANGLES)
-		_batch[vm] = st2
 	var col: Color = (mat as StandardMaterial3D).albedo_color
 	if key == "emi":
 		var sm: StandardMaterial3D = mat
@@ -228,7 +294,7 @@ func _batch_arrays(arr: Array, xf: Transform3D, mat: Material) -> void:
 	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
 	var tg = arr[Mesh.ARRAY_TANGENT]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var stv: SurfaceTool = _batch[vm]
+	var stv: SurfaceTool = st0
 	var has_tg: bool = tg != null and tg.size() >= vs.size() * 4
 	for i in ix:
 		stv.set_color(col)
@@ -1610,10 +1676,12 @@ func _markings() -> void:
 	_multimesh(_mesh_plane(Vector2(0.6, 2.6)), M.plain(Color(0.86, 0.86, 0.84), 0.6), zebra).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _props() -> void:
-	var lamps: Array = []
-	var heads: Array = []
-	var trunks: Array = []
-	var crowns: Array = []
+	# (Lote 44) uma MultiMesh por setor (antes uma só para o mapa inteiro: nunca saía da câmera e ia
+	# inteira para a sombra)
+	var lamps := {}
+	var heads := {}
+	var trunks := {}
+	var crowns := {}
 	for i in N:
 		for j in N:
 			var cx := _center(i)
@@ -1637,39 +1705,48 @@ func _props() -> void:
 						continue
 					# otimização: 1 poste por lado (no meio) e 1 árvore a cada 2 lados (antes 3 postes + 2 árvores)
 					if s == 0:
-						props.append({"type": "lamp", "pos": p, "idx": lamps.size(), "shape": _prop_shape(p, 0.15, 7.0), "alive": true})
-						lamps.append(Transform3D(Basis(), p + Vector3(0, 3.5, 0)))
-						heads.append(Transform3D(Basis(), p + Vector3(0, 7.0, 0)))
+						var pc := _mm_cell(p)
+						if not lamps.has(pc):
+							lamps[pc] = []
+							heads[pc] = []
+						props.append({"type": "lamp", "pos": p, "idx": lamps[pc].size(), "cell": pc, "shape": _prop_shape(p, 0.15, 7.0), "alive": true})
+						lamps[pc].append(Transform3D(Basis(), p + Vector3(0, 3.5, 0)))
+						heads[pc].append(Transform3D(Basis(), p + Vector3(0, 7.0, 0)))
 						_lamps.append(p)
 					elif s == (1 if (i + j + side_i) % 2 == 0 else -1) and (side_i + i) % 2 == 0:
-						trunks.append(Transform3D(Basis(), p + Vector3(0, 1.5, 0)))
+						var tc := _mm_cell(p)
+						if not trunks.has(tc):
+							trunks[tc] = []
+							crowns[tc] = []
+						trunks[tc].append(Transform3D(Basis(), p + Vector3(0, 1.5, 0)))
 						var sc := rng.randf_range(0.85, 1.25)
-						crowns.append(Transform3D(Basis().scaled(Vector3(sc, sc * 0.9, sc)), p + Vector3(0, 4.2, 0)))
+						crowns[tc].append(Transform3D(Basis().scaled(Vector3(sc, sc * 0.9, sc)), p + Vector3(0, 4.2, 0)))
 						_trees.append(p)
-						props.append({"type": "tree", "pos": p, "idx": trunks.size() - 1, "shape": _prop_shape(p, 0.25, 3.0), "alive": true, "sc": sc})
+						props.append({"type": "tree", "pos": p, "idx": trunks[tc].size() - 1, "cell": tc, "shape": _prop_shape(p, 0.25, 3.0), "alive": true, "sc": sc})
 	var pole := CylinderMesh.new()
 	pole.top_radius = 0.07
 	pole.bottom_radius = 0.11
 	pole.height = 7.0
 	pole.radial_segments = 8
 	pole.rings = 1
-	pmm["pole"] = _multimesh(pole, M.plain(Color(0.18, 0.19, 0.2), 0.4, 0.8), lamps)
+	pmm["pole"] = _multimesh_cells(pole, M.plain(Color(0.18, 0.19, 0.2), 0.4, 0.8), lamps)
 	lamp_mat = M.emissive(Color(1.0, 0.86, 0.62), 1.5).duplicate()
-	pmm["head"] = _multimesh(_mesh_box(Vector3(0.5, 0.18, 0.9)), lamp_mat, heads)
-	pmm["head"].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pmm["head"] = _multimesh_cells(_mesh_box(Vector3(0.5, 0.18, 0.9)), lamp_mat, heads)
+	for hm in pmm["head"].values():
+		hm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.14
 	trunk.bottom_radius = 0.22
 	trunk.height = 3.0
 	trunk.radial_segments = 8
 	trunk.rings = 1
-	pmm["trunk"] = _multimesh(trunk, M.bark(), trunks)
+	pmm["trunk"] = _multimesh_cells(trunk, M.bark(), trunks)
 	var crown := SphereMesh.new()
 	crown.radius = 2.2
 	crown.height = 3.6
 	crown.radial_segments = 8
 	crown.rings = 5
-	pmm["crown"] = _multimesh(crown, M.leaves(), crowns)
+	pmm["crown"] = _multimesh_cells(crown, M.leaves(), crowns)
 	for i in props.size():
 		var k := _pcell(props[i].pos)
 		if not _pgrid.has(k):
@@ -1729,8 +1806,8 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	if is_instance_valid(pr.shape):
 		pr.shape.queue_free()
 	if not pr.has("xf0"):
-		var a: MultiMesh = (pmm.pole if pr.type == "lamp" else pmm.trunk).multimesh
-		var b2: MultiMesh = (pmm.head if pr.type == "lamp" else pmm.crown).multimesh
+		var a: MultiMesh = _pmi("pole" if pr.type == "lamp" else "trunk", pr).multimesh
+		var b2: MultiMesh = _pmi("head" if pr.type == "lamp" else "crown", pr).multimesh
 		pr.xf0 = [a.get_instance_transform(pr.idx), b2.get_instance_transform(pr.idx)]
 	var zero := Transform3D(Basis().scaled(Vector3(0.001, 0.001, 0.001)), Vector3(0, -50, 0))
 	var rb := RigidBody3D.new()
@@ -1738,12 +1815,12 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	rb.collision_mask = 1
 	var p: Vector3 = pr.pos
 	if pr.type == "lamp":
-		pmm.pole.multimesh.set_instance_transform(pr.idx, zero)
-		pmm.head.multimesh.set_instance_transform(pr.idx, zero)
+		_pmi("pole", pr).multimesh.set_instance_transform(pr.idx, zero)
+		_pmi("head", pr).multimesh.set_instance_transform(pr.idx, zero)
 		_lamps.erase(p)
 		rb.mass = 90.0
-		_rb_part(rb, pmm.pole.multimesh.mesh, pmm.pole.material_override, Vector3(0, 3.5, 0), Basis())
-		_rb_part(rb, pmm.head.multimesh.mesh, pmm.head.material_override, Vector3(0, 7.0, 0), Basis())
+		_rb_part(rb, _pmi("pole", pr).multimesh.mesh, _pmi("pole", pr).material_override, Vector3(0, 3.5, 0), Basis())
+		_rb_part(rb, _pmi("head", pr).multimesh.mesh, _pmi("head", pr).material_override, Vector3(0, 7.0, 0), Basis())
 		var cs := CollisionShape3D.new()
 		var bx := BoxShape3D.new()
 		bx.size = Vector3(0.25, 7.0, 0.25)
@@ -1751,13 +1828,13 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 		cs.position = Vector3(0, 3.5, 0)
 		rb.add_child(cs)
 	else:
-		pmm.trunk.multimesh.set_instance_transform(pr.idx, zero)
-		pmm.crown.multimesh.set_instance_transform(pr.idx, zero)
+		_pmi("trunk", pr).multimesh.set_instance_transform(pr.idx, zero)
+		_pmi("crown", pr).multimesh.set_instance_transform(pr.idx, zero)
 		_trees.erase(p)
 		rb.mass = 350.0
 		var sc: float = pr.sc
-		_rb_part(rb, pmm.trunk.multimesh.mesh, pmm.trunk.material_override, Vector3(0, 1.5, 0), Basis())
-		_rb_part(rb, pmm.crown.multimesh.mesh, pmm.crown.material_override, Vector3(0, 4.2, 0), Basis().scaled(Vector3(sc, sc * 0.9, sc)))
+		_rb_part(rb, _pmi("trunk", pr).multimesh.mesh, _pmi("trunk", pr).material_override, Vector3(0, 1.5, 0), Basis())
+		_rb_part(rb, _pmi("crown", pr).multimesh.mesh, _pmi("crown", pr).material_override, Vector3(0, 4.2, 0), Basis().scaled(Vector3(sc, sc * 0.9, sc)))
 		var cs2 := CollisionShape3D.new()
 		var bx2 := BoxShape3D.new()
 		bx2.size = Vector3(0.45, 3.0, 0.45)
@@ -1799,7 +1876,7 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	cy.height = 0.45 if pr.type == "lamp" else 0.7
 	cy.radial_segments = 6
 	stump.mesh = cy
-	stump.material_override = pmm.pole.material_override if pr.type == "lamp" else pmm.trunk.material_override
+	stump.material_override = _pmi("pole" if pr.type == "lamp" else "trunk", pr).material_override
 	get_parent().add_child(stump)
 	stump.add_to_group("tmp")
 	stump.global_position = p + Vector3(0, cy.height * 0.5, 0)
@@ -1824,13 +1901,13 @@ func restore_props() -> void:
 			pr.stump.queue_free()
 		var p: Vector3 = pr.pos
 		if pr.type == "lamp":
-			pmm.pole.multimesh.set_instance_transform(pr.idx, pr.xf0[0])
-			pmm.head.multimesh.set_instance_transform(pr.idx, pr.xf0[1])
+			_pmi("pole", pr).multimesh.set_instance_transform(pr.idx, pr.xf0[0])
+			_pmi("head", pr).multimesh.set_instance_transform(pr.idx, pr.xf0[1])
 			_lamps.append(p)
 			pr.shape = _prop_shape(p, 0.15, 7.0)
 		else:
-			pmm.trunk.multimesh.set_instance_transform(pr.idx, pr.xf0[0])
-			pmm.crown.multimesh.set_instance_transform(pr.idx, pr.xf0[1])
+			_pmi("trunk", pr).multimesh.set_instance_transform(pr.idx, pr.xf0[0])
+			_pmi("crown", pr).multimesh.set_instance_transform(pr.idx, pr.xf0[1])
 			_trees.append(p)
 			pr.shape = _prop_shape(p, 0.25, 3.0)
 
@@ -1840,6 +1917,19 @@ func _rb_part(rb: RigidBody3D, mesh: Mesh, mat: Material, pos: Vector3, b: Basis
 	mi.material_override = mat
 	mi.transform = Transform3D(b, pos)
 	rb.add_child(mi)
+
+func _mm_cell(p: Vector3) -> Vector2i:
+	return Vector2i(floori(p.x / PCELL), floori(p.z / PCELL))
+
+## MultiMesh do poste/árvore no setor do prop
+func _pmi(kind: String, pr: Dictionary) -> MultiMeshInstance3D:
+	return pmm[kind][pr.cell]
+
+func _multimesh_cells(mesh: Mesh, mat: Material, cells: Dictionary) -> Dictionary:
+	var out := {}
+	for k in cells:
+		out[k] = _multimesh(mesh, mat, cells[k])
+	return out
 
 func _multimesh(mesh: Mesh, mat: Material, xf: Array) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()

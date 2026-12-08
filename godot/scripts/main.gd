@@ -7725,7 +7725,8 @@ func _spawn_population(first := true) -> void:
 		p.position = loopw[p.idx].lerp(loopw[(p.idx + 1) % 4], rng.randf())
 		peds.append(p)
 	for p in peds:
-		p.died.connect(_on_ped_died)
+		if not p.died.is_connected(_on_ped_died):
+			p.died.connect(_on_ped_died)
 	_lprof("  pop: pedestres")
 	await _ry()
 	await _spawn_places()
