@@ -4,7 +4,7 @@ on:
     paths: ['godot/**', '.github/workflows/godot-apk.yml']
   workflow_dispatch:
 concurrency:
-  group: godot-slice-release
+  group: godot-release-${{ github.ref_name }}
   cancel-in-progress: false
 permissions:
   contents: write
@@ -47,6 +47,11 @@ jobs:
         run: |
           cd godot
           echo "${GITHUB_SHA::7}" > build.txt
+          # branch do diagnóstico de desempenho: outro app (instala ao lado do jogo normal, sem mexer no save dele)
+          if [ "$GITHUB_REF_NAME" = "claude/diagnostico-desempenho" ]; then
+            sed -i 's/^package\/unique_name=.*/package\/unique_name="com.crazythiefdude.diag"/; s/^package\/name=.*/package\/name="Crazy Thief Dude DIAG"/' export_presets.cfg
+            grep -n "package/" export_presets.cfg | head -3
+          fi
           ../godot-bin --headless --editor --quit --path . || true
           mkdir -p build
           ../godot-bin --headless --path . --export-debug "Android" build/CrazyThiefDudeNext.apk
@@ -59,17 +64,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp godot/build/CrazyThiefDudeNext.apk CrazyThiefDudeNext.apk
+          REL=godot-slice
+          TITLE="Crazy Thief Dude Next (fatia de teste Godot)"
           NOTES="Build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7}). Protótipo em Godot 4.3. Instala ao lado dos outros APKs. O contador do jogo mostra b${GITHUB_SHA::7}."
+          if [ "$GITHUB_REF_NAME" = "claude/diagnostico-desempenho" ]; then
+            REL=godot-diag
+            TITLE="Crazy Thief Dude DIAG (diagnóstico de desempenho)"
+            NOTES="Build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7}) da branch claude/diagnostico-desempenho. App separado (com.crazythiefdude.diag): instala ao lado do jogo normal. Configurações → TESTE DE DESEMPENHO. O contador mostra b${GITHUB_SHA::7}."
+          fi
           # atualiza a release existente (apagar e recriar passou a dar HTTP 500 no GitHub)
-          if gh release view godot-slice >/dev/null 2>&1; then
+          if gh release view $REL >/dev/null 2>&1; then
             # o GitHub às vezes responde 500 mesmo concluindo o envio: tenta de novo e confere pelo tamanho
             SIZE=$(stat -c %s CrazyThiefDudeNext.apk)
             for i in 1 2 3 4; do
-              gh release upload godot-slice CrazyThiefDudeNext.apk --clobber && break
+              gh release upload $REL CrazyThiefDudeNext.apk --clobber && break
               sleep 25
-              if gh release view godot-slice --json assets --jq ".assets[] | select(.name==\"CrazyThiefDudeNext.apk\") | .size" | grep -qx "$SIZE"; then break; fi
+              if gh release view $REL --json assets --jq ".assets[] | select(.name==\"CrazyThiefDudeNext.apk\") | .size" | grep -qx "$SIZE"; then break; fi
             done
-            gh release edit godot-slice --title "Crazy Thief Dude Next (fatia de teste Godot)" --notes "$NOTES" || true
+            gh release edit $REL --title "$TITLE" --notes "$NOTES" || true
           else
-            gh release create godot-slice CrazyThiefDudeNext.apk --target "$GITHUB_SHA" --title "Crazy Thief Dude Next (fatia de teste Godot)" --notes "$NOTES"
+            gh release create $REL CrazyThiefDudeNext.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
           fi

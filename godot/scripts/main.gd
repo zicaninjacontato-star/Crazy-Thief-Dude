@@ -104,7 +104,24 @@ var cine_cam := false      # câmera controlada por uma cena (lula gigante)
 var _snd_t := {}
 var shark_t := 0.0
 
+var perf: Node            # Lote 41: medidor de desempenho verdadeiro (perfmon.gd)
+var diag: Node            # Lote 41: teste automático de desempenho (diag.gd)
+var diag_hold := false    # durante o teste: sem reposição/acordar pedestres (cenas controladas)
+
 func _ready() -> void:
+	perf = load("res://scripts/perfmon.gd").new()
+	perf.main = self
+	if FileAccess.file_exists("user://settings.json"):
+		var sd0 = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
+		if sd0 is Dictionary:
+			perf.mode = clampi(int(sd0.get("fps", 1)), 0, 2)
+	else:
+		perf.mode = 1
+	add_child(perf)
+	perf.mark("abertura do jogo")
+	diag = load("res://scripts/diag.gd").new()
+	diag.main = self
+	add_child(diag)
 	FX.prewarm()          # texturas de sangue numa thread enquanto a cidade monta
 	if OS.get_environment("SPIKEGDB") != "":
 		add_child(load("res://scripts/spkwatch.gd").new())
@@ -124,6 +141,7 @@ func _ready() -> void:
 	rng.seed = 7
 	if FileAccess.file_exists("res://build.txt"):
 		build_id = FileAccess.get_file_as_string("res://build.txt").strip_edges()
+	perf.build_id = build_id
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="): shot = a.substr(7)
 		if a.begins_with("--view="): shot_view = a.substr(7)
@@ -145,6 +163,7 @@ func _ready() -> void:
 		# o mundo só começa a ser montado quando o jogador toca INICIAR (ou CONFIGURAÇÕES)
 		if shot_view != "title":
 			start_mode = await title.go
+			perf.mark("INICIAR tocado (começa a montar o mundo)")
 		else:
 			title._begin("start")
 		await _lstep(0.02, "Preparando")
@@ -264,6 +283,7 @@ func _ready() -> void:
 	if FX._splats.is_empty():
 		FX._make_splats()
 	_lprof("espera dos sons")
+	perf.mark("mundo carregado")
 	if async_load:
 		title.done()
 		if shot_view != "title":
@@ -845,7 +865,9 @@ func apply_settings(s: Dictionary) -> void:
 		world_env.glow_enabled = q > 0
 		world_env.fog_aerial_perspective = 0.4 if q > 0 else 0.0
 	if hud:
-		hud.info.visible = s.fps
+		hud.info.visible = false     # o contador antigo (delta limitado = mentia 20 FPS) deu lugar ao perfmon
+	if perf:
+		perf.set_mode(clampi(int(s.get("fps", 1)), 0, 2))
 	if weather:
 		weather.set_mode(clampi(int(s.get("weather", 0)), 0, 3))
 		weather.set_quality(q)
@@ -2254,7 +2276,7 @@ func _physics_process(dt: float) -> void:
 		player.sprint = (hud.sprint or Input.is_action_pressed("sprint")) and (player.swimming or not _stam_out)
 	elif passenger_ride:
 		pass       # passageiro do Uber: quem dirige é o motorista
-	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"]:
+	elif not diag_hold and not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"]:
 		var c = player.vehicle
 		var g := 1.0 if hud.gas else 0.0
 		var b := 1.0 if hud.brk else 0.0
@@ -3142,7 +3164,7 @@ func _process(dt: float) -> void:
 	hud.passenger = passenger_ride or not bus_ride.is_empty() or (places != null and places.riding)
 	hud.reload_avail = combat.MAG.has(combat.weapon) and not combat.dead
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
-	hud.info.text = "%d FPS · %s · b%s · Fatia de teste Godot" % [round(fps_show), RenderingServer.get_video_adapter_name(), build_id]
+	hud.info.visible = false   # Lote 41: o contador antigo (delta limitado, travava em 20) deu lugar ao perfmon
 	hud.stars.text = "★".repeat(wanted) + "☆".repeat(5 - wanted)
 	hud.money.text = "$%d,00" % money
 	hud.weapon_text = combat.label()
@@ -3361,7 +3383,7 @@ func _route_tail(dt: float, est_lbl: String) -> void:
 		hud.map_route = route_path(player.global_position, rtgt) if rtgt != Vector3.INF and interior == "" else PackedVector3Array()
 	hud.clock.text = "%02d:%02d" % [int(tod), int(fmod(tod, 1.0) * 60.0)]
 	autosave_t += dt
-	if autosave_t > 60.0 and shot == "":
+	if autosave_t > 60.0 and shot == "" and not diag_hold:
 		autosave_t = 0.0
 		ui.save_game()
 	hud.map_player = player.global_position
@@ -3815,6 +3837,13 @@ func _test9(v: String) -> void:
 			if k != "n":
 				print("PHY2 ", k, " us=", pr2[k] / pr2.n)
 		print("PHY2 ticks=", pr2.n, " physics_ms=", snappedf(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, 0.01))
+	if v == "perfhud" and frames == 20:
+		perf.set_mode(int(OS.get_environment("PMODE")) if OS.get_environment("PMODE") != "" else 2)
+	if v == "diagconf" and frames == 30:
+		ui.show_diag_confirm(ui.show_main_menu)
+		process_mode = Node.PROCESS_MODE_ALWAYS
+	if v == "diag" and frames == 30:
+		diag.run(OS.get_environment("DIAGLONG") != "")
 	if v == "prof2":
 		# perfil de CPU dirigindo: a cada 120 quadros desliga mais um sistema (rodar com --headless --fixed-fps 40)
 		if frames == 4:
@@ -8287,6 +8316,8 @@ func _sleep_tick(dt: float) -> void:
 			q.visible = true
 
 func _upkeep(dt: float) -> void:
+	if diag_hold:
+		return
 	_sleep_tick(dt)
 	_upkeep_t -= dt
 	if _upkeep_t > 0.0:

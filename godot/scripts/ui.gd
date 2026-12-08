@@ -62,7 +62,7 @@ const CARS := [
 const COLORS := [Color(0.6, 0.04, 0.04), Color(0.92, 0.92, 0.93), Color(0.05, 0.05, 0.06), Color(0.06, 0.2, 0.55), Color(0.85, 0.55, 0.05), Color(0.1, 0.35, 0.15), Color(0.45, 0.47, 0.5), Color(0.4, 0.1, 0.45)]
 
 var main: Node3D
-var settings := {"blood": true, "gore": true, "quality": 1, "volume": 80, "fps": true}
+var settings := {"blood": true, "gore": true, "quality": 1, "volume": 80, "fps": 1}
 var overlay: Control
 var pause_btn: Button
 var car_color := 3
@@ -1048,13 +1048,58 @@ func show_settings(back: Callable) -> void:
 	_pb(box, "Música do jogo (perseguição, praia): %s" % _on(settings.get("music", true)), func(): settings.music = not settings.get("music", true); _apply(); show_settings(back))
 	_pb(box, "Volume do rádio do carro: %d%%" % int(settings.get("radio_vol", 80)), func(): settings.radio_vol = (int(settings.get("radio_vol", 80)) + 20) % 120; _apply(); show_settings(back))
 	_pb(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
-	_pb(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
+	_pb(box, "Contador de desempenho: %s" % FPSM[clampi(int(settings.get("fps", 1)), 0, 2)], func(): settings.fps = (clampi(int(settings.get("fps", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
+	_pb(box, "TESTE DE DESEMPENHO (automático)", func(): show_diag_confirm(back), true, "", Color(1, 0.8, 0.2, 0.8))
 	_pb(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
 	_pb(box, "Direção do carro: %s" % ["Setas ◀ ▶", "Analógico"][clampi(int(settings.get("steer", 0)), 0, 1)], func(): settings.steer = 1 - clampi(int(settings.get("steer", 0)), 0, 1); _apply(); show_settings(back))
 	_pb(box, "EDITAR HUD (posição e tamanho dos botões)", func(): open_hud_editor(back))
 	_pb(box, "VOLTAR", back, true, "exit", Color(0.95, 0.2, 0.2))
 
 const CLIMA := ["Automático (muda sozinho)", "Sempre limpo", "Sempre chuva", "Tempestade"]
+const FPSM := ["Desligado", "Simples (FPS real, P95, P99, travadas)", "Completo (+ física, lógica, render, GPU)"]
+
+# ---------------------------------------------------------------- Lote 41: teste de desempenho
+func show_diag_confirm(back: Callable) -> void:
+	var box := _popen("TESTE DE DESEMPENHO", "gear")
+	var why := ""
+	if main.player == null or main.combat == null:
+		why = "Abra um jogo primeiro (o teste precisa do mundo carregado)."
+	elif main.combat.dead:
+		why = "Espere renascer para fazer o teste."
+	elif main.interior != "" or (main.places and main.places.in_minigame()) or not main.tune.is_empty():
+		why = "Saia da loja/minijogo/oficina antes do teste."
+	_pinfo(box, "O jogo vai rodar sozinho 12 cenas no mesmo lugar (só cenário, andando, veículos, pessoas, tudo ligado, comparações de sombra e resolução, medidor ligado/desligado, dirigindo, praia, perseguição) e medir cada quadro com o relógio do sistema.", Color(0.95, 0.95, 0.98), 19)
+	_pinfo(box, "Deixe o celular parado, sem tocar na tela e sem sair do jogo (sair invalida a cena). Seu jogo é salvo antes; no fim o jogo recarrega e mostra o relatório para copiar e compartilhar. Durante o teste você fica com vida infinita.", Color(1, 0.85, 0.5), 18)
+	if why != "":
+		_pinfo(box, why, Color(1, 0.4, 0.4), 22)
+	_pb(box, "INICIAR TESTE NORMAL (~5 min)", func(): main.diag.run(false), why == "", "", Color(0.3, 1, 0.4, 0.8))
+	_pb(box, "INICIAR TESTE LONGO (~10 min, pega oscilação e aquecimento)", func(): main.diag.run(true), why == "", "", Color(0.3, 0.8, 1, 0.8))
+	if FileAccess.file_exists("user://diagnostico/ultimo.txt"):
+		_pb(box, "VER ÚLTIMO RELATÓRIO", func(): show_diag_report(FileAccess.get_file_as_string("user://diagnostico/ultimo.txt"), [], false, func(): show_diag_confirm(back)))
+	_pb(box, "VOLTAR", func(): show_settings(back), true, "exit", Color(0.95, 0.2, 0.2))
+
+func show_diag_report(text: String, paths: Array, reload_after: bool, back := Callable()) -> void:
+	get_tree().paused = true
+	var box := _popen("RELATÓRIO DE DESEMPENHO", "gear")
+	var cp := _pb(box, "COPIAR RELATÓRIO (cole no WhatsApp, e-mail…)", func(): pass, true, "", Color(0.3, 1, 0.4, 0.8))
+	cp.pressed.connect(func():
+		DisplayServer.clipboard_set(text)
+		cp.text = "COPIADO! Agora é só colar onde quiser")
+	if reload_after:
+		_pb(box, "FECHAR (o jogo recarrega)", _to_title, true, "exit", Color(0.95, 0.2, 0.2))
+	elif back.is_valid():
+		_pb(box, "VOLTAR", back, true, "exit", Color(0.95, 0.2, 0.2))
+	for p in paths:
+		_pinfo(box, "Salvo em: " + str(p), Color(0.6, 0.9, 1), 16)
+	for ln in text.split("\n"):
+		var col := Color(0.9, 0.9, 0.93)
+		if ln.begins_with("=="):
+			col = Color(1, 0.82, 0.2)
+		elif ln.begins_with("["):
+			col = Color(0.5, 1, 0.6)
+		_pinfo(box, ln if ln != "" else " ", col, 16)
+	if reload_after:
+		_pb(box, "FECHAR (o jogo recarrega)", _to_title, true, "exit", Color(0.95, 0.2, 0.2))
 const CAMS := ["Perto", "Média", "Longe", "Primeira pessoa"]
 
 # ---------------------------------------------------------------- editor de HUD
