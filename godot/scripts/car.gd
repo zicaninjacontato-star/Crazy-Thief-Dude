@@ -6,6 +6,7 @@ const M := preload("res://scripts/mats.gd")
 const CarModel := preload("res://scripts/carmodel.gd")
 const VehModel := preload("res://scripts/vehmodel.gd")
 const FX := preload("res://scripts/fx.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 
 var throttle := 0.0     # -1..1 (negativo = ré)
 var brake_in := 0.0     # 0..1
@@ -381,6 +382,7 @@ func _mid_build(parts: Array, sig: int) -> void:
 	if am == null:
 		var sts := {}
 		var mats := []
+		var cnt := {}
 		for mi in parts:
 			if not mi.is_visible_in_tree():
 				continue
@@ -402,7 +404,7 @@ func _mid_build(parts: Array, sig: int) -> void:
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
 					sts[key] = st
 					mats.append(key)
-				sts[key].append_from(mi.mesh, si, xf)
+				MCPU.append(sts[key], MCPU.surf(mi.mesh, si), xf, cnt)      # sem ler de volta da GPU (Lote 42)
 		am = ArrayMesh.new()
 		if OS.get_environment("MIDORD") == "1":
 			mats.reverse()
@@ -995,13 +997,15 @@ func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: fl
 		var changed := false
 		var out_vc: Array = []
 		for si in mesh.get_surface_count():
-			var arr := mesh.surface_get_arrays(si)
+			var arr: Array = MCPU.surf(mesh, si)
 			if not hit_s.has(si):
 				out_vc.append(vc[si])
 				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+				MCPU.remember(out, si, arr)
 				out.surface_set_material(si, mesh.surface_get_material(si))
 				continue
-			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			arr = arr.duplicate()           # os arrays guardados são compartilhados: amassar numa cópia
+			var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 			var v0s: PackedVector3Array = v0c[si] if si < v0c.size() and (v0c[si] as PackedVector3Array).size() == vs.size() else vs.duplicate()
 			var any := false
 			for vi in vs.size():
@@ -1027,6 +1031,7 @@ func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: fl
 					arr[Mesh.ARRAY_TANGENT] = null
 			out_vc.append(vs)
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			MCPU.remember(out, si, arr)
 			out.surface_set_material(si, mesh.surface_get_material(si))
 		if false:
 			print("DEF porta mesh=", mi.material_override.resource_name if mi.material_override else "-", " col=", mi.material_override.albedo_color if mi.material_override is StandardMaterial3D else "", " changed=", changed, " lp=", lp.snapped(Vector3.ONE * 0.01), " aabb=", mesh.get_aabb())
@@ -1043,7 +1048,7 @@ static func _vcache(m: ArrayMesh) -> Array:
 		return m.get_meta("vc")
 	var vc: Array = []
 	for si in m.get_surface_count():
-		vc.append(m.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
+		vc.append(MCPU.surf(m, si)[Mesh.ARRAY_VERTEX])
 	m.set_meta("vc", vc)
 	return vc
 

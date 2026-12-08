@@ -3,6 +3,7 @@ extends Node3D
 ## delegacia, interiores das lojas (salas afastadas do mapa, entradas por teleporte) e marcadores.
 
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 const CM := preload("res://scripts/carmodel.gd")
 const Humanoid := preload("res://scripts/humanoid.gd")
 
@@ -172,10 +173,8 @@ func _box(zone: String, size: Vector3, pos: Vector3, mat: Material, collide := t
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		zb[mat] = st
-	var bm := BoxMesh.new()
-	bm.size = size
 	var xf := Transform3D(Basis(Vector3.UP, rot_y) * Basis.from_euler(tilt), pos)
-	var arr: Array = bm.get_mesh_arrays()
+	var arr: Array = MCPU.box(size)
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]

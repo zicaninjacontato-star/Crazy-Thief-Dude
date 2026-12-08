@@ -625,6 +625,19 @@ func run_loadbench() -> void:
 		holder.add_child(sb2)
 		sb2.global_position = Vector3(7000 + i * 50.0, 0, 7000)
 	bench.append(["Colisão de malha (trimesh, 800 triângulos)", (Time.get_ticks_usec() - t0) / 1000.0, 10, -1.0])
+	# H2) o jeito ANTIGO de montar cada caixa da cidade (cria BoxMesh e lê os vértices de volta da GPU)
+	t0 = Time.get_ticks_usec()
+	for i in 100:
+		var bx2 := BoxMesh.new()
+		bx2.size = Vector3(1.0 + i * 0.01, 2.0, 3.0)
+		var _a = bx2.get_mesh_arrays()
+	bench.append(["Caixa da cidade, jeito ANTIGO (BoxMesh + leitura de volta da GPU)", (Time.get_ticks_usec() - t0) / 1000.0, 100, -1.0])
+	t0 = Time.get_ticks_usec()
+	for i in 100:
+		var _b = load("res://scripts/meshcpu.gd").box(Vector3(1.0 + i * 0.01, 2.0, 3.0))
+	bench.append(["Caixa da cidade, jeito NOVO (vértices na CPU, Lote 42)", (Time.get_ticks_usec() - t0) / 1000.0, 100, -1.0])
+	var mc = load("res://scripts/meshcpu.gd")
+	bench.append(["#leituras", float(mc.readbacks), -1, float(mc.avoided)])
 	# I) SurfaceTool (como as fachadas/caixas da cidade são montadas)
 	t0 = Time.get_ticks_usec()
 	for i in 40:
@@ -693,6 +706,9 @@ func _bench_lines() -> PackedStringArray:
 	L.append("Cada linha: tempo total · por item · e quanto duraram os 3 quadros desenhados logo depois (custo que só aparece ao desenhar).")
 	L.append("Para comparar, no PC de teste: GDScript puro 10 ms · carro 2,1 ms · pedestre 2,1 ms · trimesh 1,2 ms · SurfaceTool 0,11 ms por item.")
 	for b in bench:
+		if b[0] == "#leituras":
+			L.append("  Leituras de vértices de volta da GPU desde a abertura: %d feitas de %d pedidas (o código antigo fazia todas as pedidas)" % [int(b[1]), int(b[3])])
+			continue
 		var per: float = b[1] / maxf(1.0, float(b[2]))
 		L.append("  %s: %s ms no total · %s ms por item%s" % [b[0], f1(b[1]), ("%.2f" % per).replace(".", ","), (" · 3 quadros depois: %s ms" % f1(b[3])) if b[3] >= 0.0 else ""])
 	L.append("")

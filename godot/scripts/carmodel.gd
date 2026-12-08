@@ -5,6 +5,7 @@ extends RefCounted
 ## Frente = +Z, chão em y = 0.
 
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 
 const KINDS := {
 	"sedan": {"L": 4.65, "W": 1.82, "wb": 2.75, "wr": 0.33, "belt": 0.95,
@@ -487,7 +488,9 @@ static func vc_lit() -> StandardMaterial3D:
 	return _vl
 
 static func _prim(st: SurfaceTool, mesh: Mesh, xf: Transform3D, col: Color) -> void:
-	var arr: Array = mesh.get_mesh_arrays()
+	_prim_arr(st, MCPU.prim(mesh), xf, col)
+
+static func _prim_arr(st: SurfaceTool, arr: Array, xf: Transform3D, col: Color) -> void:
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -507,9 +510,7 @@ static func _ell(st: SurfaceTool, pos: Vector3, size: Vector3, col: Color) -> vo
 	_prim(st, _sph, Transform3D(Basis().scaled(size), pos), col)
 
 static func _box(st: SurfaceTool, size: Vector3, pos: Vector3, col: Color) -> void:
-	var b := BoxMesh.new()
-	b.size = size
-	_prim(st, b, Transform3D(Basis(), pos), col)
+	_prim_arr(st, MCPU.box(size), Transform3D(Basis(), pos), col)
 
 static func _commit(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 	var mi := MeshInstance3D.new()

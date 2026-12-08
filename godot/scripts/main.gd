@@ -285,6 +285,8 @@ func _ready() -> void:
 		FX._make_splats()
 	_lprof("espera dos sons")
 	perf.mark("mundo carregado")
+	if OS.get_environment("LOADPROF") != "":
+		print("LDP leituras de volta da GPU (meshcpu): ", preload("res://scripts/meshcpu.gd").readbacks, " de ", preload("res://scripts/meshcpu.gd").avoided, " pedidas")
 	if async_load:
 		title.done()
 		if shot_view != "title":
