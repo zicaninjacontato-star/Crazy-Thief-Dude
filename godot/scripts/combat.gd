@@ -1263,11 +1263,10 @@ func drop_body(throw := false) -> void:
 	var Ped := preload("res://scripts/ped.gd")
 	var d = Ped.new()
 	main.add_child(d)
-	d.setup([pos, pos, pos, pos], 0, rng)
+	d.setup([pos, pos, pos, pos], 0, rng, false)
 	d._cols = carry_cols.duplicate()
 	d.beach = carry_ex.get("beach", false)
-	d.body.queue_free()
-	d._make_body()
+	d.rebody()
 	d.body.apply_wounds(carry_wounds)
 	d.global_position = Vector3(pos.x, p.global_position.y, pos.z)
 	main.peds.append(d)
@@ -1534,10 +1533,9 @@ func _driver_out(car) -> void:
 	for l in main.city.walk_loops:
 		if l[0].distance_to(pos) < loop[0].distance_to(pos):
 			loop = l
-	q.setup(loop, 0, rng)
+	q.setup(loop, 0, rng, false)
 	q._cols = info.cols.duplicate()
-	q.body.queue_free()
-	q._make_body()
+	q.rebody()
 	q.global_position = pos
 	q.died.connect(main._on_ped_died)
 	main.peds.append(q)

@@ -86,6 +86,16 @@ var _pc := [Color.WHITE, Color.GRAY, Color.WHITE]
 func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> void:
 	if SKIN_ALL:
 		skinned = true
+	# receita do corpo (Lote 43): quem tem a mesma roupa/corpo/cor reaproveita a lista de malhas por osso
+	# já montada (antes cada pessoa refazia ~15 chaves de texto com transformações = ~1 ms no PC)
+	# chaves por valor (Array/Dictionary como chave): str() de um dicionário custava ~28 µs cada
+	var bkey := [shirt, pants, skin, hair, ex, skinned]
+	var plan = _plans.get(bkey)
+	if plan != null:
+		_replay(plan)
+		return
+	_rec = []
+	_rec_skin = null
 	skin_c = skin
 	# roupas de trabalho: trocam cores/peças antes de montar o corpo
 	var work: String = str(ex.get("work", ""))
@@ -163,16 +173,7 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 		shorts = false
 	elif shorts:
 		shin_c = skin
-	# ossos (pivôs)
-	_bone("hips", null, Vector3(0, 0.98, 0))
-	_bone("chest", "hips", Vector3(0, 0.08, 0))
-	_bone("head", "chest", Vector3(0, 0.6, 0))
-	for s in [-1.0, 1.0]:
-		var sd := "L" if s < 0 else "R"
-		_bone("thigh" + sd, "hips", Vector3(0.1 * s, 0.0, 0))
-		_bone("shin" + sd, "thigh" + sd, Vector3(0, -0.47, 0))
-		_bone("upper" + sd, "chest", Vector3(0.22 * s, 0.47, 0))
-		_bone("fore" + sd, "upper" + sd, Vector3(0, -0.29, 0))
+	_make_bones()
 	# geometria fundida por osso
 	_mesh("hips", [[_cap(0.17, 0.32), Transform3D(Basis().scaled(Vector3(1.05, 1, 0.75)), Vector3(0, 0.02, 0)), pants]])
 	var jacket: Color = ex.get("jacket", Color(0, 0, 0, 0))
@@ -353,6 +354,44 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> vo
 	var prop: String = str(ex.get("prop", ""))
 	if prop != "":
 		_hand_prop(prop)
+	_make_spec()
+	if _plans.size() > 2000:
+		_plans.clear()
+	bkey[4] = (bkey[4] as Dictionary).duplicate(true)     # cópia: quem chamou pode mexer no ex depois
+	_plans[bkey] = {"rec": _rec, "skin": _rec_skin, "prop": prop, "skin_c": skin_c, "pc": _pc.duplicate(), "stoop": stoop}
+	_rec = null
+
+static var _plans := {}
+var _rec = null            # gravando a receita (lista [osso, malha]) durante o 1º build
+var _rec_skin = null
+## monta o corpo a partir de uma receita gravada: os mesmos ossos, as mesmas malhas (compartilhadas),
+## a mesma pele e o mesmo objeto na mão — resultado igual ao build completo
+func _replay(plan: Dictionary) -> void:
+	skin_c = plan.skin_c
+	_pc = (plan.pc as Array).duplicate()
+	stoop = plan.stoop
+	_make_bones()
+	for r in plan.rec:
+		_put_mesh(r[0], r[1])
+	if plan.skin != null:
+		_skin_body(plan.skin)
+	if plan.prop != "":
+		_hand_prop(plan.prop)
+	_make_spec()
+
+func _make_bones() -> void:
+	# ossos (pivôs)
+	_bone("hips", null, Vector3(0, 0.98, 0))
+	_bone("chest", "hips", Vector3(0, 0.08, 0))
+	_bone("head", "chest", Vector3(0, 0.6, 0))
+	for s in [-1.0, 1.0]:
+		var sd := "L" if s < 0 else "R"
+		_bone("thigh" + sd, "hips", Vector3(0.1 * s, 0.0, 0))
+		_bone("shin" + sd, "thigh" + sd, Vector3(0, -0.47, 0))
+		_bone("upper" + sd, "chest", Vector3(0.22 * s, 0.47, 0))
+		_bone("fore" + sd, "upper" + sd, Vector3(0, -0.29, 0))
+
+func _make_spec() -> void:
 	spec = {"hips": {"len": 0.3, "rad": 0.16, "mass": 12.0}, "chest": {"len": 0.55, "rad": 0.17, "mass": 22.0},
 		"head": {"len": 0.24, "rad": 0.12, "mass": 5.0}}
 	for sd in ["L", "R"]:
@@ -371,6 +410,8 @@ static var _skin_cache := {}
 static var _skin_res: Skin
 static var SKMISS := 0
 func _skin_body(c: Dictionary) -> void:
+	if _rec != null:
+		_rec_skin = c
 	_skel = Skeleton3D.new()
 	add_child(_skel)
 	for i in SK_ORDER.size():
@@ -394,7 +435,7 @@ func _skin_body(c: Dictionary) -> void:
 		pal[k] = real
 		c[k] = Color((float(i) + 0.5) / 16.0, 0.0, 0.0, 1.0 if real.a > 0.5 else 0.0)
 	_skin_pal = pal
-	var skey := str(c)
+	var skey := c
 	if _skin_cache.has(skey):
 		_skin_finish(_skin_cache[skey])
 		return
@@ -569,7 +610,7 @@ func _skin_finish(mesh: Mesh) -> void:
 	_skin_mi.mesh = mesh
 	# 1 material por paleta (mesmo shader: não compila de novo); instance uniform não existe no modo
 	# de compatibilidade (OpenGL), que o celular usa se não tiver Vulkan
-	var mkey := str(_skin_pal)
+	var mkey: Dictionary = _skin_pal
 	var mat: ShaderMaterial = _pal_mats.get(mkey)
 	if mat == null:
 		mat = _skin_shader().duplicate()
@@ -714,15 +755,17 @@ func _bone(name: String, parent, pos: Vector3) -> void:
 ## primitivas e malhas por osso em cache (carregamento: cada pessoa montava ~15 malhas em GDScript;
 ## agora quem tem a mesma roupa/cor reaproveita a malha pronta — nada altera essas malhas depois)
 static var _prims := {}
-static var _parts := {}
-static func _prim(key: String, make: Callable) -> Array:
+static var _parts := {}      # boneco de longe (chave = cores)
+static var _parts_h := {}    # malha por osso: hash -> [[assinatura, malha]...]
+static var _parts_n := 0
+static func _prim(key, make: Callable) -> Array:
 	if not _prims.has(key):
 		var m: Mesh = make.call()
 		_prims[key] = [key, MCPU.prim(m)]
 	return _prims[key]
 
 func _cap(r: float, h: float) -> Array:
-	return _prim("c%.4f_%.4f" % [r, h], func() -> Mesh:
+	return _prim(Vector3(1.0, r, h), func() -> Mesh:
 		var c := CapsuleMesh.new()
 		c.radius = r
 		c.height = maxf(h, r * 2.0)
@@ -731,7 +774,7 @@ func _cap(r: float, h: float) -> Array:
 		return c)
 
 func _sph(r: float) -> Array:
-	return _prim("s%.4f" % r, func() -> Mesh:
+	return _prim(Vector3(2.0, r, 0.0), func() -> Mesh:
 		var s := SphereMesh.new()
 		s.radius = r
 		s.height = r * 2.0
@@ -740,16 +783,23 @@ func _sph(r: float) -> Array:
 		return s)
 
 func _box(size: Vector3) -> Array:
-	return _prim("b%.4f_%.4f_%.4f" % [size.x, size.y, size.z], func() -> Mesh:
+	return _prim(Vector4(3.0, size.x, size.y, size.z), func() -> Mesh:
 		var b := BoxMesh.new()
 		b.size = size
 		return b)
 
 func _mesh(bone: String, items: Array) -> void:
-	var key := ""
+	# chave exata: [primitiva, transformação, cor] de cada peça, procurada pelo hash e conferida por
+	# igualdade (antes um texto com str(Transform3D) por peça = a parte mais cara de montar uma pessoa)
+	var sig := []
 	for it in items:
-		key += it[0][0] + str(it[1]) + (it[2] as Color).to_html() + ";"
-	var mesh: Mesh = _parts.get(key)
+		sig.append([it[0][0], it[1], it[2]])
+	var hk := hash(sig)
+	var mesh: Mesh = null
+	for e in _parts_h.get(hk, []):
+		if e[0] == sig:
+			mesh = e[1]
+			break
 	if mesh == null:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -765,9 +815,27 @@ func _mesh(bone: String, items: Array) -> void:
 				st.set_normal((xf.basis * ns[i]).normalized())
 				st.add_vertex(xf * vs[i])
 		mesh = st.commit()
-		if _parts.size() > 3000:
-			_parts.clear()
-		_parts[key] = mesh
+		if _parts_n > 3000:
+			_parts_h.clear()
+			_parts_n = 0
+		if not _parts_h.has(hk):
+			_parts_h[hk] = []
+		_parts_h[hk].append([sig, mesh])
+		_parts_n += 1
+	if _rec != null:
+		_rec.append([bone, mesh])
+	_put_mesh(bone, mesh)
+
+## cápsulas antigas dos membros num corpo de pele contínua: ficavam criadas e escondidas em toda pessoa
+## (9 nós por pessoa); agora só a malha fica guardada e o nó é criado no gore (membro arrancado)
+const CLASSIC_BONES := ["hips", "thighL", "thighR", "shinL", "shinR", "upperL", "upperR", "foreL", "foreR"]
+var _classic := {}
+func _put_mesh(bone: String, mesh: Mesh) -> void:
+	if skinned and bone in CLASSIC_BONES:
+		if not _classic.has(bone):
+			_classic[bone] = []
+		_classic[bone].append(mesh)
+		return
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = material()
@@ -1776,6 +1844,12 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 				for ch in rbs[n2].get_children():
 					if ch is MeshInstance3D and ch.has_meta("classic"):
 						ch.visible = true
+				for cm in _classic.get(n2, []):
+					var cmi := MeshInstance3D.new()
+					cmi.mesh = cm
+					cmi.material_override = material()
+					cmi.set_meta("classic", true)
+					rbs[n2].add_child(cmi)
 	visible = false
 	# músculos (ragdoll ativo) + boiar na água
 	var mu = preload("res://scripts/ragmuscle.gd").new()

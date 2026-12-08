@@ -573,13 +573,12 @@ func _visit_arrive(vs: Dictionary) -> void:
 		else:
 			cr = Ped.new()
 			add_child(cr)
-			cr.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng)
+			cr.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng, false)
 			cr._cols = [Color(0.95, 0.95, 0.95), Color(0.95, 0.95, 0.95), Color(0.78, 0.56, 0.38), Color(0.08, 0.06, 0.05)]
 			if car.has_meta("medic_v"):
 				cr._cols[0] = Color(0.9, 0.92, 0.88)       # agente de saúde: camisa clara, calça verde
 				cr._cols[1] = Color(0.2, 0.45, 0.3)
-			cr.body.queue_free()
-			cr._make_body()
+			cr.rebody()
 			cr.global_position = pos
 			cr.speed = 0.0
 			cr.mode = "clerk"
@@ -1080,10 +1079,9 @@ func _windshield_npc(c) -> void:
 	c.break_glass()
 	var q = Ped.new()
 	add_child(q)
-	q.setup(city.walk_loops[0], 0, rng)
+	q.setup(city.walk_loops[0], 0, rng, false)
 	q._cols = info.cols.duplicate()
-	q.body.queue_free()
-	q._make_body()
+	q.rebody()
 	q.global_position = _windshield_point(c) + c.global_transform.basis.z * 0.8
 	q.died.connect(_on_ped_died)
 	peds.append(q)
@@ -1212,11 +1210,10 @@ func _on_vehicle_destroyed(c) -> void:
 				c.remove_meta("drv_node")
 			var q := Ped.new()
 			add_child(q)
-			q.setup([hp0, hp0, hp0, hp0], 0, rng)
+			q.setup([hp0, hp0, hp0, hp0], 0, rng, false)
 			var burnt := Color(0.07, 0.06, 0.055)
 			q._cols = [burnt, burnt, Color(0.12, 0.09, 0.07), burnt]
-			q.body.queue_free()
-			q._make_body()
+			q.rebody()
 			q.global_position = hp0
 			q.died.connect(_on_ped_died)
 			peds.append(q)
@@ -5712,7 +5709,7 @@ func _test9(v: String) -> void:
 				var k: String = n.get_class() + ("/" + (n.get_script().resource_path.get_file() if n.get_script() else ""))
 				cnt[k] = cnt.get(k, 0) + 1
 		print("RSP f=", frames, " ativos=", Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), " pares=", Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS), " ilhas=", Performance.get_monitor(Performance.PHYSICS_3D_ISLAND_COUNT), " nos=", Performance.get_monitor(Performance.OBJECT_NODE_COUNT), " ", cnt)
-	if v == "loadprof" and frames == 30:
+	if v == "loadprof" and frames >= 30 and frames < 30 + int(OS.get_environment("LPN") if OS.get_environment("LPN") != "" else "1") * 4 and (frames - 30) % 4 == 0:
 		var t0 := Time.get_ticks_msec()
 		reset_world()
 		print("LDP reset_world total ", Time.get_ticks_msec() - t0, " ms")
@@ -5768,7 +5765,13 @@ func _test9(v: String) -> void:
 				var pd = get_meta("rag%d" % i)
 				pd.set_process(true)
 				pd.set_physics_process(true)
-				pd.hit(null, Vector3(0, 0, 4.0), i == 1)
+				pd.hit(null, Vector3(0, 0, 4.0 if OS.get_environment("RAGT") != "2" else 22.0), i == 1)
+		if frames == 40 and OS.get_environment("RAGT") != "":
+			var vis := 0
+			for n in get_tree().current_scene.find_children("*", "MeshInstance3D", true, false):
+				if n.has_meta("classic") and n.is_visible_in_tree():
+					vis += 1
+			print("GORE pecas classicas visiveis=", vis)
 		if frames > 4:
 			cam_yaw = 0.0
 			cam_pitch = -0.08
@@ -7895,18 +7898,19 @@ func _route_traffic_tick() -> void:
 			c.brake_in = 1.0
 
 ## pessoa parada (atendente/conversa/doente): Ped em modo "clerk" (olha para o jogador de perto)
-func _static_ped(pos: Vector3, yaw: float, cols: Array, work := "") -> Ped:
+func _static_ped(pos: Vector3, yaw: float, cols: Array, work := "", beach := false) -> Ped:
 	var q := Ped.new()
 	add_child(q)
-	q.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng)
+	q.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng, false)
+	if beach:
+		q.beach = true
 	for k in mini(cols.size(), 4):
 		q._cols[k] = cols[k]
 	if work != "":
 		q.vex["work"] = work
 		q.vex.erase("old")
 		q.vex.erase("prop")
-	q.body.queue_free()
-	q._make_body()
+	q.rebody()
 	q.global_position = pos
 	q.speed = 0.0
 	q.mode = "clerk"
@@ -8040,10 +8044,8 @@ func _spawn_roof_party() -> void:
 	for rt in city.rooftops:
 		for k in rt.people.size():
 			var pr: Array = rt.people[k]
-			var q := _static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [party_shirts[(k + rt.people.size()) % party_shirts.size()], Color.from_hsv(rng.randf(), 0.5, 0.6), skin[k % 3], hair[k % 3]])
-			q.beach = true
-			q.body.queue_free()
-			q._make_body()
+			var q := _static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [party_shirts[(k + rt.people.size()) % party_shirts.size()], Color.from_hsv(rng.randf(), 0.5, 0.6), skin[k % 3], hair[k % 3]], "", true)
+			randf()     # antes o corpo era montado 3 vezes (cada um sorteava a fase): mesma sequência de sorteios
 			q.body.rotation.y = pr[1]
 			q.start_party(rt.rect)
 			q.set_meta("party", true)
@@ -8056,11 +8058,10 @@ func _spawn_roof_party() -> void:
 			var sl := [pc + Vector3(-ps.x * 0.3, 0, -ps.y * 0.2 + k * ps.y * 0.4), pc + Vector3(ps.x * 0.3, 0, -ps.y * 0.2 + k * ps.y * 0.4)]
 			var sw := Ped.new()
 			add_child(sw)
-			sw.setup(sl, k, rng)
+			sw.setup(sl, k, rng, false)
 			sw.beach = true
 			sw._cols[1] = Color.from_hsv(rng.randf(), 0.65, 0.75)
-			sw.body.queue_free()
-			sw._make_body()
+			sw.rebody()
 			sw.mode = "swim"
 			sw.speed = rng.randf_range(0.5, 0.8)
 			sw.swim_y = pc.y - 0.75
@@ -8182,11 +8183,10 @@ func _spawn_vehicles2() -> void:
 		var sl := [Vector3(sx, 0, sz), Vector3(sx + rng.randf_range(-6, 6), 0, sz + rng.randf_range(18, 40))]
 		var sw := Ped.new()
 		add_child(sw)
-		sw.setup(sl, 0, rng)
+		sw.setup(sl, 0, rng, false)
 		sw.beach = true
 		sw._cols[1] = Color.from_hsv(rng.randf(), 0.65, 0.75)
-		sw.body.queue_free()
-		sw._make_body()
+		sw.rebody()
 		sw.mode = "swim"
 		sw.speed = rng.randf_range(0.7, 1.1)
 		sw.swim_y = world2.WATER_Y - 1.15
@@ -8535,10 +8535,9 @@ func _spawn_clerks() -> void:
 		var q := Ped.new()
 		add_child(q)
 		var c: Vector3 = sh.clerk
-		q.setup([c, c, c, c], 0, rng)
+		q.setup([c, c, c, c], 0, rng, false)
 		q._cols[0] = cols[rng.randi() % cols.size()]
-		q.body.queue_free()
-		q._make_body()
+		q.rebody()
 		q.global_position = c
 		q.mode = "clerk"
 		q.body.rotation.y = atan2(sh.counter.x - c.x, sh.counter.z - c.z)
@@ -8557,11 +8556,10 @@ func _spawn_fishers() -> void:
 		var sd2 := Vector3(o2.z, 0, -o2.x)
 		var land: Vector3 = c - o2 * 37.0
 		land.y = 0.3
-		q.setup([land, land + sd2 * 12.0, land - o2 * 8.0 + sd2 * 12.0, land - o2 * 8.0], 3, rng)
+		q.setup([land, land + sd2 * 12.0, land - o2 * 8.0 + sd2 * 12.0, land - o2 * 8.0], 3, rng, false)
 		q._cols[0] = Color.from_hsv(rng.randf(), 0.4, 0.6)
 		q._cols[1] = Color(0.25, 0.3, 0.2)
-		q.body.queue_free()
-		q._make_body()
+		q.rebody()
 		q.global_position = c
 		q.mode = "fish"
 		q.body.rotation.y = fs[1]

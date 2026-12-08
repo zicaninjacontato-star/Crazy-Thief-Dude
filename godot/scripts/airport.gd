@@ -245,10 +245,9 @@ func spawn_staff() -> void:
 	for k in loops.size():
 		var p := Ped.new()
 		main.add_child(p)
-		p.setup(loops[k], 0, rng)
+		p.setup(loops[k], 0, rng, false)
 		p._cols = [Color(0.95, 0.75, 0.1), Color(0.15, 0.15, 0.18), p._cols[2], p._cols[3]]   # colete refletivo
-		p.body.queue_free()
-		p._make_body()
+		p.rebody()
 		p.speed = 1.2
 		p.died.connect(main._on_ped_died)
 		p.remove_from_group("tmp")
