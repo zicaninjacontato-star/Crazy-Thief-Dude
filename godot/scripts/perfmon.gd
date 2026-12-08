@@ -94,6 +94,11 @@ func _ready() -> void:
 	e.process_priority = 2000000000
 	e.process_physics_priority = 2000000000
 	add_child(e)
+	# marcas no INÍCIO de cada fase pelos sinais da árvore: este nó é criado antes de tudo, então a
+	# conexão dele roda antes de qualquer código que retoma com "await process_frame/physics_frame"
+	# (antes esse código caía na fase errada: o reset do mundo ao renascer aparecia como "motor da física")
+	get_tree().process_frame.connect(_on_tree_process)
+	get_tree().physics_frame.connect(_on_tree_physics)
 	RenderingServer.frame_pre_draw.connect(_on_pre_draw)
 	RenderingServer.frame_post_draw.connect(_on_post_draw)
 	vp_rid = get_viewport().get_viewport_rid()
@@ -121,7 +126,7 @@ func hide_overlay(h: bool) -> void:
 		_panel.visible = mode > 0 and not h
 
 # ------------------------------------------------------------------ marcas
-func _physics_process(_dt: float) -> void:
+func _on_tree_physics() -> void:
 	if mode == 0 and not recording:
 		return
 	var now := Time.get_ticks_usec()
@@ -129,6 +134,11 @@ func _physics_process(_dt: float) -> void:
 		_t_phys0 = now
 	_t_step0 = now
 	_steps += 1
+
+func _on_tree_process() -> void:
+	if mode == 0 and not recording:
+		return
+	_t_proc0 = Time.get_ticks_usec()
 
 func _process(dt: float) -> void:
 	# linha do tempo (sempre, custo desprezível): cada quadro conta no segundo de relógio em que terminou;
@@ -149,7 +159,6 @@ func _process(dt: float) -> void:
 	_tl_prev = tn
 	if mode == 0 and not recording:
 		return
-	_t_proc0 = Time.get_ticks_usec()
 	_ui_t -= dt / maxf(Engine.time_scale, 0.01)
 	if _ui_t <= 0.0 and mode > 0 and _panel and _panel.visible:
 		_ui_t = 0.5

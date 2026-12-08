@@ -15,6 +15,9 @@ var cpu_res: Array = []        # por cena
 var cal_us := 0.0
 var test_kind := ""
 var _sv := {}                  # estado guardado pelo _begin
+var resp: Array = []           # teste de renascer: um dicionário por rodada
+var _rs_on := false
+var _rs_samples: Array = []    # [usec, corpos ativos, pares de contato, nós]
 var bench: Array = []          # teste de carregamento: [nome, total ms, itens, ms nos 3 quadros seguintes]
 
 func _ready() -> void:
@@ -362,6 +365,8 @@ func build_report2() -> String:
 		L.append_array(_cpu_lines())
 	if not bench.is_empty():
 		L.append_array(_bench_lines())
+	if not resp.is_empty():
+		L.append_array(_resp_lines())
 	L.append_array(loading_lines(_tl_n))
 	L.append("")
 	L.append("Arquivo .csv com todos os quadros de todas as janelas: colunas " + csv_rows[0])
@@ -711,5 +716,85 @@ func _bench_lines() -> PackedStringArray:
 			continue
 		var per: float = b[1] / maxf(1.0, float(b[2]))
 		L.append("  %s: %s ms no total · %s ms por item%s" % [b[0], f1(b[1]), ("%.2f" % per).replace(".", ","), (" · 3 quadros depois: %s ms" % f1(b[3])) if b[3] >= 0.0 else ""])
+	L.append("")
+	return L
+
+
+# ------------------------------------------------------------------ teste de renascer
+## morre e renasce sozinho 3 vezes e registra cada quadro dos 15 s seguintes (fases + contadores de física)
+func _process(_dt: float) -> void:
+	if _rs_on:
+		_rs_samples.append([Time.get_ticks_usec(), int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)), int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))])
+
+func run_respawn() -> void:
+	if running:
+		return
+	_begin("renascer (morte → hospital)", false)
+	main.diag_hold = false          # como no jogo de verdade (a manutenção repõe gente/carros)
+	resp.clear()
+	var secs := 15.0
+	if OS.get_environment("DIAGSECS") != "":
+		secs = float(OS.get_environment("DIAGSECS"))
+	for r in 3:
+		if cancel: break
+		_status_text(r + 1, 3, "morrendo", "rodada %d" % (r + 1))
+		main.perf.mark("teste renascer %d: morte" % (r + 1))
+		main.combat.kill_now()
+		var lim := Time.get_ticks_msec() + 20000
+		while not main.combat.dead and Time.get_ticks_msec() < lim:
+			await get_tree().process_frame
+		await _wait(2.0)
+		_rs_samples.clear()
+		_rs_on = true
+		main.perf.rec_start(false)
+		var t_rec := Time.get_ticks_usec()
+		main.perf.mark("teste renascer %d: botão renascer" % (r + 1))
+		var t0 := Time.get_ticks_usec()
+		main.combat.request_respawn()
+		while main.combat._respawning and Time.get_ticks_msec() < lim + 20000:
+			await get_tree().process_frame
+		var t_resp := (Time.get_ticks_usec() - t0) / 1000.0
+		main.perf.mark("teste renascer %d: acordou no hospital" % (r + 1))
+		_status_text(r + 1, 3, "depois de renascer", "medindo %d s" % int(secs))
+		await _wait(secs)
+		var cols: Array = main.perf.rec_stop()
+		_rs_on = false
+		_csv("renascer_%d" % (r + 1), cols)
+		var sm: Dictionary = main.perf.summarize(cols)
+		# quadros longos com o instante (desde o botão) e os contadores de física mais próximos
+		var longf: Array = []
+		var acc := 0.0
+		for i in cols[0].size():
+			acc += cols[0][i]
+			if cols[0][i] > 150.0 and longf.size() < 20:
+				var tu: int = t_rec + int(acc * 1000.0)
+				var best: Array = []
+				for smp in _rs_samples:
+					if best.is_empty() or absi(int(smp[0]) - tu) < absi(int(best[0]) - tu):
+						best = smp
+				longf.append({"t": acc / 1000.0, "ft": cols[0][i], "pre": cols[1][i], "phys": cols[2][i], "psc": cols[3][i], "steps": cols[4][i],
+					"proc": cols[5][i], "post": cols[6][i], "rend": cols[7][i], "act": best[1] if best.size() > 1 else -1, "pairs": best[2] if best.size() > 2 else -1, "nodes": best[3] if best.size() > 3 else -1})
+		var amax := 0
+		var pmax := 0
+		for smp in _rs_samples:
+			amax = maxi(amax, smp[1])
+			pmax = maxi(pmax, smp[2])
+		resp.append({"r": r + 1, "resp_ms": t_resp, "s": sm, "long": longf, "amax": amax, "pmax": pmax,
+			"a_end": (_rs_samples[-1][1] if not _rs_samples.is_empty() else -1), "p_end": (_rs_samples[-1][2] if not _rs_samples.is_empty() else -1)})
+		await _wait(1.0)
+	_finish()
+
+func _resp_lines() -> PackedStringArray:
+	var L := PackedStringArray()
+	L.append("== RENASCER (morte → hospital), 3 rodadas ==")
+	L.append("Cada rodada: tempo do botão até acordar (tela de carregamento) e os quadros dos segundos seguintes.")
+	L.append("Quadros longos: instante desde o botão · duração · fases (entrada, física = scripts + motor, lógica, pós, render) · corpos de física ativos · pares de contato · nós.")
+	for r in resp:
+		var s: Dictionary = r.s
+		L.append("")
+		L.append("[rodada %d] botão → acordou: %s ms · depois: FPS %s · quadro média %s ms · P95 %s · P99 %s · máx %s · travadas %d · >250 ms: %d" % [r.r, f1(r.resp_ms), f1(s.get("fps", 0.0)), f1(s.get("avg", 0.0)), f1(s.get("p95", 0.0)), f1(s.get("p99", 0.0)), f1(s.get("max", 0.0)), int(s.get("stutter", 0)), int(s.get("over250", 0))])
+		L.append("  física média %s ms (scripts %s + motor %s) · lógica %s · pós %s · render %s · corpos ativos máx %d (fim %d) · pares máx %d (fim %d)" % [f1(s.get("phys", 0.0)), f1(s.get("phys_sc", 0.0)), f1(s.get("phys_eng", 0.0)), f1(s.get("proc", 0.0)), f1(s.get("post", 0.0)), f1(s.get("rend", 0.0)), r.amax, r.a_end, r.pmax, r.p_end])
+		for q in r.long:
+			L.append("  +%s s: %s ms · entrada %s · física %s (scripts %s + motor %s, %d passos) · lógica %s · pós %s · render %s · ativos %d · pares %d · nós %d" % [f1(q.t), f1(q.ft), f1(q.pre), f1(q.phys), f1(q.psc), f1(q.phys - q.psc), int(q.steps), f1(q.proc), f1(q.post), f1(q.rend), q.act, q.pairs, q.nodes])
 	L.append("")
 	return L

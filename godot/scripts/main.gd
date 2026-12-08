@@ -3867,6 +3867,8 @@ func _test9(v: String) -> void:
 		diag.run(OS.get_environment("DIAGLONG") != "")
 	if v == "diaggpu" and frames == 30:
 		diag.run_gpu(OS.get_environment("DIAGLONG") != "")
+	if v == "diagresp" and frames == 30:
+		diag.run_respawn()
 	if v == "diagload" and frames == 30:
 		diag.run_loadbench()
 	if v == "diagcpu" and frames == 30:
@@ -5685,6 +5687,23 @@ func _test9(v: String) -> void:
 			player.jump()
 		if frames % 4 == 0 and frames < 90:
 			print("PKR ", frames, " kind=", player.pk_kind, " t=", snappedf(player.pk_t, 0.01), " pos=", player.global_position.snapped(Vector3.ONE * 0.1))
+	if v == "respawnprof":
+		if frames == 5:
+			perf.set_mode(1)
+		if frames >= 40 and frames <= 120 and frames % 4 == 0:
+			var r: Dictionary = perf.summarize(perf.recent(0.4))
+			if int(r.get("n", 0)) > 0:
+				print("RSPF f=", frames, " quadro=", snappedf(r.avg, 0.1), " fisica=", snappedf(r.phys, 0.1), " motor=", snappedf(r.phys_eng, 0.1), " scripts=", snappedf(r.phys_sc, 0.1), " ativos=", Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), " pares=", Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS))
+	if v == "respawnprof" and frames in [20, 60, 61, 100, 140, 141, 180, 220, 221, 260]:
+		# Lote 42: corpos de física antes/depois de reiniciar o mundo (renascer) duas vezes
+		if frames in [60, 140, 220]:
+			reset_world()
+		var cnt := {}
+		for n in find_children("*", "", true, false):
+			if n is PhysicsBody3D:
+				var k: String = n.get_class() + ("/" + (n.get_script().resource_path.get_file() if n.get_script() else ""))
+				cnt[k] = cnt.get(k, 0) + 1
+		print("RSP f=", frames, " ativos=", Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), " pares=", Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS), " ilhas=", Performance.get_monitor(Performance.PHYSICS_3D_ISLAND_COUNT), " nos=", Performance.get_monitor(Performance.OBJECT_NODE_COUNT), " ", cnt)
 	if v == "loadprof" and frames == 30:
 		var t0 := Time.get_ticks_msec()
 		reset_world()

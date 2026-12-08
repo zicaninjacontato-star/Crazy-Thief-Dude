@@ -1355,7 +1355,11 @@ func _respawn(pos: Vector3, text: String) -> void:
 	main.tod = rng.randf_range(0.0, 24.0)
 	if main.estate:
 		main.estate.sync_time()
+	if main.perf:
+		main.perf.mark("renascer: jogador e polícia prontos")
 	main.reset_world()
+	if main.perf:
+		main.perf.mark("renascer: mundo refeito")
 	main._msg(text)
 
 # ---------------------------------------------------------------- arma apontada: reações, assalto e refém
