@@ -41,21 +41,21 @@ func _ov(k: String) -> Array:
 
 func mm_center() -> Vector2:
 	var o := _ov("minimap")
-	return Vector2(118, 128) + Vector2(o[0], o[1])
+	return Vector2(122, 124) + Vector2(o[0], o[1])
 
 func mm_radius() -> float:
-	return 100.0 * float(_ov("minimap")[2])
+	return 110.0 * float(_ov("minimap")[2])
 
 func joy_home(s: Vector2) -> Vector2:
 	var o := _ov("joy")
-	return Vector2(150, s.y - 150) + Vector2(o[0], o[1])
+	return Vector2(210, s.y - 128) + Vector2(o[0], o[1])
 
 func edit_scale(f: float) -> void:
 	if edit_sel == "":
 		return
-	var o: Array = _ov(edit_sel).duplicate()
+	var o: Array = _ov(_okey(edit_sel)).duplicate()
 	o[2] = clampf(float(o[2]) * f, 0.5, 2.2)
-	layout_ovr[edit_sel] = o
+	layout_ovr[_okey(edit_sel)] = o
 	root.queue_redraw()
 
 func _edit_input(e: InputEvent) -> void:
@@ -80,10 +80,10 @@ func _edit_input(e: InputEvent) -> void:
 			_ed_idx = -1
 		root.queue_redraw()
 	elif e is InputEventScreenDrag and e.index == _ed_idx and edit_sel != "":
-		var o: Array = _ov(edit_sel).duplicate()
+		var o: Array = _ov(_okey(edit_sel)).duplicate()
 		o[0] = float(o[0]) + e.relative.x
 		o[1] = float(o[1]) + e.relative.y
-		layout_ovr[edit_sel] = o
+		layout_ovr[_okey(edit_sel)] = o
 		root.queue_redraw()
 
 var joy := Vector2.ZERO
@@ -183,7 +183,7 @@ var map_ext := 160.0
 var map_extra: Array = []      # ruas fora da grade [a, b, largura, cor]
 var beach := Rect2(236.0, -464.0, 64.0, 928.0)
 var map_roadw := 14.0
-const R := 70.0
+const R := 100.0
 var _vig: TextureRect
 var suffocate := 0.0          # 0..1: falta de ar (vinheta escura)
 var rating_icon := ""        # avaliação do Uber no canto: star / smile / confused / angry
@@ -227,21 +227,27 @@ func _ready() -> void:
 		var r0 := root
 		root = mm_ctrl
 		_draw_minimap()
+		# minimapa = botão de pausa: selo "II" na borda (por cima do minimapa)
+		var pc := mm_center() + Vector2(0.74, 0.74) * mm_radius()
+		root.draw_circle(pc, 17.0, Color(0, 0, 0, 0.75))
+		root.draw_arc(pc, 17.0, 0, TAU, 24, Color(1, 1, 1, 0.85), 2.0)
+		root.draw_rect(Rect2(pc + Vector2(-6, -7), Vector2(4, 14)), Color(1, 1, 1))
+		root.draw_rect(Rect2(pc + Vector2(2, -7), Vector2(4, 14)), Color(1, 1, 1))
 		root = r0)
 	info = _label(Vector2(16, 10), 16)
-	stars = _label(Vector2(0, 10), 34)
+	stars = _label(Vector2(0, 10), 48)
 	stars.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	stars.position = Vector2(-220, 98)
 	stars.add_theme_color_override("font_color", Color(1, 0.82, 0.2))
-	speed = _label(Vector2(16, 290), 26)
-	clock = _label(Vector2(88, 232), 24)
-	money = _label(Vector2(0, 0), 40)
+	speed = _label(Vector2(248, 64), 28)
+	clock = _label(Vector2(240, 18), 36)
+	money = _label(Vector2(0, 0), 44)
 	money.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	money.position = Vector2(-300, 44)
-	money.size = Vector2(280, 50)
+	money.size = Vector2(300, 56)
 	money.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	money.add_theme_color_override("font_color", Color(0.35, 0.95, 0.35))
-	info.position = Vector2(230, 10)
+	info.position = Vector2(430, 8)
 	big = _label(Vector2.ZERO, 84)
 	big.size = Vector2(1000, 110)
 	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -281,69 +287,123 @@ func _label(pos: Vector2, size: int) -> Label:
 	root.add_child(l)
 	return l
 
+## Layout padrão (Lote 39, desenhado pelo usuário): tela de referência 1600×720.
+## Botões à direita ancoram na borda direita; os de baixo, na borda de baixo.
+var arrows := true          # dirigindo: setas ◀ ▶ (true) ou analógico (false) — Configurações
+var arrows_ok := false      # o veículo atual aceita setas (carro/moto/barco; avião e helicóptero usam o analógico)
+var minigame := false       # minijogo (academia, basquete, boliche, pênalti, pesca): só ação e sair
+var mode := "foot"          # foot / drive / swim / mg (o editor guarda posições por modo)
+var steer_l := false
+var steer_r := false
+signal mg_exit_pressed
+signal pause_pressed
+
+func _rc(cx: float, cy: float, r: float, ax := "r", ay := "t") -> Rect2:
+	var s := root.get_viewport_rect().size
+	var x := cx
+	if ax == "r":
+		x = s.x - (1600.0 - cx)
+	elif ax == "c":
+		x = s.x * 0.5 + (cx - 800.0)
+	var y := cy if ay == "t" else s.y - (720.0 - cy)
+	return Rect2(x - r, y - r, r * 2.0, r * 2.0)
+
+func use_arrows() -> bool:
+	return driving and arrows and arrows_ok and not passenger and not tuning
+
+func _okey(k: String) -> String:
+	return k if k in ["minimap", "joy"] else mode + ":" + k
+
 func _layout() -> void:
 	var s := root.get_viewport_rect().size
 	buttons.clear()
-	var b := 92.0
-	if can_enter or driving:
-		buttons["enter"] = Rect2(s.x - b - 24, s.y * 0.38, b, b)
-	if driving and not passenger:
-		buttons["gas"] = Rect2(s.x - b - 24, s.y - b - 30, b, b * 1.15)
-		buttons["brake"] = Rect2(s.x - b * 2 - 44, s.y - b - 30, b, b * 1.15)
-		if bike:
-			buttons["jump"] = Rect2(s.x - b * 2 - 44, s.y - b * 2.35 - 50, b, b)
-		if armed:
-			buttons["fire"] = Rect2(s.x - b - 24, s.y - b * 2.35 - 50, b, b)
-			buttons["missile"] = Rect2(s.x - b * 2 - 44, s.y - b * 2.35 - 50, b, b)
-	else:
-		buttons["fire"] = Rect2(s.x - b * 1.2 - 24, s.y - b * 1.2 - 30, b * 1.2, b * 1.2)
-		buttons["jump"] = Rect2(s.x - b * 2.2 - 44, s.y - b - 30, b, b)
-		buttons["sprint"] = Rect2(s.x - b * 1.2 - 24, s.y - b * 2.3 - 50, b * 1.2, b * 0.8)
-		if swim_mode:
-			buttons["rise"] = Rect2(s.x - b * 2.2 - 44, s.y - b * 2.2 - 46, b, b)
-			if weapon_kind == "harpoon":
-				buttons["aim"] = Rect2(s.x - b * 3.3 - 64, s.y - b * 2.2 - 46, b, b)     # mira do arpão debaixo d'água
-		else:
-			buttons["aim"] = Rect2(s.x - b * 2.2 - 44, s.y - b * 2.2 - 46, b, b)
-		if dodge_avail and not swim_mode:
-			buttons["dodge"] = Rect2(s.x - b * 3.3 - 64, s.y - b - 30, b, b)
-		if not swim_mode:
-			buttons["crouch"] = Rect2(s.x - b * 3.3 - 64, s.y - b * 2.2 - 46, b, b)
-		if rob_avail or hostage_on:
-			buttons["hostage"] = Rect2(s.x - b * 2.2 - 44, s.y * 0.38, b, b)
-		if rob_avail and not hostage_on:
-			buttons["rob"] = Rect2(s.x - b * 3.2 - 64, s.y * 0.38, b, b)
-	if driving and siren_avail:
-		buttons["siren"] = Rect2(s.x - b * 2 - 44, s.y * 0.38, b, b)
-	if driving and radio_avail:
-		buttons["radio"] = Rect2(s.x - b * 2 - 44 - (b + 20 if siren_avail else 0), s.y * 0.38, b, b)
-	if driving and lights_avail:
-		var nrow: int = int(siren_avail) + int(radio_avail)
-		buttons["lights"] = Rect2(s.x - b * 2 - 44 - (b + 20) * nrow, s.y * 0.38, b, b)
-	if driving and hbrake_avail and not passenger:
-		buttons["hbrake"] = Rect2(s.x - b * 3 - 64, s.y - b - 30, b, b * 1.15)
-	buttons["weapon"] = Rect2(s.x - 170, 122, 150, 78)
-	if reload_avail and not driving:
-		buttons["reload"] = Rect2(s.x - 240, 128, 64, 64)
-	if shop_label != "" and (not driving or (action_kind in ["tune", "fare_on", "fare_off", "mission", "race_menu", "bus_sit", "bus_stand"] or action_kind.begins_with("job_"))):
-		buttons["shop"] = Rect2(s.x - b - 24, s.y * 0.38 - b - 16, b, b)
-	buttons["cam"] = Rect2(236, 30, 64, 64)
+	mode = "mg" if minigame and not driving else ("drive" if driving else ("swim" if swim_mode else "foot"))
+	if mode == "mg":
+		# minijogo: só o botão de ação (grande) e o de sair
+		if shop_label != "":
+			buttons["shop"] = _rc(1456, 590, 118, "r", "b")
+		buttons["mg_exit"] = _rc(1524, 358, 66)
+		_apply_ovr()
+		return
+	# esquerda: celular e câmera embaixo do minimapa (todos os modos)
 	if not swim_mode:
-		buttons["phone"] = Rect2(310, 30, 64, 64)     # nadando não dá para usar o celular
-	if mask_avail and not driving:
-		buttons["mask"] = Rect2(384, 30, 64, 64)
+		buttons["phone"] = _rc(56, 338, 48, "l")
+	buttons["cam"] = _rc(170, 340, 52, "l")
+	buttons["weapon"] = Rect2(s.x - 252, 70, 212, 78)
+	if mode == "drive":
+		if use_arrows():
+			buttons["left"] = _rc(146, 594, 108, "l", "b")
+			buttons["right"] = _rc(426, 598, 112, "l", "b")
+		if can_enter or driving:
+			buttons["enter"] = _rc(1502, 414, 68)
+		if not passenger:
+			buttons["gas"] = _rc(1494, 614, 96, "r", "b")
+			buttons["brake"] = _rc(1296, 630, 76, "r", "b")
+			if hbrake_avail:
+				buttons["hbrake"] = _rc(1342, 454, 68)
+			if bike:
+				buttons["jump"] = _rc(1342, 454, 64)
+			if armed:
+				buttons["fire"] = _rc(1494, 278, 58)
+				buttons["missile"] = _rc(1360, 300, 54)
+		# fileira de baixo no meio: ação, sirene, rádio, farol
+		var row := []
+		if shop_label != "" and (action_kind in ["tune", "fare_on", "fare_off", "mission", "race_menu", "bus_sit", "bus_stand"] or action_kind.begins_with("job_")):
+			row.append("shop")
+		if siren_avail: row.append("siren")
+		if radio_avail: row.append("radio")
+		if lights_avail: row.append("lights")
+		for i in row.size():
+			buttons[row[i]] = _rc(800.0 + (i - (row.size() - 1) * 0.5) * 132.0, 654, 54, "c", "b")
+	elif mode == "swim":
+		if can_enter:
+			buttons["enter"] = _rc(1522, 358, 66)
+		if weapon_kind == "harpoon":
+			buttons["aim"] = _rc(1370, 429, 70)     # mira do arpão debaixo d'água
+		buttons["fire"] = _rc(1212, 446, 62)
+		buttons["jump"] = _rc(1280, 602, 84, "r", "b")      # MERGULHAR
+		buttons["rise"] = _rc(1484, 598, 88, "r", "b")      # SUBIR
+		buttons["sprint"] = _rc(1110, 640, 52, "r", "b")    # nadar rápido
+		if shop_label != "":
+			buttons["shop"] = _rc(1418, 274, 52)
+	else:
+		# a pé
+		buttons["fire2"] = _rc(293, 262, 56, "l")         # atirar com o polegar esquerdo
+		if shop_label != "":
+			buttons["shop"] = _rc(1418, 274, 52)
+		if can_enter:
+			buttons["enter"] = _rc(1534, 334, 60)
+		buttons["aim"] = _rc(1426, 412, 58)
+		buttons["fire"] = _rc(1309, 510, 72, "r", "b")
+		buttons["sprint"] = _rc(1477, 586, 88, "r", "b")
+		buttons["crouch"] = _rc(1318, 654, 46, "r", "b")
+		buttons["jump"] = _rc(1200, 650, 50, "r", "b")
+		if dodge_avail:
+			buttons["dodge"] = _rc(1180, 520, 46, "r", "b")
+		if rob_avail or hostage_on:
+			buttons["hostage"] = _rc(1194, 290, 46)
+		if rob_avail and not hostage_on:
+			buttons["rob"] = _rc(1300, 300, 46)
+		if mask_avail:
+			buttons["mask"] = _rc(296, 374, 38, "l")
+	if reload_avail and not driving:
+		buttons["reload"] = _rc(1310, 109, 32)
 	# passageiro (ônibus/Uber): só descer, sentar/levantar, câmera e celular
 	if passenger:
-		for k in ["gas", "brake", "hbrake", "lights", "fire", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "radio", "rob", "hostage", "crouch"]:
+		for k in ["gas", "brake", "hbrake", "lights", "fire", "fire2", "jump", "sprint", "aim", "weapon", "reload", "missile", "siren", "radio", "rob", "hostage", "crouch", "left", "right"]:
 			buttons.erase(k)
 	# na oficina: nada de sair do carro/acelerar (o painel da oficina controla tudo)
 	if tuning:
-		for k in ["enter", "gas", "brake", "hbrake", "lights", "fire", "missile", "siren", "radio", "shop", "weapon", "phone"]:
+		for k in ["enter", "gas", "brake", "hbrake", "lights", "fire", "fire2", "missile", "siren", "radio", "shop", "weapon", "phone", "left", "right"]:
 			buttons.erase(k)
-	# editor de HUD: deslocamento e escala de cada botão (em volta do centro)
+	_apply_ovr()
+
+## editor de HUD: deslocamento e escala de cada botão (em volta do centro), por modo
+func _apply_ovr() -> void:
 	for k in buttons.keys():
-		if layout_ovr.has(k):
-			var o: Array = layout_ovr[k]
+		var ok := _okey(k)
+		if layout_ovr.has(ok):
+			var o: Array = layout_ovr[ok]
 			var r: Rect2 = buttons[k]
 			var sz: Vector2 = r.size * float(o[2])
 			buttons[k] = Rect2(r.get_center() + Vector2(o[0], o[1]) - sz * 0.5, sz)
@@ -383,8 +443,8 @@ func _input(e: InputEvent) -> void:
 		return
 	if e is InputEventScreenTouch:
 		var p: Vector2 = e.position
-		if e.pressed and p.distance_to(mm_center()) < mm_radius() and not input_block:
-			open_map()
+		if e.pressed and p.distance_to(mm_center()) < mm_radius() and not input_block and mode != "mg":
+			pause_pressed.emit()     # tocar no minimapa = pausa (com o mapa)
 			return
 		if e.pressed:
 			for k in buttons:
@@ -392,7 +452,7 @@ func _input(e: InputEvent) -> void:
 					_btn_ids[e.index] = k
 					_press(k, true)
 					return
-			if p.x < root.get_viewport_rect().size.x * 0.4 and _joy_id < 0:
+			if p.x < root.get_viewport_rect().size.x * 0.4 and _joy_id < 0 and not use_arrows() and mode != "mg":
 				_joy_id = e.index
 				_joy_center = p
 				joy = Vector2.ZERO
@@ -411,7 +471,7 @@ func _input(e: InputEvent) -> void:
 		root.queue_redraw()
 	elif e is InputEventScreenDrag:
 		# arrastar o dedo que está no ATIRAR também gira a câmera (atirar e mirar com um dedo só)
-		if _btn_ids.get(e.index, "") in ["fire", "aim"]:
+		if _btn_ids.get(e.index, "") in ["fire", "fire2", "aim"]:
 			cam_drag += e.relative
 			root.queue_redraw()
 			return
@@ -422,6 +482,9 @@ func _input(e: InputEvent) -> void:
 			cam_drag += e.position - _cam_last
 			_cam_last = e.position
 		root.queue_redraw()
+
+func _arrow_joy() -> void:
+	joy = Vector2(float(steer_r) - float(steer_l), 0.0)
 
 func _release_all() -> void:
 	for idx in _btn_ids.keys():
@@ -443,9 +506,17 @@ func _press(k: String, on: bool) -> void:
 		"brake": brk = on
 		"hbrake": hbrk = on
 		"sprint": sprint = on
-		"fire":
+		"fire", "fire2":
 			fire = on
 			if on: fire_tap = true     # toque rápido (aperta e solta no mesmo quadro) não se perde
+		"left":
+			steer_l = on
+			_arrow_joy()
+		"right":
+			steer_r = on
+			_arrow_joy()
+		"mg_exit":
+			if on: mg_exit_pressed.emit()
 		"missile": missile = on
 		"aim":
 			if on: aim = not aim
@@ -496,16 +567,19 @@ func _draw_controls() -> void:
 		# celular aberto: um joystick só (o do celular, desenhado aqui no lugar do HUD)
 		c = mn2.phone._jc if mn2.phone._jid != -1 else joy_home(s)
 		jv = mn2.phone.joy
-	root.draw_circle(c, jr, Color(0, 0, 0, 0.28))
-	root.draw_arc(c, jr, 0, TAU, 48, Color(1, 1, 1, 0.5), 3.0)
-	root.draw_circle(c + jv * jr, 32.0 * jr / R, Color(1, 1, 1, 0.75))
+	if not use_arrows() and mode != "mg":
+		root.draw_circle(c, jr, Color(0, 0, 0, 0.28))
+		root.draw_arc(c, jr, 0, TAU, 48, Color(1, 1, 1, 0.5), 3.0)
+		root.draw_circle(c + jv * jr, 0.42 * jr, Color(1, 1, 1, 0.75))
+
 	if flash > 0.0:
 		root.draw_rect(Rect2(Vector2.ZERO, s), Color(flash_col.r, flash_col.g, flash_col.b, flash))
-	_draw_bars(s)
+	if mode != "mg":
+		_draw_bars(s)
 	# caveiras da gangue (embaixo das estrelas), na cor da gangue que está atrás de você
 	if skulls > 0:
 		for i in 4:
-			_skull(Vector2(s.x - 360 + i * 38, 112), 15.0, skull_col, i < skulls)
+			_skull(Vector2(s.x - 300 + i * 38, 214), 15.0, skull_col, i < skulls)
 	if crosshair:
 		var cc := s * 0.5
 		for v in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
@@ -532,6 +606,10 @@ func _draw_controls() -> void:
 		match k:
 			"enter": ik = "exit" if driving else "car"
 			"jump": ik = "dive" if swim_mode else "jump"
+			"fire2": ik = "fire"
+			"left": ik = "s_left"
+			"right": ik = "s_right"
+			"mg_exit": ik = "exit"
 			"sprint": ik = "run"
 			"gas": ik = "up" if heli else "gas"
 			"brake": ik = "down" if heli else "brake"
@@ -631,6 +709,9 @@ func _icon(kind: String, c: Vector2, r: float, col: Color) -> void:
 			root.draw_rect(Rect2(c + Vector2(-0.7, -0.8) * r, Vector2(0.8, 1.6) * r), col, false, w)
 			root.draw_line(c + Vector2(-0.1, 0) * r, c + Vector2(0.9, 0) * r, col, w)
 			root.draw_colored_polygon(PackedVector2Array([c + Vector2(0.95, 0) * r, c + Vector2(0.6, -0.3) * r, c + Vector2(0.6, 0.3) * r]), col)
+		"s_left", "s_right":
+			var sg := -1.0 if kind == "s_left" else 1.0
+			root.draw_colored_polygon(PackedVector2Array([c + Vector2(0.85 * sg, 0) * r, c + Vector2(-0.05 * sg, -0.75) * r, c + Vector2(-0.05 * sg, -0.28) * r, c + Vector2(-0.8 * sg, -0.28) * r, c + Vector2(-0.8 * sg, 0.28) * r, c + Vector2(-0.05 * sg, 0.28) * r, c + Vector2(-0.05 * sg, 0.75) * r]), col)
 		"gas", "up":
 			root.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -0.8) * r, c + Vector2(0.7, 0.1) * r, c + Vector2(0.25, 0.1) * r, c + Vector2(0.25, 0.8) * r, c + Vector2(-0.25, 0.8) * r, c + Vector2(-0.25, 0.1) * r, c + Vector2(-0.7, 0.1) * r]), col)
 		"brake", "down":
@@ -894,8 +975,11 @@ func _process(_dt: float) -> void:
 		flash_col = Color(0.8, 0, 0)
 	big.text = wasted
 	big.position = Vector2(s.x * 0.5 - 500, s.y * 0.38)
-	money.position = Vector2(s.x - 300, 46)
-	stars.position = Vector2(s.x - 232, 88)
+	money.position = Vector2(s.x - 640, 6)
+	stars.position = Vector2(s.x - 330, 2)
+	var mgm := mode == "mg"
+	for nd in [money, stars, clock, speed, mm_group]:
+		nd.visible = not mgm
 	hint.position = Vector2(s.x * 0.5 - 350, 70)
 	mlabel.position = Vector2(s.x * 0.5 - 350, s.y - 70)
 	var tt := ""
@@ -927,15 +1011,15 @@ func take_cam_drag() -> Vector2:
 	return d
 
 func _draw_bars(s: Vector2) -> void:
-	var r := Rect2(s.x - 300, 14, 280, 22)
+	var r := Rect2(s.x - 320, 160, 304, 18)
 	root.draw_rect(r, Color(0, 0, 0, 0.45))
 	root.draw_rect(Rect2(r.position + Vector2(3, 3), Vector2((r.size.x - 6) * clampf(hp / 100.0, 0.0, 1.0), r.size.y - 6)), Color(0.85, 0.12, 0.12))
 	if breath >= 0.0:
-		var rb := Rect2(s.x - 300, 52, 280, 10)
+		var rb := Rect2(s.x - 320, 192, 304, 10)
 		root.draw_rect(rb, Color(0, 0, 0, 0.45))
 		root.draw_rect(Rect2(rb.position + Vector2(3, 2), Vector2((rb.size.x - 6) * clampf(breath / 100.0, 0.0, 1.0), rb.size.y - 4)), Color(0.35, 0.8, 1.0))
 	if armor > 0.0:
-		var ra := Rect2(s.x - 300, 38, 280, 10)
+		var ra := Rect2(s.x - 320, 180, 304, 10)
 		root.draw_rect(ra, Color(0, 0, 0, 0.45))
 		root.draw_rect(Rect2(ra.position + Vector2(3, 2), Vector2((ra.size.x - 6) * clampf(armor / 100.0, 0.0, 1.0), ra.size.y - 4)), Color(0.75, 0.85, 0.95))
 
@@ -1095,24 +1179,56 @@ func open_map() -> void:
 	get_tree().paused = true
 	root.queue_redraw()
 
+var map_back := Callable()     # fechar o mapa volta para cá (a pausa)
 func close_map() -> void:
 	map_full = false
 	_mf_drag = -1
 	get_tree().paused = false
 	root.queue_redraw()
+	if map_back.is_valid():
+		var cb := map_back
+		map_back = Callable()
+		cb.call()
+
+var _mf_area := Rect2()        # vazio = tela inteira; senão, a prévia do mapa na pausa
+func _mf_view() -> Rect2:
+	return _mf_area if _mf_area.size.x > 0.0 else Rect2(Vector2.ZERO, root.get_viewport_rect().size)
 
 func _mf_scale() -> float:
 	var s := root.get_viewport_rect().size
 	return minf(s.x / 1150.0, s.y / 1250.0) * map_zoom
 
 func _mf_to_screen(w: Vector3) -> Vector2:
-	var s := root.get_viewport_rect().size
-	return s * 0.5 + (Vector2(w.x, w.z) - map_pan) * _mf_scale()
+	var v := _mf_view()
+	return v.position + v.size * 0.5 + (Vector2(w.x, w.z) - map_pan) * _mf_scale()
 
 func _mf_to_world(p: Vector2) -> Vector3:
-	var s := root.get_viewport_rect().size
-	var q := (p - s * 0.5) / _mf_scale() + map_pan
+	var v := _mf_view()
+	var q := (p - v.position - v.size * 0.5) / _mf_scale() + map_pan
 	return Vector3(q.x, 0, q.y)
+
+## prévia do mapa inteiro (pausa): desenha num Control qualquer, dentro de `area`
+func draw_map_preview(ctrl: Control, area: Rect2) -> void:
+	var r0 := root
+	var pan0 := map_pan
+	var zoom0 := map_zoom
+	root = ctrl
+	var bb := Rect2()
+	var first := true
+	for r in preload("res://scripts/world2.gd").land_rects():
+		bb = r if first else bb.merge(r)
+		first = false
+	bb = bb.grow(30.0)
+	_mf_area = area
+	map_pan = bb.get_center()
+	var fit := minf(area.size.x / bb.size.x, area.size.y / bb.size.y)
+	var s := r0.get_viewport_rect().size
+	map_zoom = fit / minf(s.x / 1150.0, s.y / 1250.0)
+	_draw_full_map(false)
+	_mf_area = Rect2()
+	map_pan = pan0
+	map_zoom = zoom0
+	root = r0
 
 func _mf_buttons() -> Dictionary:
 	var s := root.get_viewport_rect().size
@@ -1174,10 +1290,10 @@ func _map_input(e: InputEvent) -> void:
 				map_waypoint = w
 		root.queue_redraw()
 
-func _draw_full_map() -> void:
+func _draw_full_map(full := true) -> void:
 	var s := root.get_viewport_rect().size
 	var sc := _mf_scale()
-	root.draw_rect(Rect2(Vector2.ZERO, s), Color(0.1, 0.32, 0.5))
+	root.draw_rect(_mf_view(), Color(0.1, 0.32, 0.5))
 	var rects: Array = preload("res://scripts/world2.gd").land_rects()
 	for r in rects:
 		var i0 := _mf_to_screen(Vector3(r.position.x, 0, r.position.y))
@@ -1220,7 +1336,7 @@ func _draw_full_map() -> void:
 		if bl.has("next"):
 			bl = bl.duplicate()
 			bl.dir2 = (_mf_to_screen(bl.next) - bp).normalized()
-		_blip(bp, bl, 1.5)
+		_blip(bp, bl, 1.5 if full else 0.95)
 	if map_waypoint != Vector3.INF:
 		_pin(_mf_to_screen(map_waypoint), 1.6)
 	var pp := _mf_to_screen(map_player)
@@ -1230,6 +1346,8 @@ func _draw_full_map() -> void:
 	var fw := Vector2(f.x, f.y).normalized()
 	var sd := Vector2(-fw.y, fw.x)
 	root.draw_colored_polygon(PackedVector2Array([pp + fw * 16, pp - fw * 10 + sd * 10, pp - fw * 4, pp - fw * 10 - sd * 10]), Color(1, 1, 1))
+	if not full:
+		return
 	root.draw_string(font, Vector2(24, 44), "MAPA  ·  toque para marcar um ponto  ·  arraste para mover", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1, 1, 1))
 	var names := {"close": "X", "zin": "+", "zout": "−", "clear": "⌫"}
 	for k in _mf_buttons():

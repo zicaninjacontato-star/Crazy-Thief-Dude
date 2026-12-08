@@ -78,11 +78,18 @@ func _ready() -> void:
 	pause_btn.pressed.connect(show_pause)
 	add_child(pause_btn)
 
+var _pshot := 0
 func _process(_dt: float) -> void:
 	_scroll_inertia(_dt)
+	if main and main.shot != "" and OS.get_environment("PAUSE") != "" and overlay:
+		_pshot += 1
+		if _pshot == 25:
+			get_viewport().get_texture().get_image().save_png(main.shot)
+			print("PAUSESHOT")
+			get_tree().quit()
 	var s := get_viewport().get_visible_rect().size
 	pause_btn.position = Vector2(s.x * 0.5 - 32, 38)
-	pause_btn.visible = overlay == null and wheel == null
+	pause_btn.visible = false      # Lote 39: a pausa é tocar no minimapa
 
 # ---------------- utilidades de interface ----------------
 ## rolagem por arrasto (dedo ou mouse) nas listas: passou de 12 px na vertical = rolando; o botão
@@ -403,14 +410,15 @@ func loading(on: bool, text := "Carregando...") -> void:
 	t.position = Vector2(0, s.y * 0.44)
 	bg.add_child(t)
 	var tip := Label.new()
-	var tips: Array = preload("res://scripts/title.gd").TIPS
-	tip.text = "Dica: " + tips[randi() % tips.size()]
-	# troca de dica a cada 3 s enquanto carrega
+	var TT = preload("res://scripts/title.gd")
+	tip.text = TT.pick_tip()
+	# uma dica diferente a cada 15 s enquanto a tela estiver aberta (tempo real: ignora a câmera lenta da morte)
 	var tm := Timer.new()
-	tm.wait_time = 3.0
+	tm.wait_time = TT.TIP_SECS
+	tm.ignore_time_scale = true
 	tm.process_mode = Node.PROCESS_MODE_ALWAYS
 	tm.autostart = true
-	tm.timeout.connect(func(): tip.text = "Dica: " + tips[randi() % tips.size()])
+	tm.timeout.connect(func(): tip.text = TT.pick_tip())
 	bg.add_child(tm)
 	tip.add_theme_font_size_override("font_size", 20)
 	tip.add_theme_color_override("font_color", Color(0.7, 0.7, 0.72))
@@ -601,7 +609,9 @@ func show_race_menu() -> void:
 	_btn(box, "DESISTIR", func(): _close(); main.missions.fail("Você desistiu"))
 	_btn(box, "CONTINUAR", _close)
 
+var _slot_back := Callable()
 func show_main_menu() -> void:
+	_slot_back = show_main_menu
 	var box := _open("CRAZY THIEF DUDE")
 	_info(box, "versão Godot · fatia de teste", Color(0.6, 0.6, 0.6))
 	var ls := last_slot()
@@ -630,17 +640,214 @@ func show_slots(mode: String) -> void:
 				_btn(box, txt, func(): slot = nn; save_game(); show_slots("save"))
 	if mode == "save":
 		_info(box, "Jogando no slot %d" % slot, Color(0.4, 1, 0.4))
-	_btn(box, "VOLTAR", show_pause if mode == "save" else show_main_menu)
+	_btn(box, "VOLTAR", (func(): show_pause(true)) if mode == "save" else (_slot_back if _slot_back.is_valid() else show_main_menu))
 
-func show_pause() -> void:
-	var box := _open("PAUSA")
-	_btn(box, "CONTINUAR", _close)
-	_btn(box, "SALVAR JOGO (slot %d)" % slot, func(): save_game(); _info(box, "Jogo salvo!", Color(0.4, 1, 0.4)))
-	_btn(box, "SALVAR EM OUTRO SLOT", func(): show_slots("save"))
-	_btn(box, "CONFIGURAÇÕES", func(): show_settings(show_pause))
-	_btn(box, "COLEÇÕES", show_collections)
-	_btn(box, "CÓDIGOS", show_cheats)
-	_btn(box, "MENU INICIAL", func(): save_game(); _to_title())
+## ---------------------------------------------------------------- pausa (Lote 39)
+## Abre ao tocar no minimapa. Fundo = imagem do próprio jogo desfocada (as últimas capturas
+## ficam guardadas e cada pausa sorteia uma), botões inclinados à esquerda e o mapa à direita.
+var _snaps: Array = []          # ImageTexture das últimas pausas (pequenas, já reduzidas)
+var _pause_bg: Texture2D
+const BLUR_SHADER := """
+shader_type canvas_item;
+uniform float rad = 1.6;
+void fragment() {
+	vec2 px = TEXTURE_PIXEL_SIZE * rad;
+	vec4 c = vec4(0.0);
+	float w = 0.0;
+	for (int x = -3; x <= 3; x++) {
+		for (int y = -3; y <= 3; y++) {
+			float k = exp(-float(x * x + y * y) / 6.0);
+			c += texture(TEXTURE, UV + vec2(float(x), float(y)) * px) * k;
+			w += k;
+		}
+	}
+	c /= w;
+	float v = 1.0 - 0.55 * length(UV - vec2(0.5)) ;
+	COLOR = vec4(c.rgb * 0.62 * v, 1.0);
+}
+"""
+var _blur_mat: ShaderMaterial
+
+func _capture_bg() -> void:
+	var img := get_viewport().get_texture().get_image()
+	if img == null or img.is_empty():
+		return
+	img.resize(maxi(16, img.get_width() / 8), maxi(9, img.get_height() / 8), Image.INTERPOLATE_BILINEAR)
+	_snaps.append(ImageTexture.create_from_image(img))
+	if _snaps.size() > 8:
+		_snaps.pop_front()
+
+func show_pause(keep_bg := false) -> void:
+	if not keep_bg and (overlay == null or _pause_bg == null):
+		_capture_bg()
+		if not _snaps.is_empty():
+			_pause_bg = _snaps[randi() % _snaps.size()]
+	_close()
+	get_tree().paused = true
+	var s := get_viewport().get_visible_rect().size
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(root)
+	overlay = root
+	var bg: Control
+	if _pause_bg:
+		var tr := TextureRect.new()
+		tr.texture = _pause_bg
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		if _blur_mat == null:
+			_blur_mat = ShaderMaterial.new()
+			var sh := Shader.new()
+			sh.code = BLUR_SHADER
+			_blur_mat.shader = sh
+		tr.material = _blur_mat
+		bg = tr
+	else:
+		var cr := ColorRect.new()
+		cr.color = Color(0.04, 0.05, 0.08, 0.9)
+		bg = cr
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(bg)
+	# coluna da esquerda
+	var x0 := 40.0
+	var y := maxf(36.0, s.y * 0.5 - 300.0)
+	_pbtn(root, Rect2(x0, y, 560, 104), "CONTINUAR", "play", Color(0.2, 0.55, 1.0), 52, _close)
+	y += 122.0
+	var bw := 470.0
+	var bh := 70.0
+	var items := [
+		["SALVAR JOGO", "save", func(): save_game(); main._msg("Jogo salvo no slot %d" % slot, true)],
+		["NOVO JOGO", "plus", func(): _slot_back = func(): show_pause(true); show_slots("new")],
+		["CONFIGURAÇÕES", "gear", func(): show_settings(func(): show_pause(true))],
+		["CÓDIGOS", "code", show_cheats],
+		["COLEÇÕES", "star", show_collections],
+	]
+	for it in items:
+		_pbtn(root, Rect2(x0 + 10, y, bw, bh), it[0], it[1], Color(1, 1, 1, 0.35), 32, it[2])
+		y += bh + 12.0
+	_pbtn(root, Rect2(x0 + 10, y, bw, 48), "SALVAR EM OUTRO SLOT", "save", Color(1, 1, 1, 0.25), 22, func(): show_slots("save"))
+	y += 62.0
+	_pbtn(root, Rect2(x0 + 10, y, 228, 64), "SAIR", "exit", Color(0.95, 0.2, 0.2), 28, func(): save_game(); get_tree().quit())
+	_pbtn(root, Rect2(x0 + 252, y, 228, 64), "MENU", "menu", Color(0.6, 0.3, 1.0), 28, func(): save_game(); _to_title())
+	# mapa à direita
+	var mw := minf(s.x - 700.0, 560.0)
+	var mx := s.x - mw - 40.0
+	if mw > 240.0:
+		_pbtn(root, Rect2(mx + mw - 430, 30, 430, 62), "VISUALIZAR MAPA", "pin", Color(0.2, 0.55, 1.0), 28, func():
+			_close()
+			main.hud.map_back = func(): show_pause(true)
+			main.hud.open_map())
+		var mr := Rect2(mx, 110, mw, s.y - 150)
+		var pc := Panel.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.06, 0.18, 0.3, 0.92)
+		sb.set_corner_radius_all(16)
+		sb.border_color = Color(1, 1, 1, 0.85)
+		sb.set_border_width_all(3)
+		pc.add_theme_stylebox_override("panel", sb)
+		pc.position = mr.position
+		pc.size = mr.size
+		pc.clip_contents = true
+		pc.mouse_filter = Control.MOUSE_FILTER_STOP
+		root.add_child(pc)
+		pc.draw.connect(func(): main.hud.draw_map_preview(pc, Rect2(Vector2(10, 10), mr.size - Vector2(20, 20))))
+		pc.gui_input.connect(func(ev):
+			if (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT):
+				_close()
+				main.hud.map_back = func(): show_pause(true)
+				main.hud.open_map())
+
+var _pfont: FontVariation
+## botão inclinado da pausa: fundo escuro, faixa colorida à esquerda, ícone e texto em itálico
+func _pbtn(parent: Control, r: Rect2, text: String, icon: String, accent: Color, fs: int, cb: Callable) -> Button:
+	var b := Button.new()
+	b.position = r.position
+	b.size = r.size
+	b.focus_mode = Control.FOCUS_NONE
+	for st in ["normal", "hover", "pressed", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.03, 0.035, 0.05, 0.86) if st != "pressed" else Color(0.12, 0.14, 0.2, 0.95)
+		sb.skew = Vector2(0.22, 0)
+		sb.set_corner_radius_all(6)
+		sb.border_color = Color(1, 1, 1, 0.22) if st != "hover" else Color(1, 1, 1, 0.5)
+		sb.set_border_width_all(2)
+		sb.border_width_left = 9
+		sb.border_color = accent if st != "focus" else accent
+		if st == "normal":
+			sb.border_color = accent
+		sb.shadow_color = Color(0, 0, 0, 0.5)
+		sb.shadow_size = 8
+		b.add_theme_stylebox_override(st, sb)
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	var lb := Label.new()
+	lb.text = text
+	lb.add_theme_font_size_override("font_size", fs)
+	if _pfont == null:
+		_pfont = FontVariation.new()
+		_pfont.base_font = ThemeDB.fallback_font
+		_pfont.variation_embolden = 1.0
+		_pfont.variation_transform = Transform2D(Vector2(1, 0), Vector2(0.2, 1), Vector2.ZERO)
+	lb.add_theme_font_override("font", _pfont)
+	lb.add_theme_color_override("font_color", Color(0.95, 0.95, 0.97))
+	lb.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	lb.add_theme_constant_override("outline_size", 6)
+	lb.position = Vector2(r.size.y * 1.15 + 6, 0)
+	lb.size = Vector2(r.size.x - r.size.y * 1.15 - 10, r.size.y)
+	lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(lb)
+	var ic := Control.new()
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ic.position = Vector2(r.size.y * 0.15 + 8, 0)
+	ic.size = Vector2(r.size.y, r.size.y)
+	b.add_child(ic)
+	ic.draw.connect(func(): _picon(ic, icon, ic.size * 0.5, ic.size.y * 0.3))
+	return b
+
+## ícones da pausa (vetoriais, brancos)
+func _picon(cv: Control, k: String, c: Vector2, r: float) -> void:
+	var w := Color(0.96, 0.96, 0.98)
+	var lw := maxf(2.5, r * 0.16)
+	match k:
+		"play":
+			cv.draw_colored_polygon(PackedVector2Array([c + Vector2(-0.6, -0.85) * r, c + Vector2(0.9, 0) * r, c + Vector2(-0.6, 0.85) * r]), w)
+		"save":
+			cv.draw_rect(Rect2(c - Vector2(0.8, 0.8) * r, Vector2(1.6, 1.6) * r), w, false, lw)
+			cv.draw_rect(Rect2(c + Vector2(-0.45, -0.8) * r, Vector2(0.9, 0.55) * r), w)
+			cv.draw_rect(Rect2(c + Vector2(-0.5, 0.2) * r, Vector2(1.0, 0.6) * r), w, false, lw * 0.8)
+		"plus":
+			cv.draw_arc(c, r * 0.9, 0, TAU, 32, w, lw)
+			cv.draw_line(c + Vector2(-0.5, 0) * r, c + Vector2(0.5, 0) * r, w, lw)
+			cv.draw_line(c + Vector2(0, -0.5) * r, c + Vector2(0, 0.5) * r, w, lw)
+		"gear":
+			for i in 8:
+				var a := i * TAU / 8.0
+				cv.draw_line(c + Vector2(cos(a), sin(a)) * r * 0.55, c + Vector2(cos(a), sin(a)) * r * 0.98, w, lw * 1.6)
+			cv.draw_circle(c, r * 0.65, w)
+			cv.draw_circle(c, r * 0.28, Color(0.03, 0.035, 0.05))
+		"code":
+			cv.draw_polyline(PackedVector2Array([c + Vector2(-0.35, -0.6) * r, c + Vector2(-0.95, 0) * r, c + Vector2(-0.35, 0.6) * r]), w, lw)
+			cv.draw_polyline(PackedVector2Array([c + Vector2(0.35, -0.6) * r, c + Vector2(0.95, 0) * r, c + Vector2(0.35, 0.6) * r]), w, lw)
+			cv.draw_line(c + Vector2(0.2, -0.75) * r, c + Vector2(-0.2, 0.75) * r, w, lw)
+		"star":
+			var pts := PackedVector2Array()
+			for i in 10:
+				var a := -PI / 2.0 + i * PI / 5.0
+				pts.append(c + Vector2(cos(a), sin(a)) * r * (0.95 if i % 2 == 0 else 0.42))
+			cv.draw_colored_polygon(pts, w)
+		"exit":
+			cv.draw_rect(Rect2(c + Vector2(-0.8, -0.85) * r, Vector2(0.9, 1.7) * r), w, false, lw)
+			cv.draw_line(c + Vector2(-0.2, 0) * r, c + Vector2(0.85, 0) * r, w, lw)
+			cv.draw_colored_polygon(PackedVector2Array([c + Vector2(1.0, 0) * r, c + Vector2(0.6, -0.35) * r, c + Vector2(0.6, 0.35) * r]), w)
+		"menu":
+			for i in 3:
+				cv.draw_line(c + Vector2(-0.8, -0.6 + i * 0.6) * r, c + Vector2(0.8, -0.6 + i * 0.6) * r, w, lw * 1.2)
+		"pin":
+			cv.draw_circle(c + Vector2(0, -0.3) * r, r * 0.6, w)
+			cv.draw_colored_polygon(PackedVector2Array([c + Vector2(-0.52, -0.05) * r, c + Vector2(0.52, -0.05) * r, c + Vector2(0, 0.95) * r]), w)
+			cv.draw_circle(c + Vector2(0, -0.3) * r, r * 0.24, Color(0.03, 0.035, 0.05))
 
 ## volta para a tela de título de verdade (recarrega a cena: o mundo é montado de novo ao INICIAR)
 func _to_title() -> void:
@@ -657,7 +864,7 @@ func show_collections() -> void:
 			var l := _info(box, ln[0], ln[1])
 			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			l.add_theme_font_size_override("font_size", 17)
-	_btn(box, "VOLTAR", show_pause)
+	_btn(box, "VOLTAR", func(): show_pause(true))
 
 ## códigos (por enquanto só liga/desliga; os nomes dos códigos virão depois)
 func show_cheats() -> void:
@@ -665,7 +872,7 @@ func show_cheats() -> void:
 	_btn(box, "Vida infinita: %s" % _on(main.god), func(): main.god = not main.god; show_cheats())
 	_btn(box, "Muito dinheiro (+$99.999)", func(): main.money += 99999; main.audio.play("cash"); show_cheats())
 	_info(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4))
-	_btn(box, "VOLTAR", show_pause)
+	_btn(box, "VOLTAR", func(): show_pause(true))
 
 func show_settings(back: Callable) -> void:
 	var box := _open("CONFIGURAÇÕES")
@@ -680,6 +887,7 @@ func show_settings(back: Callable) -> void:
 	_btn(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
 	_btn(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
 	_btn(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
+	_btn(box, "Direção do carro: %s" % ["Setas ◀ ▶", "Analógico"][clampi(int(settings.get("steer", 0)), 0, 1)], func(): settings.steer = 1 - clampi(int(settings.get("steer", 0)), 0, 1); _apply(); show_settings(back))
 	_btn(box, "EDITAR HUD (posição e tamanho dos botões)", func(): open_hud_editor(back))
 	_btn(box, "VOLTAR", back)
 
@@ -720,7 +928,7 @@ func open_hud_editor(back: Callable) -> void:
 		b.add_theme_font_size_override("font_size", 20)
 		b.pressed.connect(cb)
 		row.add_child(b)
-	mk.call("A pé / Dirigindo / Nadando", func(): _hed_mode = (_hed_mode + 1) % 3; _hed_drive = _hed_mode == 1; _hed_flags())
+	mk.call("A pé / Dirigindo / Nadando / Minijogo", func(): _hed_mode = (_hed_mode + 1) % 4; _hed_drive = _hed_mode == 1; _hed_flags())
 	mk.call("  −  ", func(): h.edit_scale(0.9))
 	mk.call("  +  ", func(): h.edit_scale(1.1))
 	# transparência separada: botões, minimapa e textos (0% … 100%, um toque = +15%)
@@ -765,6 +973,10 @@ func _hed_flags() -> void:
 	h.rob_avail = not _hed_drive
 	h.hostage_on = false
 	h.swim_mode = _hed_mode == 2         # nadando: MERGULHAR e SUBIR aparecem para arrumar
+	h.minigame = _hed_mode == 3
+	h.arrows_ok = _hed_drive
+	h.passenger = false
+	h.tuning = false
 	h.shop_label = "LOJA"
 	h.mask_avail = not _hed_drive
 	h.root.queue_redraw()
@@ -772,7 +984,7 @@ func _hed_flags() -> void:
 func _hed_close(save: bool) -> void:
 	var h = main.hud
 	if save:
-		settings["hud_layout"] = h.layout_ovr.duplicate(true)
+		settings["hud_layout2"] = h.layout_ovr.duplicate(true)
 		settings["hud_alpha"] = h.hud_alpha
 		settings["hud_alpha_mm"] = h.mm_alpha
 		settings["hud_alpha_txt"] = h.txt_alpha

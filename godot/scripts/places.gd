@@ -69,6 +69,21 @@ func busy() -> bool:
 		return true
 	return not train.is_empty() or riding or (not bb.is_empty() and bb.phase != "done")
 
+## minijogo em andamento (HUD só com ação e sair): academia, basquete, boliche, pênalti, pesca
+func in_minigame() -> bool:
+	if not train.is_empty() or (not bb.is_empty() and bb.phase != "done"):
+		return true
+	return main.get("minis") != null and main.minis.game in ["bowl", "pen", "fish"]
+
+## botão SAIR do minijogo: termina sem cobrar de novo (basquete paga as cestas já feitas)
+func quit_minigame() -> void:
+	if not train.is_empty():
+		_end_train(false)
+	if not bb.is_empty():
+		_end_bb(true)
+	if main.get("minis") != null and main.minis.game in ["bowl", "pen", "fish"]:
+		main.minis._end(false)
+
 ## mundo reiniciado (morte/prisão): bombas novas, sem jogo de basquete, fora do trem
 func reset() -> void:
 	for p in pumps:

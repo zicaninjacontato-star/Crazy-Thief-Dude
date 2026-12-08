@@ -247,6 +247,8 @@ func _ready() -> void:
 	music.setup(self)
 	hud.radio_pressed.connect(func(): music.next_station())
 	hud.lights_pressed.connect(_toggle_lights)
+	hud.pause_pressed.connect(func(): ui.show_pause())
+	hud.mg_exit_pressed.connect(func(): if places: places.quit_minigame())
 	weather = preload("res://scripts/weather.gd").new()
 	add_child(weather)
 	weather.setup(self)
@@ -806,8 +808,10 @@ func _place_owned(kind: String, col: Color, i: int) -> void:
 func apply_settings(s: Dictionary) -> void:
 	cam_mode = clampi(int(s.get("cam", 1)), 0, 2)
 	if hud:
-		var lo = s.get("hud_layout", {})
+		# Lote 39: layout novo para todo mundo (o "hud_layout" antigo era relativo às posições velhas)
+		var lo = s.get("hud_layout2", {})
 		hud.layout_ovr = lo if lo is Dictionary else {}
+		hud.arrows = int(s.get("steer", 0)) == 0
 		hud.hud_alpha = float(s.get("hud_alpha", 1.0))
 		hud.mm_alpha = float(s.get("hud_alpha_mm", 1.0))
 		hud.txt_alpha = float(s.get("hud_alpha_txt", 1.0))
@@ -3047,6 +3051,8 @@ func _process(dt: float) -> void:
 		fps_acc = 0
 		fps_n = 0
 	hud.driving = player.vehicle != null or not bus_ride.is_empty()
+	hud.arrows_ok = player.vehicle != null and not player.vehicle.get("kind") in ["plane", "heli"]
+	hud.minigame = places != null and places.in_minigame()
 	hud.passenger = passenger_ride or not bus_ride.is_empty() or (places != null and places.riding)
 	hud.reload_avail = combat.MAG.has(combat.weapon) and not combat.dead
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
@@ -5952,7 +5958,7 @@ func _test_views() -> void:
 			ui.open_hud_editor(func(): pass)
 		if frames == 12:
 			hud.edit_sel = "fire"
-			hud.layout_ovr["fire"] = [-300.0, -150.0, 1.0]
+			hud.layout_ovr["foot:fire"] = [-300.0, -150.0, 1.0]
 			hud.edit_scale(1.3)
 			hud.layout_ovr["minimap"] = [40.0, 30.0, 0.8]
 			hud.root.queue_redraw()
@@ -5960,7 +5966,7 @@ func _test_views() -> void:
 			print("HED ovr=", hud.layout_ovr, " fire=", hud.buttons.get("fire"))
 		if frames == 34:
 			ui._hed_close(true)
-			print("HED saved=", ui.settings.get("hud_layout"), " edit=", hud.edit_mode, " paused=", get_tree().paused)
+			print("HED saved=", ui.settings.get("hud_layout2"), " edit=", hud.edit_mode, " paused=", get_tree().paused)
 	if v == "gangpop":
 		var g: String = "g" if frames < 200 else "p"
 		var gc: Vector3 = gangs.T[g].c
@@ -6872,6 +6878,14 @@ func _test_views() -> void:
 
 ## Modo de captura para testes automáticos: --shot=arquivo.png --view=nome
 func _shot_tick() -> void:
+	# teste da pausa (Lote 39): PAUSE=quadro abre a pausa; MGTEST=gym|bb liga um minijogo
+	if OS.get_environment("PAUSE") != "" and frames == int(OS.get_environment("PAUSE")):
+		ui.show_pause()
+	if OS.get_environment("MGTEST") == "bb" and frames == 6:
+		player.global_position = city.sports.spot + Vector3(0, 0.3, 0)
+		places._start_bb()
+	if OS.get_environment("ARROWS") == "0" and frames == 2:
+		hud.arrows = false
 	if frames == 5:
 		match shot_view:
 			"drive":

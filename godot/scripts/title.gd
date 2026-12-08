@@ -150,15 +150,24 @@ func _begin(mode: String) -> void:
 	_next_tip()
 	go.emit(mode)
 
-func _next_tip() -> void:
-	_tip.text = "Dica: " + TIPS[randi() % TIPS.size()]
-	_tip_t = 3.2
+## uma dica diferente a cada 15 s (tempo real: o carregamento trava quadros e o dt engana)
+const TIP_SECS := 15.0
+static var _tip_last := -1
+static func pick_tip() -> String:
+	var i := randi() % TIPS.size()
+	if i == _tip_last:
+		i = (i + 1 + randi() % (TIPS.size() - 1)) % TIPS.size()
+	_tip_last = i
+	return "Dica: " + TIPS[i]
 
-func _process(dt: float) -> void:
-	if loading and not ready_to_play:
-		_tip_t -= dt
-		if _tip_t <= 0.0:
-			_next_tip()
+var _tip_ms := 0
+func _next_tip() -> void:
+	_tip.text = pick_tip()
+	_tip_ms = Time.get_ticks_msec() + int(TIP_SECS * 1000.0)
+
+func _process(_dt: float) -> void:
+	if loading and _tip.visible and Time.get_ticks_msec() >= _tip_ms:
+		_next_tip()
 
 func progress(p: float, what: String) -> void:
 	_bar.size = Vector2(_bar_bg.size.x * clampf(p, 0.0, 1.0), 12)
