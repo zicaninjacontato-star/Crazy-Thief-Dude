@@ -7419,8 +7419,9 @@ func _test_views() -> void:
 		if frames == 4:
 			player.global_position = Vector3(city._center(3), 30.0, -0.5 * city.CELL)
 			cam_pitch = -0.5
-		if frames % 6 == 0 and frames < 90:
-			print("FALL ", frames, " y=", snappedf(player.global_position.y, 0.1), " rag=", player.body.ragdolled, " down=", snappedf(combat.down_t, 0.1), " hp=", snappedf(hp, 0.1), " pose=", player.body.pose, " wounds=", player.body.wounds)
+		if frames % 6 == 0 and frames < 300:
+			var _hy: float = player.body.parts[0].global_position.y if player.body.parts.size() > 0 and is_instance_valid(player.body.parts[0]) else 0.0
+			print("FALL ", frames, " y=", snappedf(player.global_position.y, 0.1), " hipy=", snappedf(_hy, 0.1), " rag=", player.body.ragdolled, " down=", snappedf(combat.down_t, 0.1), " hp=", snappedf(hp, 0.1), " pose=", player.body.pose, " wounds=", player.body.wounds)
 	if v == "autobench" and frames == 10:
 		autobench.start()
 	if v == "deathui":
