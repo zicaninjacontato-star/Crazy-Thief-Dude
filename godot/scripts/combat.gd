@@ -1514,9 +1514,11 @@ func reset_player_state(pos: Vector3) -> void:
 	p.collision_mask = 1
 
 func _respawn(pos: Vector3, text: String) -> void:
+	main._lt = Time.get_ticks_msec()
 	main.end_tuning()
 	var p = main.player
 	reset_player_state(pos)
+	main._lprof("renascer: jogador")
 	main.hp = 100.0
 	main.cam_yaw = 0.0
 	main.money = maxi(0, main.money - 100)
@@ -1526,6 +1528,7 @@ func _respawn(pos: Vector3, text: String) -> void:
 	main.tod = rng.randf_range(0.0, 24.0)
 	if main.estate:
 		main.estate.sync_time()
+	main._lprof("renascer: hora/policia")
 	await main.reset_world_staged()
 	main._msg(text)
 

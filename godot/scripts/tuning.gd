@@ -4,6 +4,7 @@ extends RefCounted
 
 const CM := preload("res://scripts/carmodel.gd")
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 const VM := preload("res://scripts/vehmodel.gd")
 
 ## id -> {name, opts: [nomes], price: [preço por opção]}
@@ -107,7 +108,7 @@ static func apply(c, mods: Dictionary) -> void:
 			n += _big_sticker(c, st, _mi(mods, "sticker"))
 	if n > 0:
 		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
+		mi.mesh = MCPU.commit(st)
 		mi.material_override = CM.vc_mat()
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(mi)
@@ -398,7 +399,7 @@ static func _wheels(c, lv: int) -> void:
 		CM._prim(st, hub, Transform3D(rz, Vector3.ZERO), RIM[lv].lightened(0.2))
 		var mi := MeshInstance3D.new()
 		mi.name = "rim_mod"
-		mi.mesh = st.commit()
+		mi.mesh = MCPU.commit(st)
 		var mat := M.plain(Color.WHITE, 0.25, 0.85 if lv in [1, 3, 5] else 0.3)
 		mat.vertex_color_use_as_albedo = true
 		mi.material_override = mat
@@ -449,7 +450,7 @@ static func _sst() -> SurfaceTool:
 
 ## malha de um grupo de peças presa em "host" (capô, porta-malas, para-choque); sem a peça, no nó "mods"
 static func _attach(c, st: SurfaceTool, host, rest, fallback: Node3D) -> void:
-	var mesh := st.commit()
+	var mesh := MCPU.commit(st)
 	if mesh.get_surface_count() == 0:
 		return
 	var mi := MeshInstance3D.new()
@@ -516,12 +517,12 @@ static func _moto_parts(c, st: SurfaceTool, mods: Dictionary, root: Node3D) -> i
 			_bx(neon, Vector3(0.1, 0.03, 1.1 if not bike else 0.8), Vector3(0, 0.22, 0.0), Color(0.15, 0.45, 1.0))
 			var nm := MeshInstance3D.new()
 			nm.name = "mods_neon"
-			nm.mesh = neon.commit()
+			nm.mesh = MCPU.commit(neon)
 			nm.material_override = CM.vc_lit()
 			root.add_child(nm)
 			n += 1
 	for pair in [[fst, CM.vc_mat()], [lst, CM.vc_lit()]]:
-		var m: Mesh = pair[0].commit()
+		var m: Mesh = MCPU.commit(pair[0])
 		if m.get_surface_count() == 0:
 			continue
 		var mi := MeshInstance3D.new()

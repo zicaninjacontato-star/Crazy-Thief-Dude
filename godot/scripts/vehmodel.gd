@@ -5,6 +5,7 @@ extends RefCounted
 
 const CM := preload("res://scripts/carmodel.gd")
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 
 static func _st() -> SurfaceTool:
 	var st := SurfaceTool.new()
@@ -31,7 +32,7 @@ static func _wheel_mesh(wr: float, width: float, rim: Color) -> Mesh:
 		var b := BoxMesh.new()
 		b.size = Vector3(width + 0.02, wr * 1.25, 0.035)
 		CM._prim(st, b, Transform3D(Basis(Vector3.RIGHT, q * PI / 4.0), Vector3.ZERO), rim.darkened(0.25))
-	return st.commit()
+	return MCPU.commit(st)
 
 static func build(kind: String, paint: Color) -> Dictionary:
 	match kind:
@@ -44,7 +45,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 			CM._ell(fs, Vector3(0, 0.62, 0.1), Vector3(0.36, 0.3, 0.7), paint.darkened(0.15))
 			CM._ell(fs, Vector3(0, 1.05, 0.62), Vector3(0.28, 0.2, 0.1), Color(0.15, 0.2, 0.25))
 			var fm := MeshInstance3D.new()
-			fm.mesh = fs.commit()
+			fm.mesh = MCPU.commit(fs)
 			fm.material_override = CM.vc_mat()
 			d.lean.add_child(fm)
 			return d
@@ -81,11 +82,11 @@ static func _moto(paint: Color) -> Dictionary:
 	# lanterna
 	CM._ell(lit, Vector3(0, 0.8, -0.76), Vector3(0.12, 0.05, 0.04), Color(0.95, 0.06, 0.05))
 	var bm := MeshInstance3D.new()
-	bm.mesh = body.commit()
+	bm.mesh = MCPU.commit(body)
 	bm.material_override = CM.vc_mat()
 	lean.add_child(bm)
 	var lm := MeshInstance3D.new()
-	lm.mesh = lit.commit()
+	lm.mesh = MCPU.commit(lit)
 	lm.material_override = CM.vc_lit()
 	lean.add_child(lm)
 	# garfo dianteiro (esterça): bengalas, guidão, farol, painel, para-lama
@@ -105,11 +106,11 @@ static func _moto(paint: Color) -> Dictionary:
 	CM._ell(fl, Vector3(0, -0.02, 0.16), Vector3(0.12, 0.12, 0.04), Color(1, 0.97, 0.88))
 	CM._ell(fs, Vector3(0, -0.72, 0.06), Vector3(0.14, 0.05, 0.42), paint.darkened(0.2))
 	var fm := MeshInstance3D.new()
-	fm.mesh = fs.commit()
+	fm.mesh = MCPU.commit(fs)
 	fm.material_override = CM.vc_mat()
 	fork.add_child(fm)
 	var flm := MeshInstance3D.new()
-	flm.mesh = fl.commit()
+	flm.mesh = MCPU.commit(fl)
 	flm.material_override = CM.vc_lit()
 	fork.add_child(flm)
 	# rodas visuais (giram; a da frente fica no garfo)
@@ -227,15 +228,15 @@ static func _bus(paint: Color) -> Dictionary:
 		CM._prim(body, _cyl(0.025, H - 1.72, 6), Transform3D(Basis(), Vector3(0.22, 1.39 + (H - 1.72) * 0.5, hz - 2.0 - i * 2.0)), Color(0.85, 0.75, 0.15))
 	CM._prim(body, _cyl(0.025, L - 2.0, 6), Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, H - 0.6, -0.6)), Color(0.75, 0.75, 0.2))
 	var bm := MeshInstance3D.new()
-	bm.mesh = body.commit()
+	bm.mesh = MCPU.commit(body)
 	bm.material_override = CM.vc_mat()
 	root.add_child(bm)
 	var lm := MeshInstance3D.new()
-	lm.mesh = lit.commit()
+	lm.mesh = MCPU.commit(lit)
 	lm.material_override = CM.vc_lit()
 	root.add_child(lm)
 	var gm := MeshInstance3D.new()
-	gm.mesh = glass.commit()
+	gm.mesh = MCPU.commit(glass)
 	var g := StandardMaterial3D.new()
 	g.vertex_color_use_as_albedo = true
 	g.albedo_color = Color(1, 1, 1, 0.6)
@@ -281,7 +282,7 @@ static func _bike(paint: Color) -> Dictionary:
 	for s in [-1.0, 1.0]:
 		CM._box(fr, Vector3(0.1, 0.03, 0.06), Vector3(0.12 * s, 0.34 + 0.12 * s, -0.02 + 0.1 * s), dark)
 	var bm := MeshInstance3D.new()
-	bm.mesh = fr.commit()
+	bm.mesh = MCPU.commit(fr)
 	bm.material_override = CM.vc_mat()
 	lean.add_child(bm)
 	var fork := Node3D.new()
@@ -292,7 +293,7 @@ static func _bike(paint: Color) -> Dictionary:
 	CM._prim(fs, _cyl(0.018, 0.65, 6), Transform3D(Basis(), Vector3(0, -0.3, 0)), Color(0.6, 0.6, 0.62))
 	CM._prim(fs, _cyl(0.015, 0.55, 6), Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(0, 0.08, -0.05)), dark)
 	var fm := MeshInstance3D.new()
-	fm.mesh = fs.commit()
+	fm.mesh = MCPU.commit(fs)
 	fm.material_override = CM.vc_mat()
 	fork.add_child(fm)
 	var wst := _st()
@@ -300,7 +301,7 @@ static func _bike(paint: Color) -> Dictionary:
 	CM._prim(wst, _cyl(wr, 0.045, 22), Transform3D(rz, Vector3.ZERO), Color(0.05, 0.05, 0.05))
 	CM._prim(wst, _cyl(wr * 0.9, 0.05, 22), Transform3D(rz, Vector3.ZERO), Color(0.75, 0.75, 0.78))
 	CM._prim(wst, _cyl(wr * 0.82, 0.055, 22), Transform3D(rz, Vector3.ZERO), Color(0.12, 0.12, 0.12))
-	var wm := wst.commit()
+	var wm := MCPU.commit(wst)
 	var front_w := MeshInstance3D.new()
 	front_w.mesh = wm
 	front_w.material_override = CM.vc_mat()
@@ -352,15 +353,15 @@ static func _truck(paint: Color) -> Dictionary:
 	CM._box(body, Vector3(W + 0.07, 0.35, L - 2.6), Vector3(0, 1.1, -1.25), paint)
 	CM._box(body, Vector3(0.04, 2.6, 0.06), Vector3(0, 2.4, -hz + 0.02), dark)
 	var bm := MeshInstance3D.new()
-	bm.mesh = body.commit()
+	bm.mesh = MCPU.commit(body)
 	bm.material_override = CM.vc_mat()
 	root.add_child(bm)
 	var lm := MeshInstance3D.new()
-	lm.mesh = lit.commit()
+	lm.mesh = MCPU.commit(lit)
 	lm.material_override = CM.vc_lit()
 	root.add_child(lm)
 	var gm := MeshInstance3D.new()
-	gm.mesh = glass.commit()
+	gm.mesh = MCPU.commit(glass)
 	var g := StandardMaterial3D.new()
 	g.vertex_color_use_as_albedo = true
 	g.albedo_color = Color(1, 1, 1, 0.6)

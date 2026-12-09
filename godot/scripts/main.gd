@@ -693,12 +693,20 @@ func _horror_tick(dt: float) -> void:
 
 var _lt := 0
 ## tempo gasto desde a última marca (só nos testes com LOADPROF=1)
+## Lote 52: com _lp_rec (Array) as etapas também são guardadas (teste automático no celular)
+var _lp_rec = null
+var _lp_stage := ""
 func _lprof(what: String) -> void:
-	if OS.get_environment("LOADPROF") == "":
+	var env := OS.get_environment("LOADPROF") != ""
+	if not env and _lp_rec == null:
 		return
 	var now := Time.get_ticks_msec()
 	if _lt > 0:
-		print("LDP ", what, " ", now - _lt, " ms")
+		if env:
+			print("LDP ", what, " ", now - _lt, " ms")
+		if _lp_rec != null:
+			_lp_rec.append("%s %d ms" % [what.strip_edges(), now - _lt])
+	_lp_stage = what.strip_edges()
 	_lt = now
 
 ## passo do carregamento: atualiza a barra e deixa a tela desenhar (2 quadros)
@@ -928,6 +936,14 @@ func _pk_fold(d: int, render_us: int) -> Dictionary:
 			fr[k] = fr.get(k, 0) + sc.prof_us
 			sc.prof_us = 0
 	fr["render"] = render_us
+	# Lote 52: partes dos carros (aparecem junto com "carros": dizem o que dentro dele pesou)
+	var CS = PROF_SCRIPTS["carros"]
+	if CS.prof_midb > 0: fr["carros>lodmedio_montar"] = CS.prof_midb
+	if CS.prof_mid - CS.prof_midb > 0: fr["carros>lodmedio_conferir"] = CS.prof_mid - CS.prof_midb
+	if CS.prof_def > 0: fr["carros>amassar"] = CS.prof_def
+	CS.prof_mid = 0
+	CS.prof_midb = 0
+	CS.prof_def = 0
 	for k in fr:
 		_pk_win[k] = _pk_win.get(k, 0) + fr[k]
 	if d > 90000:
@@ -969,6 +985,13 @@ func _fps_tick() -> void:
 	var gms := RenderingServer.viewport_get_measured_render_time_gpu(vp)
 	if _pk_on:
 		var frd := _pk_fold(d, int(rcpu * 1000.0))
+		# Lote 52: no celular TIME_PROCESS+TIME_PHYSICS dava 40–186 ms com quadros de 20–48 ms (não
+		# serve); com o perfil ligado a CPU passa a ser a soma medida dos scripts + montar o desenho
+		var scu := 0
+		for k in frd:
+			if k != "render" and not (k as String).contains(">"):
+				scu += frd[k]
+		cpu = scu / 1000.0 + rcpu
 		if autobench and autobench.rec:
 			autobench.frame(d, cpu, rcpu, gms, frd)
 	_fps_cpu += cpu
@@ -1006,12 +1029,27 @@ var _res_base := 1.0
 var _res_cur := 1.0
 var _res_ok := 0
 var _res_dyn := OS.has_feature("mobile") or OS.get_environment("DYNRES") == "1"
+var _res_wait := 0
+var _res_gpu_at := 0.0
+var _res_block := 0
 func _dynres(gpu: float, cpu: float) -> void:
 	if not _res_dyn or gpu <= 0.0:
 		return
 	var vp := get_viewport()
 	var lo := maxf(0.42, _res_base * 0.6)
-	if gpu > 24.0 and gpu > cpu * 0.7 and _res_cur > lo + 0.001:
+	# Lote 52: depois de baixar, confere 1 s depois se a GPU ficou mais rápida. No celular do usuário a
+	# GPU continuava em 33–43 ms com 42% (o peso é geometria/sombra, não pixel): a imagem piorava à toa.
+	# Sem ganho de pelo menos 7% = volta o degrau e não tenta de novo por 30 s.
+	if _res_wait > 0:
+		_res_wait -= 1
+		if _res_wait == 0 and gpu > _res_gpu_at * 0.93:
+			_res_cur = minf(_res_base, _res_cur + 0.06)
+			vp.scaling_3d_scale = _res_cur
+			_res_block = Time.get_ticks_msec() + 30000
+		return
+	if gpu > 24.0 and gpu > cpu * 0.7 and _res_cur > lo + 0.001 and Time.get_ticks_msec() > _res_block:
+		_res_gpu_at = gpu
+		_res_wait = 2
 		_res_cur = maxf(lo, _res_cur - 0.06)
 		_res_ok = 0
 		vp.scaling_3d_scale = _res_cur
@@ -8902,6 +8940,7 @@ func _spawn_places() -> void:
 			v.parked = true
 			v.set_meta("amb", true)
 			v._light_bar()          # giroflex + sirene (o jogador liga ao dirigir)
+	_lprof("  lugares: hospital")
 	await _pop_step()
 	# trabalhadores: operários/segurança na obra, seguranças na porta das lojas (sorteio próprio: o mapa não muda)
 	var wr := RandomNumberGenerator.new()
@@ -8910,6 +8949,7 @@ func _spawn_places() -> void:
 		var g := _static_ped(ws[0], ws[1], [Color.WHITE, Color.WHITE, skin[wr.randi() % 3], hair[wr.randi() % 3]], ws[2])
 		g.set_meta("work", ws[2])
 	# (seguranças na porta das lojas removidos a pedido do usuário; só a boate tem segurança)
+	_lprof("  lugares: trabalhadores")
 	await _pop_step()
 	# racha: carros modificados e rodinhas de conversa
 	var rl: Dictionary = city.race_lot
@@ -8925,6 +8965,7 @@ func _spawn_places() -> void:
 			_static_ped(rl.people[k][0], rl.people[k][1], [shirts[k % shirts.size()], Color(0.15, 0.17, 0.25), skin[k % 3], hair[k % 3]])
 		_static_ped(rl.giver + Vector3(0, 0, 1.6), PI, [Color(0.05, 0.05, 0.05), Color(0.05, 0.05, 0.05), skin[0], hair[0]])
 	_spawn_roof_party()
+	_lprof("  lugares: racha/terraços")
 	await _pop_step()
 	# Shopping (Lote 46): carros no estacionamento e clientes parados (vitrines, mesas, 1º andar)
 	var ml: Dictionary = city.mall
@@ -8939,6 +8980,7 @@ func _spawn_places() -> void:
 			var pr: Array = ml.people[k]
 			var sq := _static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [mshirts[k % mshirts.size()], Color(0.15, 0.15, 0.2), skin[k % 3], hair[k % 3]])
 			sq.set_meta("shopper", Rect2(-57.0, -270.5, 22.0, 12.0))     # Lote 47: reage a briga/tiro
+	_lprof("  lugares: shopping")
 	await _pop_step()
 	# viela das gangues: 2 gangsters passando serviço
 	for g in city.gang_hq.keys():
@@ -9178,6 +9220,7 @@ func reset_world_staged() -> void:
 		await get_tree().process_frame
 		if i >= 6 and Time.get_ticks_msec() - t0 > 450:
 			break
+	_lprof("reset: aquecimento (%d ms)" % (Time.get_ticks_msec() - t0))
 
 func reset_world() -> void:
 	_lt = Time.get_ticks_msec()
@@ -9251,6 +9294,7 @@ func reset_world() -> void:
 		islets.spawn_animals()
 	if armybase and armybase.main:
 		armybase.spawn_soldiers()
+	_lprof("reset: aeroporto/ilhotas/base")
 
 ## manutenção (a cada 2 s): tira referências mortas, apaga o fogo e depois a carcaça dos veículos
 ## destruídos (longe e fora da tela) e repõe trânsito e pedestres que sumiram, sempre fora da vista

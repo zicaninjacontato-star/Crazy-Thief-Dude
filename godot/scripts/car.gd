@@ -1,11 +1,17 @@
 extends VehicleBody3D
 static var prof_on := false
 static var prof_us := 0
+## Lote 52: partes do tempo dos carros (só com prof_on): LOD médio (assinatura+montagem), montagem, amassado
+static var prof_mid := 0
+static var prof_midb := 0
+static var prof_def := 0
+static var mid_builds := 0
 ## Carro com física real do Godot (suspensão por roda, atrito, transferência de peso).
 ## Modelo gerado por código (carmodel.gd).
 
 const M := preload("res://scripts/mats.gd")
 const CarModel := preload("res://scripts/carmodel.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 const VehModel := preload("res://scripts/vehmodel.gd")
 const FX := preload("res://scripts/fx.gd")
 
@@ -291,7 +297,7 @@ func _make_lod() -> void:
 			CarModel._box(st, Vector3(0.28, wheel_r * 2.0, wheel_r * 2.0), Vector3(w.position.x, wheel_r, w.position.z), dark)
 	lod_proxy = MeshInstance3D.new()
 	lod_proxy.name = "lod"
-	lod_proxy.mesh = st.commit()
+	lod_proxy.mesh = MCPU.commit(st)
 	lod_proxy.material_override = CarModel.vc_mat()
 	lod_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lod_proxy.visibility_range_begin = d
@@ -404,8 +410,11 @@ func _mid_signature(parts: Array) -> int:
 
 func _mid_build(parts: Array, sig: int) -> void:
 	var am: ArrayMesh = _mid_cache.get(sig)
+	var _bt0 := Time.get_ticks_usec()
 	if am == null:
+		mid_builds += 1
 		var sts := {}
+		var cnt := {}
 		var keys := []
 		var mrid := {}
 		for mi in parts:
@@ -428,19 +437,21 @@ func _mid_build(parts: Array, sig: int) -> void:
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
 					sts[key] = st
 					keys.append(key)
-				sts[key].append_from(mi.mesh, si, xf)
+				MCPU.append(sts[key], MCPU.surf(mi.mesh, si), xf, cnt)      # Lote 52: sem ler de volta da GPU
 		am = ArrayMesh.new()
 		if OS.get_environment("MIDORD") == "1":
 			keys.reverse()
 		var roles := PackedInt32Array()
 		for key2 in keys:
 			var st2: SurfaceTool = sts[key2]
-			st2.commit(am)
+			MCPU.commit(st2, am)
 			roles.append(key2[0])
 		am.set_meta("roles", roles)
 		if _mid_cache.size() > 96:
 			_mid_cache.clear()
 		_mid_cache[sig] = am
+		if prof_on:
+			prof_midb += Time.get_ticks_usec() - _bt0
 	if _mid == null or not is_instance_valid(_mid):
 		_mid = MeshInstance3D.new()
 		_mid.name = "mid"
@@ -1051,13 +1062,15 @@ func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: fl
 		var changed := false
 		var out_vc: Array = []
 		for si in mesh.get_surface_count():
-			var arr := mesh.surface_get_arrays(si)
+			var arr: Array = MCPU.surf(mesh, si)
 			if not hit_s.has(si):
 				out_vc.append(vc[si])
 				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+				MCPU.remember(out, si, arr)
 				out.surface_set_material(si, mesh.surface_get_material(si))
 				continue
-			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			arr = arr.duplicate()           # os arrays guardados são compartilhados: amassar numa cópia
+			var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 			var v0s: PackedVector3Array = v0c[si] if si < v0c.size() and (v0c[si] as PackedVector3Array).size() == vs.size() else vs.duplicate()
 			var any := false
 			for vi in vs.size():
@@ -1083,6 +1096,7 @@ func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: fl
 					arr[Mesh.ARRAY_TANGENT] = null
 			out_vc.append(vs)
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			MCPU.remember(out, si, arr)
 			out.surface_set_material(si, mesh.surface_get_material(si))
 		if false:
 			print("DEF porta mesh=", mi.material_override.resource_name if mi.material_override else "-", " col=", mi.material_override.albedo_color if mi.material_override is StandardMaterial3D else "", " changed=", changed, " lp=", lp.snapped(Vector3.ONE * 0.01), " aabb=", mesh.get_aabb())
@@ -1099,7 +1113,7 @@ static func _vcache(m: ArrayMesh) -> Array:
 		return m.get_meta("vc")
 	var vc: Array = []
 	for si in m.get_surface_count():
-		vc.append(m.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
+		vc.append(MCPU.surf(m, si)[Mesh.ARRAY_VERTEX])
 	m.set_meta("vc", vc)
 	return vc
 
@@ -1237,7 +1251,12 @@ func _physics_process(dt: float) -> void:
 func _physics_process_body(dt: float) -> void:
 	_t += dt
 	if not _dq.is_empty():
-		_deform_queue()
+		if prof_on:
+			var _dt0 := Time.get_ticks_usec()
+			_deform_queue()
+			prof_def += Time.get_ticks_usec() - _dt0
+		else:
+			_deform_queue()
 	if _mainn == null:
 		_mainn = get_tree().current_scene
 	if hold_pol:
@@ -1259,7 +1278,12 @@ func _physics_process_body(dt: float) -> void:
 	if police:
 		for k in _lights.size():
 			_lights[k].visible = (siren_on or beacon) and int(_t * 6.0 + k) % 2 == 0
-	_mid_tick(dt)
+	if prof_on:
+		var _mt := Time.get_ticks_usec()
+		_mid_tick(dt)
+		prof_mid += Time.get_ticks_usec() - _mt
+	else:
+		_mid_tick(dt)
 	# otimização: carro parado longe do jogador "dorme" (sem física) até alguém mexer nele
 	if freeze and (absf(throttle) > 0.01 or driver != null):
 		freeze = false

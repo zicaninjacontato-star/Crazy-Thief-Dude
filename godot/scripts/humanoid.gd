@@ -6,6 +6,7 @@ static var prof_us := 0
 ## Animação procedural de andar/correr/sentar e ragdoll físico de verdade (RigidBody3D + juntas).
 
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 const FXW := preload("res://scripts/fx.gd")
 
 static var _mat: StandardMaterial3D
@@ -649,12 +650,10 @@ func _blob(st: SurfaceTool, c: Vector3, r: Vector3, bone: String, col: Color) ->
 	sm.height = 2.0
 	sm.radial_segments = 8
 	sm.rings = 5
-	_arr_sk(st, sm.get_mesh_arrays(), Transform3D(Basis().scaled(r), c), bone, col)
+	_arr_sk(st, MCPU.prim(sm), Transform3D(Basis().scaled(r), c), bone, col)
 
 func _box_sk(st: SurfaceTool, size: Vector3, c: Vector3, bone: String, col: Color) -> void:
-	var bm := BoxMesh.new()
-	bm.size = size
-	_arr_sk(st, bm.get_mesh_arrays(), Transform3D(Basis(), c), bone, col)
+	_arr_sk(st, MCPU.box(size), Transform3D(Basis(), c), bone, col)
 
 func _arr_sk(st: SurfaceTool, arr: Array, xf: Transform3D, bone: String, col: Color) -> void:
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -732,7 +731,7 @@ static var _parts := {}
 static func _prim(key: String, make: Callable) -> Array:
 	if not _prims.has(key):
 		var m: Mesh = make.call()
-		_prims[key] = [key, m.get_mesh_arrays()]
+		_prims[key] = [key, MCPU.prim(m)]
 	return _prims[key]
 
 func _cap(r: float, h: float) -> Array:
@@ -814,10 +813,8 @@ func set_far(dist: float) -> void:
 		var pkey: String = (_pc[0] as Color).to_html() + (_pc[1] as Color).to_html() + (_pc[2] as Color).to_html()
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var bm := BoxMesh.new()
 		var add := func(size: Vector3, pos: Vector3, col: Color) -> void:
-			bm.size = size
-			var arr: Array = bm.get_mesh_arrays()
+			var arr: Array = MCPU.box(size)
 			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 			for i in arr[Mesh.ARRAY_INDEX]:

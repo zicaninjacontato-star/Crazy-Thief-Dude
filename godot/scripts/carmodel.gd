@@ -5,6 +5,7 @@ extends RefCounted
 ## Frente = +Z, chão em y = 0.
 
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 
 const KINDS := {
 	"sedan": {"L": 4.65, "W": 1.82, "wb": 2.75, "wr": 0.33, "belt": 0.95,
@@ -260,7 +261,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 		bst.begin(Mesh.PRIMITIVE_TRIANGLES)
 		_ell(bst, Vector3.ZERO, Vector3(W * 0.88, 0.2, 0.22), Color.WHITE)
 		var bmi := MeshInstance3D.new()
-		bmi.mesh = bst.commit()
+		bmi.mesh = MCPU.commit(bst)
 		bmi.material_override = paint_m
 		bmi.name = "pc_body"
 		bn.add_child(bmi)
@@ -446,7 +447,7 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
 ## tampa: cada triângulo com a própria normal (sem suavizar com as laterais)
 static func _add_flat(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 	st.generate_normals()
-	var mesh := st.commit()
+	var mesh := MCPU.commit(st)
 	if mesh.get_surface_count() == 0:
 		return
 	var mi := MeshInstance3D.new()
@@ -458,7 +459,7 @@ static func _add_flat(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 static func _add(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 	st.index()
 	st.generate_normals()
-	var mesh := st.commit()
+	var mesh := MCPU.commit(st)
 	if mesh.get_surface_count() == 0:
 		return
 	var mi := MeshInstance3D.new()
@@ -487,7 +488,9 @@ static func vc_lit() -> StandardMaterial3D:
 	return _vl
 
 static func _prim(st: SurfaceTool, mesh: Mesh, xf: Transform3D, col: Color) -> void:
-	var arr: Array = mesh.get_mesh_arrays()
+	_prim_arr(st, MCPU.prim(mesh), xf, col)
+
+static func _prim_arr(st: SurfaceTool, arr: Array, xf: Transform3D, col: Color) -> void:
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -507,13 +510,11 @@ static func _ell(st: SurfaceTool, pos: Vector3, size: Vector3, col: Color) -> vo
 	_prim(st, _sph, Transform3D(Basis().scaled(size), pos), col)
 
 static func _box(st: SurfaceTool, size: Vector3, pos: Vector3, col: Color) -> void:
-	var b := BoxMesh.new()
-	b.size = size
-	_prim(st, b, Transform3D(Basis(), pos), col)
+	_prim_arr(st, MCPU.box(size), Transform3D(Basis(), pos), col)
 
 static func _commit(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
+	mi.mesh = MCPU.commit(st)
 	mi.material_override = mat
 	root.add_child(mi)
 
@@ -623,7 +624,7 @@ static func wheel_mesh(wr: float, s: float, style: Array) -> ArrayMesh:
 		var a := TAU * q / 5.0
 		_ell(st, Vector3(xo + s * 0.012, cos(a) * ri * 0.19, sin(a) * ri * 0.19), Vector3(0.018, 0.022, 0.022), Color(0.8, 0.8, 0.82))
 	_ell(st, Vector3(xo + s * 0.014, 0, 0), Vector3(0.012, ri * 0.16, ri * 0.16), Color(0.12, 0.12, 0.13))
-	var m := st.commit()
+	var m := MCPU.commit(st)
 	_wcache[key] = m
 	return m
 

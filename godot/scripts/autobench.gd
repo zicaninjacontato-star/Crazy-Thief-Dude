@@ -1,4 +1,5 @@
 extends Node
+const Car := preload("res://scripts/car.gd")
 ## Lote 51 — TESTE AUTOMÁTICO (Pausa → CÓDIGOS). O jogo joga sozinho uma sequência fixa de cenas
 ## (parado, a pé, dirigindo, noite, chuva, vila, perseguição 3★, explosões, morrer e renascer),
 ## mede cada quadro com o contador do Lote 49 (CPU por script, GPU, draw calls) e no fim mostra um
@@ -55,6 +56,8 @@ func frame(d_us: int, cpu: float, rcpu: float, gpu: float, fr: Dictionary) -> vo
 	_tri += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 	for k in fr:
 		_scr[k] = _scr.get(k, 0) + fr[k]
+	if d_us > 150000 and main._lp_rec != null:
+		main._lp_rec.append("QUADRO %d ms durante: %s" % [d_us / 1000, main._lp_stage])
 	if d_us > 60000:
 		_spikes.append([d_us / 1000, main._pk_fmt(fr, 1.0)])
 		_spikes.sort_custom(func(a, b): return a[0] > b[0])
@@ -125,6 +128,7 @@ func _drive_from(p: Vector3, v: float) -> void:
 	main.cam_yaw = -PI * 0.5
 	main.cam_pitch = -0.25
 
+var _mb0 := 0
 func _scene(name: String) -> void:
 	await _wait(SETTLE)
 	_fr = PackedInt32Array()
@@ -136,6 +140,7 @@ func _scene(name: String) -> void:
 	_tri = 0
 	_scr = {}
 	_spikes = []
+	_mb0 = Car.mid_builds
 	rec = true
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < int(SC_SECS * 1000.0) and not _cancel:
@@ -167,7 +172,8 @@ func _summary(name: String) -> Dictionary:
 		"p95": _pct(_fr, 0.95), "worst": _pct(_fr, 1.0), "b50": b50, "b100": b100,
 		"cpu": _cpu / n, "gpu": _gpu / n, "rcpu": _rcpu / n, "dc": _dc / n, "tri": _tri / n,
 		"cars": main.cars.size(), "peds": main.peds.size(), "cops": cops,
-		"nodes": get_tree().get_node_count(), "res": main._res_cur, "spikes": _spikes.duplicate()}
+		"nodes": get_tree().get_node_count(), "res": main._res_cur, "spikes": _spikes.duplicate(),
+		"midb": Car.mid_builds - _mb0}
 	var ks: Array = _scr.keys()
 	ks.sort_custom(func(a, b): return _scr[a] > _scr[b])
 	var top: Array = []
@@ -269,8 +275,11 @@ func _respawn_test() -> Dictionary:
 	while (main.ui._resp == null or not is_instance_valid(main.ui._resp)) and Time.get_ticks_msec() - t0 < 20000 and not _cancel:
 		_status.text = "TESTE AUTOMÁTICO 10/10 · morrer e renascer"
 		await get_tree().process_frame
+	main._lp_rec = []
+	main._lp_stage = "tela de morte"
 	if main.ui._resp and is_instance_valid(main.ui._resp):
 		main.ui._resp.pressed.emit()
+	_mb0 = Car.mid_builds
 	_fr = PackedInt32Array()
 	_scr = {}
 	_spikes = []
@@ -296,6 +305,8 @@ func _respawn_test() -> Dictionary:
 	main.god = true
 	var r := _summary("Renascer (do botão até 8 s depois)")
 	r["load_ms"] = load_ms
+	r["stages"] = main._lp_rec.duplicate() if main._lp_rec != null else []
+	main._lp_rec = null
 	results.append(r)
 	return r
 
@@ -321,7 +332,7 @@ func _build(resp: Dictionary, total: float) -> String:
 	var out := PackedStringArray()
 	out.append(_header())
 	out.append("Duração: %.0f s%s" % [total, " (CANCELADO)" if _cancel else ""])
-	out.append("Valores em ms por quadro (média). CPU = lógica+física+montar desenho; GPU = placa de vídeo.")
+	out.append("Valores em ms por quadro (média). CPU = scripts medidos + montar o desenho (sem a física do motor); GPU = placa de vídeo.")
 	var i := 1
 	for r in results:
 		out.append("")
@@ -330,8 +341,11 @@ func _build(resp: Dictionary, total: float) -> String:
 		out.append("  CPU %.1f · GPU %.1f · render(CPU) %.1f · DC %d · tri %dk · res %.0f%%" % [r.cpu, r.gpu, r.rcpu, r.dc, r.tri / 1000, r.res * 100.0])
 		out.append("  carros %d · pessoas %d · policiais %d · nós %d" % [r.cars, r.peds, r.cops, r.nodes])
 		out.append("  top: " + r.top)
+		out.append("  malhas do LOD médio montadas: %d" % r.get("midb", 0))
 		if r.has("load_ms"):
 			out.append("  tela de carregamento: %.1f s" % (r.load_ms / 1000.0))
+			for st in r.get("stages", []):
+				out.append("    · " + st)
 		for sp in r.spikes:
 			out.append("  PICO %d ms: %s" % [sp[0], sp[1]])
 		i += 1

@@ -19,6 +19,7 @@ const TUN_S0 := -292.0
 const EXP_X := 96.0
 const EXP_H := 9.0
 const ROADW := 14.0     # largura do asfalto entre quadras
+const MCPU := preload("res://scripts/meshcpu.gd")
 const SIDE := 4.0       # largura da calçada
 var BLOCK := CELL - ROADW   # lado da laje da quadra (calçada + lotes)
 
@@ -135,8 +136,11 @@ func _flush() -> void:
 			var mi := MeshInstance3D.new()
 			mi.mesh = _batch[mat][ck].commit()
 			mi.material_override = mat
+			if ck is Vector3i and ck.z == 1:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mi)
 	_batch.clear()
+	_bcount.clear()
 
 func _center(i: int) -> float:
 	return (i - (N - 1) * 0.5) * CELL
@@ -180,8 +184,8 @@ func _vc_key(mat: Material):
 ## era UMA malha cobrindo o mapa inteiro: a câmera e principalmente a SOMBRA desenhavam a cidade
 ## toda (≈450 mil triângulos só na sombra). Mesmo material e mesma aparência; só dá para cortar.
 const BATCH_CELL := 256.0
-func _bst(mat: Material, at: Vector3) -> SurfaceTool:
-	var ck := Vector2i(floori(at.x / BATCH_CELL), floori(at.z / BATCH_CELL))
+func _bst(mat: Material, at: Vector3, flat := false) -> SurfaceTool:
+	var ck := Vector3i(floori(at.x / BATCH_CELL), floori(at.z / BATCH_CELL), 1 if flat else 0)
 	if not _batch.has(mat):
 		_batch[mat] = {}
 	var d: Dictionary = _batch[mat]
@@ -191,23 +195,43 @@ func _bst(mat: Material, at: Vector3) -> SurfaceTool:
 		d[ck] = st
 	return d[ck]
 
+## Lote 52: peça rente ao chão (rua, calçada, faixa, grama, piso: topo ≤ 0,22 m e altura ≤ 0,3 m) vai num
+## lote à parte que NÃO projeta sombra — ela continua recebendo sombra. A sombra dela cairia no próprio
+## chão embaixo (invisível) e custava a GPU desenhar todo o piso de novo em cada divisão da sombra.
+func _is_flat(arr: Array, xf: Transform3D) -> bool:
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	if vs.size() == 0 or vs.size() > 64:
+		return false
+	var y0 := INF
+	var y1 := -INF
+	for v in vs:
+		var y: float = (xf * v).y
+		y0 = minf(y0, y)
+		y1 = maxf(y1, y)
+	return y1 <= 0.22 and y1 - y0 <= 0.3
+
 func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
+	_batch_arrays(MCPU.prim(mesh), xf, mat)
+
+## Lote 52 (vindo do Lote 42 da branch de diagnóstico): junta os vértices sem ler nada de volta da
+## GPU — no Vulkan do celular cada leitura faz a CPU esperar a placa (ver meshcpu.gd)
+var _bcount := {}
+func _batch_arrays(arr: Array, xf: Transform3D, mat: Material) -> void:
 	var key = _vc_key(mat)
 	if key == null:
-		_bst(mat, xf.origin).append_from(mesh, 0, xf)
+		MCPU.append(_bst(mat, xf.origin, _is_flat(arr, xf)), arr, xf, _bcount)
 		return
 	var vm: StandardMaterial3D = _vc_mats[key]
 	var col: Color = (mat as StandardMaterial3D).albedo_color
 	if key == "emi":
 		var sm: StandardMaterial3D = mat
 		col = sm.emission.lightened(clampf((sm.emission_energy_multiplier - 1.0) * 0.15, 0.0, 0.35))
-	var arr: Array = mesh.get_mesh_arrays()
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
 	var tg = arr[Mesh.ARRAY_TANGENT]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var stv: SurfaceTool = _bst(vm, xf.origin)
+	var stv: SurfaceTool = _bst(vm, xf.origin, _is_flat(arr, xf))
 	var has_tg: bool = tg != null and tg.size() >= vs.size() * 4
 	for i in ix:
 		stv.set_color(col)
@@ -219,11 +243,11 @@ func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 		stv.add_vertex(xf * vs[i])
 
 func _box(size: Vector3, pos: Vector3, mat: Material, collide := true, parent: Node = self) -> void:
-	var bm := BoxMesh.new()
-	bm.size = size
 	if parent == self:
-		_batch_add(bm, Transform3D(Basis(), pos), mat)
+		_batch_arrays(MCPU.box(size), Transform3D(Basis(), pos), mat)
 	else:
+		var bm := BoxMesh.new()
+		bm.size = size
 		var mi := MeshInstance3D.new()
 		mi.mesh = bm
 		mi.material_override = mat
@@ -2604,9 +2628,7 @@ func _race_lot() -> void:
 
 # ---------------------------------------------------------------- utilidades com rotação
 func _boxr(size: Vector3, xf: Transform3D, mat: Material, collide := true) -> void:
-	var bm := BoxMesh.new()
-	bm.size = size
-	_batch_add(bm, xf, mat)
+	_batch_arrays(MCPU.box(size), xf, mat)
 	if collide:
 		var cs := CollisionShape3D.new()
 		var sh := BoxShape3D.new()
