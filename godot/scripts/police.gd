@@ -855,7 +855,7 @@ func _bust(dt: float, s: int, pp: Vector3) -> void:
 	var v = main.player.vehicle
 	var on_foot: bool = v == null and absf(main.player.global_position.y - pp.y) < 0.5
 	for cp in cops:
-		if not _standing(cp) or main.ai_ignore:
+		if not _standing(cp) or (main.director and main.director.active):
 			continue
 		var d: float = cp.global_position.distance_to(pp)
 		if absf(cp.global_position.y - pp.y) > 1.2:

@@ -67,7 +67,13 @@ var msg_t := 0.0
 var build_id := "dev"
 var audio: Node
 var money := 600
-var hp := 100.0
+## vida infinita: com o código ligado a vida nunca cai (antes caía e voltava no quadro seguinte;
+## numa explosão o dano chegava a 0 antes de voltar e o personagem morria). Só kill_now mata.
+var hp := 100.0:
+	set(v):
+		if god and v < hp and not (combat != null and combat.force_dead):
+			return
+		hp = v
 var gore := true
 var _step_ph := 0.0
 var _lastv := Vector3.ZERO
@@ -852,7 +858,59 @@ func _place_owned(kind: String, col: Color, i: int) -> void:
 		TUNING.apply(c, md)
 
 ## configurações do menu (sangue, gore, qualidade, contador)
+## Contador de FPS verdadeiro. Tempo real (não cai junto com a câmera lenta) e, além dos FPS que
+## aparecem na tela, quanto o aparelho gasta por quadro: CPU (scripts + física + montar o desenho)
+## e GPU (desenhar). Com vsync de 60 Hz o celular só mostra 60/30/20/15 FPS — "20 cravado" quer dizer
+## que o quadro leva entre 33 e 50 ms; "pode ~N" é quantos FPS daria sem essa trava.
+var fps_text := ""
+var _fps_last_us := 0
+var _fps_us := 0
+var _fps_frames := 0
+var _fps_worst := 0
+var _fps_cpu := 0.0
+var _fps_gpu := 0.0
+var _fps_meas := false
+func _fps_tick() -> void:
+	var vp := get_viewport().get_viewport_rid()
+	if not _fps_meas:
+		_fps_meas = true
+		RenderingServer.viewport_set_measure_render_time(vp, true)
+	var now := Time.get_ticks_usec()
+	if _fps_last_us == 0:
+		_fps_last_us = now
+		return
+	var d := now - _fps_last_us
+	_fps_last_us = now
+	_fps_us += d
+	_fps_frames += 1
+	_fps_worst = maxi(_fps_worst, d)
+	var cpu: float = (Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
+	cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+	_fps_cpu += cpu
+	_fps_gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+	if _fps_us >= 500000:
+		var n := float(_fps_frames)
+		fps_show = n / (_fps_us / 1000000.0)
+		var fm := _fps_us / 1000.0 / n
+		var c := _fps_cpu / n
+		var g := _fps_gpu / n
+		var need := maxf(c, g)
+		var pode := 1000.0 / maxf(need, 1.0)
+		var vs := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
+		fps_text = "%d FPS · quadro %.0f ms (pior %.0f) · CPU %.1f · GPU %.1f ms · pode ~%d FPS%s · %s · b%s" % [
+			roundi(fps_show), fm, _fps_worst / 1000.0, c, g, mini(roundi(pode), 999), " · vsync" if vs else "",
+			RenderingServer.get_video_adapter_name(), build_id]
+		_fps_us = 0
+		_fps_frames = 0
+		_fps_worst = 0
+		_fps_cpu = 0.0
+		_fps_gpu = 0.0
+
 func apply_settings(s: Dictionary) -> void:
+	# vsync: ligado = trava em 60/30/20/15; desligado = FPS livre (até 60)
+	var vsync_on: bool = s.get("vsync", false)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_on else DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0 if vsync_on else 60
 	cam_mode = clampi(int(s.get("cam", 1)), 0, 2)
 	if hud:
 		# Lote 39: layout novo para todo mundo (o "hud_layout" antigo era relativo às posições velhas)
@@ -3245,19 +3303,15 @@ func _process(dt: float) -> void:
 		audio.set_siren(sc_on, _sir_src.global_position.distance_to(player.global_position) if sc_on else 999.0)
 	if _tp_in: _ts("f_audio")
 	# HUD
-	fps_acc += dt
-	fps_n += 1
-	if fps_acc > 0.5:
-		fps_show = fps_n / fps_acc
-		fps_acc = 0
-		fps_n = 0
+	_fps_tick()
 	hud.driving = player.vehicle != null or not bus_ride.is_empty()
 	hud.arrows_ok = player.vehicle != null and not player.vehicle.get("kind") in ["plane", "heli"]
 	hud.minigame = places != null and places.in_minigame()
 	hud.passenger = passenger_ride or not bus_ride.is_empty() or (places != null and places.riding)
 	hud.reload_avail = combat.MAG.has(combat.weapon) and not combat.dead
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
-	hud.info.text = "%d FPS · %s · b%s · Fatia de teste Godot" % [round(fps_show), RenderingServer.get_video_adapter_name(), build_id]
+	if hud.info.visible:
+		hud.info.text = fps_text
 	hud.stars.text = "★".repeat(wanted) + "☆".repeat(5 - wanted)
 	hud.money.text = "$%d,00" % money
 	hud.weapon_text = combat.label()
@@ -7120,6 +7174,30 @@ func _test_views() -> void:
 			my_car.linear_velocity = Vector3.ZERO
 			my_car.angular_velocity = Vector3.ZERO
 			_on_flipped(my_car)
+		if sc == "place":
+			if frames == 8:
+				print("L45 place start pp=", player.global_position, " r=", director.spawn("bld", "hut", "Casinha"))
+			if frames > 10 and frames < 70:
+				director.jv = Vector2(0.6, -1.0).limit_length(1.0)
+			if frames == 70:
+				director.jv = Vector2.ZERO
+				print("L45 place mpos=", director._mpos, " dist=", snappedf(director._mpos.distance_to(player.global_position), 0.1), " hud=", hud.visible, " placing=", director.placing)
+			if frames == 74:
+				var n0: int = director.spawned.size()
+				director.confirm_place()
+				print("L45 place done spawned=", director.spawned.size() - n0, " placing=", director.placing, " hud=", hud.visible, " pp=", player.global_position)
+			if frames == 80:
+				director.spawn("ene", "gang_g", "Gangue Verde")
+			if frames == 120:
+				director.cancel_place()
+				print("L45 place cancel placing=", director.placing, " hud=", hud.visible, " block=", hud.input_block)
+		if sc == "god":
+			if frames == 6:
+				god = true
+			if frames >= 20 and frames % 30 == 0 and frames < 200:
+				explode_at(player.global_position + Vector3(1.5, 0.3, 0), 8.0, 400.0)
+			if frames % 15 == 0:
+				print("L45 god ", frames, " hp=", hp, " dead=", combat.dead, " down=", snappedf(combat.down_t, 0.1))
 		if frames == 50 and sc == "die":
 			combat.kill_now()
 		if frames == 6 and sc == "cop":
@@ -7133,6 +7211,22 @@ func _test_views() -> void:
 		if frames == 6 and sc == "fly":
 			flyover.spawn(true)
 			flyover.spawn(false)
+		if sc == "dirwant":
+			if frames == 8:
+				_raise_wanted(14)
+			if frames == 260:
+				print("L45 dw start=", director.start(), " wanted=", wanted, " pp=", player.global_position.snapped(Vector3.ONE * 0.1))
+			if frames > 262 and frames < 360:
+				director.jv = Vector2(0.0, -1.0)
+			if frames == 360:
+				director.jv = Vector2.ZERO
+			if frames % 40 == 0:
+				var hd := -1.0
+				var hc := -1.0
+				if police.heli and is_instance_valid(police.heli):
+					hd = police.heli.global_position.distance_to(player.global_position)
+					hc = police.heli.global_position.distance_to(cam.global_position)
+				print("L45 dw ", frames, " wanted=", wanted, " pp=", player.global_position.snapped(Vector3.ONE * 0.1), " cam=", cam.global_position.snapped(Vector3.ONE), " heli_pl=", snappedf(hd, 0.1), " heli_cam=", snappedf(hc, 0.1), " hp=", hp, " dead=", combat.dead)
 		if sc == "dir":
 			if frames == 10:
 				print("L45 dir start=", director.start())
@@ -7143,7 +7237,9 @@ func _test_views() -> void:
 				director._pitch = -0.5
 			if frames == 75:
 				for it in [["veh", "sport"], ["ene", "gang_g"], ["ene", "gang_p"], ["ani", "javali"], ["obj", "stack"], ["bld", "hut"], ["wpn", "all"]]:
-					print("L45 spawn ", it, " -> ", director.spawn(it[0], it[1]))
+					print("L45 spawn ", it, " -> ", director.spawn(it[0], it[1], str(it[1])))
+					if director.placing:
+						director.confirm_place()
 			if frames % 20 == 0 and frames > 75:
 				var info := []
 				for n in director.spawned:

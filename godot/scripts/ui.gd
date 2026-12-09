@@ -1069,9 +1069,10 @@ func show_spawn(cat: String) -> void:
 	for it in items:
 		var iid: String = it[1]
 		_pb(box2, it[0], func():
-			var r: String = dr.spawn(cat, iid)
+			var r: String = dr.spawn(cat, iid, str(it[0]))
 			_close()
-			main._msg(r + ": " + str(it[0]), true))
+			if r != "":
+				main._msg(r + ": " + str(it[0]), true))
 	_pb(box2, "VOLTAR", func(): show_spawn(""), true, "exit", Color(0.95, 0.2, 0.2))
 
 func show_settings(back: Callable) -> void:
@@ -1086,6 +1087,7 @@ func show_settings(back: Callable) -> void:
 	_pb(box, "Volume do rádio do carro: %d%%" % int(settings.get("radio_vol", 80)), func(): settings.radio_vol = (int(settings.get("radio_vol", 80)) + 20) % 120; _apply(); show_settings(back))
 	_pb(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
 	_pb(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
+	_pb(box, "Limitar FPS (vsync): %s" % ("Ligado (60/30/20)" if settings.get("vsync", false) else "Desligado (FPS livre)"), func(): settings.vsync = not settings.get("vsync", false); _apply(); show_settings(back))
 	_pb(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
 	_pb(box, "Direção do carro: %s" % ["Setas ◀ ▶", "Analógico"][clampi(int(settings.get("steer", 0)), 0, 1)], func(): settings.steer = 1 - clampi(int(settings.get("steer", 0)), 0, 1); _apply(); show_settings(back))
 	_pb(box, "EDITAR HUD (posição e tamanho dos botões)", func(): open_hud_editor(back))

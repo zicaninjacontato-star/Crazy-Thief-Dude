@@ -23,6 +23,15 @@ var _saved := {}
 var _prev_ignore := false
 var _follow_t := 0.0
 var _foe_t := 0.0
+# ---- posicionar (objetos, construções, animais, inimigos): o joystick move um marcador no chão
+var placing := false
+var _pl := {}                    # {cat, id, name}
+var _mpos := Vector3.ZERO
+var _myaw := 0.0
+var _marker: Node3D = null
+var _pl_hud := {}                # estado do HUD antes de posicionar
+var _rot_held := 0.0
+const PLACE_R := 60.0            # longe do personagem (fora do Modo Diretor)
 
 # ---- catálogo do menu de spawn: [rótulo, id]
 const CARS := [["Sedã", "sedan"], ["Hatch", "hatch"], ["SUV", "suv"], ["Picape", "pickup"], ["Esportivo", "sport"],
@@ -110,6 +119,9 @@ func _joy_home() -> Vector2:
 	return Vector2(170, s.y - 170)
 
 func _input(e: InputEvent) -> void:
+	if placing:
+		_place_input(e)
+		return
 	if not active:
 		return
 	if (e is InputEventMouseButton or e is InputEventMouseMotion) and e.device == InputEvent.DEVICE_ID_EMULATION:
@@ -153,6 +165,8 @@ func _process(dt: float) -> void:
 	if _foe_t <= 0.0:
 		_foe_t = 0.5
 		_foes_tick()
+	if placing:
+		_place_tick(dt)
 	if not active:
 		return
 	if main.combat.dead or main.get_tree().paused:
@@ -181,7 +195,8 @@ func _process(dt: float) -> void:
 	if _follow_t <= 0.0:
 		_follow_t = 0.5
 		var w2 = main.world2
-		if w2 == null or w2.sea_dist(_pos.x, _pos.z) < 0.0:
+		# procurado: o personagem fica onde estava (a polícia procura a última posição, não a câmera)
+		if main.wanted <= 0 and (w2 == null or w2.sea_dist(_pos.x, _pos.z) < 0.0):
 			main.player.global_position = Vector3(_pos.x, gy + 0.05, _pos.z)
 	_ui.queue_redraw()
 
@@ -194,6 +209,9 @@ func _ground(p: Vector3) -> float:
 	return y
 
 func _draw_ui() -> void:
+	if placing:
+		_draw_place()
+		return
 	if not active:
 		return
 	var a := clampf(joy_alpha, 0.0, 1.0)
@@ -235,10 +253,18 @@ func _spawn_spot() -> Array:
 		yaw = atan2(-f.x, -f.z)
 	return [pos, yaw]
 
-func spawn(cat: String, id: String) -> String:
+## veículos e armas: na hora, na frente do personagem. O resto: escolhe o lugar com o joystick.
+func spawn(cat: String, id: String, label := "") -> String:
+	if cat in ["obj", "bld", "ani", "ene"]:
+		if cat == "ani" and main.get("islets") == null:
+			return "Indisponível"
+		var sp0 := _spawn_spot()
+		start_place(cat, id, label, sp0[0], sp0[1])
+		return ""
 	var sp := _spawn_spot()
-	var pos: Vector3 = sp[0]
-	var yaw: float = sp[1]
+	return _spawn_at(cat, id, sp[0], sp[1])
+
+func _spawn_at(cat: String, id: String, pos: Vector3, yaw: float) -> String:
 	match cat:
 		"veh":
 			var col := Color.from_hsv(randf(), randf_range(0.3, 0.9), randf_range(0.35, 0.95))
@@ -471,3 +497,228 @@ func _foes_tick() -> void:
 			f.alt_target = best if take else null
 		elif f.get("foe") != null or "foe" in f:
 			f.foe = best if take else null
+
+# ------------------------------------------------------------------ posicionar com o joystick
+func start_place(cat: String, id: String, label: String, pos: Vector3, yaw: float) -> void:
+	if placing:
+		cancel_place()
+	placing = true
+	_pl = {"cat": cat, "id": id, "name": label}
+	_mpos = pos
+	_myaw = yaw
+	_jid = -1
+	_lid = -1
+	jv = Vector2.ZERO
+	_pl_hud = {"vis": main.hud.visible, "blk": main.hud.input_block}
+	main.hud.visible = false
+	main.hud.input_block = true
+	_ui.visible = true
+	_hint_t = 5.0
+	_make_marker(4.2 if cat == "bld" else (2.2 if cat == "ene" else 1.3))
+	_place_tick(0.0)
+
+func _end_place() -> void:
+	placing = false
+	if _marker and is_instance_valid(_marker):
+		_marker.queue_free()
+	_marker = null
+	jv = Vector2.ZERO
+	_jid = -1
+	_lid = -1
+	if not active:
+		main.hud.visible = _pl_hud.get("vis", true)
+		main.hud.input_block = _pl_hud.get("blk", false)
+		_ui.visible = false
+	_ui.queue_redraw()
+
+func confirm_place() -> void:
+	if not placing:
+		return
+	var c: Dictionary = _pl
+	var pos := _mpos
+	var yaw := _myaw
+	_end_place()
+	var r := _spawn_at(c.cat, c.id, pos, yaw)
+	main.audio.play("click", main.player.global_position, -2.0)
+	main._msg(r + ": " + str(c.name), true)
+
+func cancel_place() -> void:
+	if placing:
+		_end_place()
+
+func _make_marker(r: float) -> void:
+	_marker = Node3D.new()
+	main.add_child(_marker)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.no_depth_test = true
+	m.albedo_color = Color(1.0, 0.85, 0.15, 0.75)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = r - 0.12
+	tm.outer_radius = r + 0.12
+	tm.rings = 32
+	tm.ring_segments = 6
+	ring.mesh = tm
+	ring.material_override = m
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_marker.add_child(ring)
+	# seta mostrando a frente (para onde o objeto vai ficar virado)
+	var ar := MeshInstance3D.new()
+	var pm := PrismMesh.new()
+	pm.size = Vector3(0.9, 0.9, 0.08)
+	ar.mesh = pm
+	ar.material_override = m
+	ar.rotation = Vector3(-PI * 0.5, 0, 0)
+	ar.position = Vector3(0, 0.08, -r - 0.6)
+	ar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_marker.add_child(ar)
+	var pin := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.05
+	cm.bottom_radius = 0.05
+	cm.height = 2.4
+	pin.mesh = cm
+	pin.material_override = m
+	pin.position = Vector3(0, 1.2, 0)
+	pin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_marker.add_child(pin)
+
+func _place_tick(dt: float) -> void:
+	if main.combat.dead:
+		cancel_place()
+		return
+	var kj := Vector2.ZERO
+	if Input.is_key_pressed(KEY_W): kj.y -= 1.0
+	if Input.is_key_pressed(KEY_S): kj.y += 1.0
+	if Input.is_key_pressed(KEY_A): kj.x -= 1.0
+	if Input.is_key_pressed(KEY_D): kj.x += 1.0
+	if Input.is_key_pressed(KEY_Q): _myaw += dt * 2.2
+	if Input.is_key_pressed(KEY_E): _myaw -= dt * 2.2
+	var j := jv if kj == Vector2.ZERO else kj.limit_length(1.0)
+	var f: Vector3 = -main.cam.global_basis.z
+	f.y = 0
+	f = f.normalized() if f.length() > 0.01 else Vector3(0, 0, -1)
+	var rt := Vector3(-f.z, 0, f.x)
+	var spd := 12.0 if _pl.get("cat") == "bld" else 8.0
+	if active:
+		spd *= 2.0
+	_mpos += (f * -j.y + rt * j.x) * spd * dt
+	_myaw += _rot_held * dt * 2.2
+	# fora do Modo Diretor o marcador fica perto do personagem (a câmera continua nele)
+	if not active:
+		var pp: Vector3 = main.player.global_position
+		var o := Vector3(_mpos.x - pp.x, 0, _mpos.z - pp.z)
+		if o.length() > PLACE_R:
+			o = o.normalized() * PLACE_R
+			_mpos.x = pp.x + o.x
+			_mpos.z = pp.z + o.z
+	# acompanha o chão (sobe em degrau/calçada, não "pula" para o telhado dos prédios)
+	var q := PhysicsRayQueryParameters3D.create(Vector3(_mpos.x, _mpos.y + 3.0, _mpos.z), Vector3(_mpos.x, -30.0, _mpos.z), 1)
+	var r: Dictionary = main.get_world_3d().direct_space_state.intersect_ray(q)
+	_mpos.y = r.position.y if not r.is_empty() else _ground(Vector3(_mpos.x, _mpos.y + 3.0, _mpos.z))
+	if main.world2 and main.world2.sea_dist(_mpos.x, _mpos.z) > 0.0:
+		_mpos.y = maxf(_mpos.y, main.world2.WATER_Y)
+	if _marker and is_instance_valid(_marker):
+		_marker.global_position = _mpos + Vector3(0, 0.06, 0)
+		_marker.rotation.y = _myaw
+		var pulse := 0.55 + 0.25 * sin(Time.get_ticks_msec() * 0.008)
+		for c in _marker.get_children():
+			(c.material_override as StandardMaterial3D).albedo_color.a = pulse
+	_hint_t -= dt
+	_ui.queue_redraw()
+
+func _pbtn() -> Dictionary:
+	var s := _ui.get_viewport_rect().size
+	return {"ok": Vector2(s.x - 140, s.y - 140), "cancel": Vector2(s.x - 140, 110),
+		"rl": Vector2(s.x - 300, s.y - 110), "rr": Vector2(s.x - 430, s.y - 110)}
+
+func _place_input(e: InputEvent) -> void:
+	if (e is InputEventMouseButton or e is InputEventMouseMotion) and e.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	var s := _ui.get_viewport_rect().size
+	var b := _pbtn()
+	if e is InputEventScreenTouch or e is InputEventMouseButton:
+		var idx: int = e.index if e is InputEventScreenTouch else 99
+		if e is InputEventMouseButton and e.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if e.pressed:
+			if e.position.distance_to(b.ok) < 64.0:
+				confirm_place()
+			elif e.position.distance_to(b.cancel) < 54.0:
+				cancel_place()
+			elif e.position.distance_to(b.rl) < 50.0:
+				_rot_held = -1.0
+				_lid = idx
+			elif e.position.distance_to(b.rr) < 50.0:
+				_rot_held = 1.0
+				_lid = idx
+			elif _jid == -1 and e.position.x < s.x * 0.45:
+				_jid = idx
+				_jc = e.position
+				jv = Vector2.ZERO
+			elif _lid == -1:
+				_lid = idx
+		else:
+			if idx == _jid:
+				_jid = -1
+				jv = Vector2.ZERO
+			if idx == _lid:
+				_lid = -1
+				_rot_held = 0.0
+		get_viewport().set_input_as_handled()
+	elif e is InputEventScreenDrag or e is InputEventMouseMotion:
+		var idx2: int = e.index if e is InputEventScreenDrag else 99
+		if idx2 == _jid:
+			jv = ((e.position - _jc) / 90.0).limit_length(1.0)
+		elif idx2 == _lid and _rot_held == 0.0:
+			if active:
+				_yaw -= e.relative.x * 0.005
+				_pitch = clampf(_pitch - e.relative.y * 0.004, -1.45, 1.2)
+			else:
+				_myaw -= e.relative.x * 0.01
+		get_viewport().set_input_as_handled()
+	elif e is InputEventKey and e.pressed and not e.echo:
+		if e.keycode == KEY_ENTER or e.keycode == KEY_KP_ENTER:
+			confirm_place()
+		elif e.keycode == KEY_ESCAPE:
+			cancel_place()
+
+func _draw_place() -> void:
+	var a := clampf(joy_alpha, 0.25, 1.0)
+	var c := _jc if _jid != -1 else _joy_home()
+	_ui.draw_circle(c, 92.0, Color(0, 0, 0, 0.28 * a))
+	_ui.draw_arc(c, 92.0, 0, TAU, 48, Color(1, 1, 1, 0.55 * a), 3.0, true)
+	_ui.draw_circle(c + jv * 70.0, 40.0, Color(1, 1, 1, 0.6 * a))
+	var b := _pbtn()
+	var f := ThemeDB.fallback_font
+	# criar
+	_ui.draw_circle(b.ok, 60.0, Color(0.1, 0.65, 0.25, 0.85))
+	_ui.draw_arc(b.ok, 60.0, 0, TAU, 48, Color(1, 1, 1, 0.8), 3.0, true)
+	var k: Vector2 = b.ok
+	_ui.draw_polyline(PackedVector2Array([k + Vector2(-24, 2), k + Vector2(-6, 20), k + Vector2(26, -18)]), Color.WHITE, 8.0, true)
+	_ui.draw_string(f, k + Vector2(-60, 86), "CRIAR", HORIZONTAL_ALIGNMENT_CENTER, 120, 22, Color.WHITE)
+	# cancelar
+	_ui.draw_circle(b.cancel, 46.0, Color(0.8, 0.12, 0.12, 0.8))
+	var x: Vector2 = b.cancel
+	_ui.draw_line(x + Vector2(-15, -15), x + Vector2(15, 15), Color.WHITE, 6.0, true)
+	_ui.draw_line(x + Vector2(15, -15), x + Vector2(-15, 15), Color.WHITE, 6.0, true)
+	# girar
+	for key in ["rl", "rr"]:
+		var g: Vector2 = b[key]
+		_ui.draw_circle(g, 42.0, Color(0, 0, 0, 0.45))
+		_ui.draw_arc(g, 42.0, 0, TAU, 40, Color(1, 1, 1, 0.7), 2.5, true)
+		var sg := 1.0 if key == "rl" else -1.0
+		var pts := PackedVector2Array()
+		for i in 17:
+			var an := lerpf(-PI * 0.9, PI * 0.4, float(i) / 16.0)
+			pts.append(g + Vector2(cos(an) * 18.0 * sg, sin(an) * 18.0))
+		_ui.draw_polyline(pts, Color.WHITE, 5.0, true)
+		var tip := pts[pts.size() - 1]
+		_ui.draw_colored_polygon(PackedVector2Array([tip + Vector2(-9, -3), tip + Vector2(9, -3), tip + Vector2(0, 10)]), Color.WHITE)
+	_ui.draw_string(f, b.rr + Vector2(-80, -58), "GIRAR", HORIZONTAL_ALIGNMENT_CENTER, 290, 20, Color.WHITE)
+	var s := _ui.get_viewport_rect().size
+	var al := 1.0 if _hint_t > 0.0 else 0.75
+	_ui.draw_string(f, Vector2(s.x * 0.5 - 500, 50), str(_pl.get("name", "")).to_upper(), HORIZONTAL_ALIGNMENT_CENTER, 1000, 28, Color(1, 0.88, 0.3, al))
+	_ui.draw_string(f, Vector2(s.x * 0.5 - 500, 84), "Joystick move o marcador · GIRAR vira · CRIAR confirma", HORIZONTAL_ALIGNMENT_CENTER, 1000, 21, Color(1, 1, 1, al))

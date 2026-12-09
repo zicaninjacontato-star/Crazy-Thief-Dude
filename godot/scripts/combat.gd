@@ -1082,7 +1082,7 @@ func _cash_tick() -> void:
 
 func _on_cop_shot(dmg: float, _from: Vector3) -> void:
 	main.audio.play("shot_rifle" if main.wanted >= 3 else "shot_pistol", _from, -3.0)
-	if dead or dmg <= 0.0 or main.ai_ignore:
+	if dead or dmg <= 0.0 or (main.director and main.director.active):
 		return
 	var d: float = dmg * (0.4 if main.player.vehicle != null else 1.0)
 	if main.player.vehicle != null and main.player.vehicle.has_method("take_damage"):

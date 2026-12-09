@@ -45,6 +45,11 @@ func setup(m: Node3D) -> void:
 			var c: Vector3 = sh.center
 			var l2 := _label(Vector3(sh.pos.x + 5.5, 3.3, sh.pos.z + 0.85), PI)
 			_signs[sh.type] = l2
+	# a casinha da vila é sempre do jogador (antes do primeiro save aparecia "VENDE-SE $0")
+	if main.city.estates.has("vila"):
+		owned["vila"] = true
+		if home == "":
+			home = "vila"
 	refresh()
 
 func _label(p: Vector3, yaw: float) -> Label3D:
@@ -110,6 +115,8 @@ func from_dict(d: Dictionary) -> void:
 			owned["vila"] = true
 	else:
 		start = d.get("start", "vila")
+	if main.city.estates.has("vila"):
+		owned["vila"] = true
 	if not owned.has(home):
 		home = ""
 	for t in BIZ:
