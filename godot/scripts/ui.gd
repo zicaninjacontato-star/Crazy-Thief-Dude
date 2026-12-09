@@ -1039,6 +1039,9 @@ func show_cheats() -> void:
 	_pb(box, "Vida infinita: %s" % _on(main.god), func(): main.god = not main.god; show_cheats())
 	_pb(box, "Muito dinheiro (+$99.999)", func(): main.money += 99999; main.audio.play("cash"); show_cheats())
 	_pinfo(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4), 24)
+	# (Lote 48) perfil de CPU na tela: desligado → leve (só o main) → por script (cada .gd) → desligado
+	_pb(box, "Perfil de CPU: %s" % ["DESLIGADO", "LEVE (main)", "POR SCRIPT"][main.prof_mode], func(): main.set_prof((main.prof_mode + 1) % 3); show_cheats(), true, "pin", Color(0.4, 1.0, 0.6))
+	_pinfo(box, "Mostra no canto esquerdo os ms por quadro de MAIN_phys, MAIN_proc, dos trechos do main e (POR SCRIPT) de cada script. Atualiza a cada 1 s.", Color(0.8, 0.8, 0.85), 17)
 	var dr = main.director
 	if dr:
 		_pb(box, "MODO DIRETOR (câmera livre, sem HUD)", func():

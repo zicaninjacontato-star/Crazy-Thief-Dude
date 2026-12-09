@@ -1321,6 +1321,7 @@ func _on_vehicle_destroyed(c) -> void:
 const SHOP_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "LOJA DE ROUPAS"}
 var act_target = null      # corpo ou carro da ação atual
 func _shop_action() -> void:
+	_scan_actions()          # (Lote 48) o botão é calculado 10×/s: confere o estado de agora antes de agir
 	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
 		estate.do_action(shop_action, act_target)
 		return
@@ -2363,10 +2364,22 @@ func _unhandled_input(e: InputEvent) -> void:
 var _tp: Dictionary = {}       # perfil: grupo -> [nós]
 var _tp_acc: Dictionary = {}   # grupo -> [usec, chamadas]
 func _tp_run(phys: bool, dt: float) -> void:
-	for g in _tp:
+	for g in (_tp_order if not _tp_order.is_empty() else _tp.keys()):
+		if not _tp.has(g):
+			continue
 		var t0 := Time.get_ticks_usec()
 		for n in _tp[g]:
-			if is_instance_valid(n) and n.process_mode == Node.PROCESS_MODE_DISABLED and n.has_meta("tp"):
+			if not is_instance_valid(n):
+				continue
+			if n.has_meta("tpp"):
+				# perfil do celular (Lote 48): o nó teve o processamento desligado e é chamado aqui, cronometrado
+				if not n.is_inside_tree() or not n.can_process():
+					continue
+				var b: int = n.get_meta("tpp")
+				if phys:
+					if b & 2 and not n.is_physics_processing(): n._physics_process(dt)
+				elif b & 1 and not n.is_processing(): n._process(dt)
+			elif n.process_mode == Node.PROCESS_MODE_DISABLED and n.has_meta("tp"):
 				if phys and n.has_method("_physics_process"): n._physics_process(dt)
 				elif not phys and n.has_method("_process"): n._process(dt)
 		var e: Array = _tp_acc.get(g, [0, 0])
@@ -2375,6 +2388,149 @@ func _tp_run(phys: bool, dt: float) -> void:
 		_tp_acc[g] = e
 
 var _tp_in := false
+## ---------- (Lote 48) PERFIL DE CPU NO CELULAR: Pausa → CÓDIGOS → "Perfil de CPU" ----------
+## 1 = LEVE: só cronometra o main (MAIN_phys/MAIN_proc e os trechos P_*/M_*), sem mexer em nenhum outro nó.
+## 2 = POR SCRIPT: além disso desliga o _process/_physics_process de cada nó com script e chama todos daqui,
+##     cronometrando por arquivo (.gd). Os nós são recoletados a cada 4 s (essa recoleta custa alguns ms).
+## O quadro aparece no canto esquerdo e é refeito a cada 1 s (média em ms por quadro).
+var prof_mode := 0
+var _tp_order: Array = []
+var _pf_steps := 0
+var _pf_frames := 0
+var _pf_last := 0
+var _pf_win := 0
+var _pf_worst := 0
+var _pf_scan_us := 0
+var _pf_scan_at := 0
+var _pf_layer: CanvasLayer = null
+var _pf_lbl: Label = null
+
+func set_prof(m: int) -> void:
+	_prof_release()
+	prof_mode = m
+	_tp_acc.clear()
+	_pf_steps = 0
+	_pf_frames = 0
+	_pf_worst = 0
+	_pf_last = 0
+	_pf_win = Time.get_ticks_usec()
+	_pf_scan_at = 0
+	if m == 0:
+		if _pf_layer:
+			_pf_layer.visible = false
+		return
+	if _pf_layer == null:
+		_pf_layer = CanvasLayer.new()
+		_pf_layer.layer = 60
+		add_child(_pf_layer)
+		var bg := ColorRect.new()
+		bg.color = Color(0, 0, 0, 0.55)
+		bg.position = Vector2(8, 250)
+		bg.size = Vector2(600, 440)
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pf_layer.add_child(bg)
+		_pf_lbl = Label.new()
+		_pf_lbl.position = Vector2(16, 254)
+		_pf_lbl.size = Vector2(590, 430)
+		_pf_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ls := LabelSettings.new()
+		ls.font_size = 15
+		ls.outline_size = 3
+		ls.outline_color = Color(0, 0, 0)
+		ls.line_spacing = -2
+		_pf_lbl.label_settings = ls
+		_pf_layer.add_child(_pf_lbl)
+	_pf_layer.visible = true
+	_pf_lbl.text = "PERFIL DE CPU: medindo..."
+
+## devolve aos nós o processamento original (sai do modo POR SCRIPT)
+func _prof_release() -> void:
+	if shot_view == "tprof":
+		return
+	for g in _tp:
+		for n in _tp[g]:
+			if is_instance_valid(n) and n.has_meta("tpp"):
+				var b: int = n.get_meta("tpp")
+				n.remove_meta("tpp")
+				if b & 1: n.set_process(true)
+				if b & 2: n.set_physics_process(true)
+	_tp.clear()
+	_tp_order.clear()
+
+func _prof_scan() -> void:
+	var t0 := Time.get_ticks_usec()
+	_prof_release()
+	var prio := {}
+	for n in find_children("*", "", true, false):
+		if n == self or n == player or n.get_script() == null:
+			continue
+		if n.process_mode == Node.PROCESS_MODE_ALWAYS or n.process_mode == Node.PROCESS_MODE_WHEN_PAUSED or not n.can_process():
+			continue
+		var b := 0
+		if n.has_method("_process") and n.is_processing(): b |= 1
+		if n.has_method("_physics_process") and n.is_physics_processing(): b |= 2
+		if b == 0:
+			continue
+		var g: String = n.get_script().resource_path.get_file()
+		if n == player.body or (n is Humanoid and n.get_parent() == player):
+			g = "player_body"
+		if not _tp.has(g):
+			_tp[g] = []
+			prio[g] = n.process_priority
+		prio[g] = mini(prio[g], n.process_priority)
+		_tp[g].append(n)
+		n.set_meta("tpp", b)
+		if b & 1: n.set_process(false)
+		if b & 2: n.set_physics_process(false)
+	_tp_order = _tp.keys()
+	_tp_order.sort_custom(func(a, c): return prio[a] < prio[c])
+	_pf_scan_us = Time.get_ticks_usec() - t0
+
+## chamado 1× por quadro (fora do trecho cronometrado): conta o quadro e redesenha o quadro de 1 em 1 s
+func _prof_tick() -> void:
+	var now := Time.get_ticks_usec()
+	if _pf_last > 0:
+		_pf_worst = maxi(_pf_worst, now - _pf_last)
+	_pf_last = now
+	_pf_frames += 1
+	if prof_mode == 2 and (_pf_scan_at == 0 or now - _pf_scan_at > 4000000):
+		_prof_scan()
+		_pf_scan_at = Time.get_ticks_usec()
+		_pf_last = _pf_scan_at       # a recoleta não conta como quadro lento
+	if now - _pf_win < 1000000 or _pf_frames < 2:
+		return
+	var secs: float = (now - _pf_win) / 1000000.0
+	var fr: float = float(_pf_frames)
+	var ms := func(k: String) -> float: return float(_tp_acc.get(k, [0, 0])[0]) / 1000.0 / fr
+	var lines: Array = []
+	lines.append("PERFIL DE CPU  %s  (ms por quadro, média de %.1f s)" % ["LEVE" if prof_mode == 1 else "POR SCRIPT", secs])
+	lines.append("FPS %.0f · pior quadro %.0f ms · física %.2f passos/quadro · %d nós" % [fr / secs, _pf_worst / 1000.0, _pf_steps / fr, get_tree().get_node_count()])
+	lines.append("MAIN_phys %.2f · MAIN_proc %.2f" % [ms.call("MAIN_phys"), ms.call("MAIN_proc")])
+	if fps_text != "":
+		lines.append(fps_text.replace("\n", " · "))
+	var ks: Array = _tp_acc.keys().filter(func(k): return k != "MAIN_phys" and k != "MAIN_proc")
+	ks.sort_custom(func(a, c): return _tp_acc[a][0] > _tp_acc[c][0])
+	var shown := 0
+	for k in ks:
+		var v: float = ms.call(k)
+		if v < 0.02 or shown >= 18:
+			break
+		var nn: String = k
+		if _tp.has(k):
+			nn = "%s (%d)" % [k, _tp[k].size()]
+		lines.append("%6.2f  %s" % [v, nn])
+		shown += 1
+	if prof_mode == 2:
+		lines.append("recoleta dos nós: %.1f ms a cada 4 s" % (_pf_scan_us / 1000.0))
+	_pf_lbl.text = "\n".join(lines)
+	if shot != "":
+		print("PFUI ", _pf_lbl.text.replace("\n", " | "))
+	_tp_acc.clear()
+	_pf_steps = 0
+	_pf_frames = 0
+	_pf_worst = 0
+	_pf_win = now
+
 var _tsl := 0
 func _ts(n: String) -> void:
 	var now := Time.get_ticks_usec()
@@ -2384,7 +2540,8 @@ func _ts(n: String) -> void:
 		_tp_acc["P_" + n] = e
 	_tsl = now
 func _physics_process(dt: float) -> void:
-	if not _tp.is_empty() and not _tp_in:
+	if (prof_mode > 0 or not _tp.is_empty()) and not _tp_in:
+		_pf_steps += 1
 		_tp_run(true, dt)
 		if true:
 			_tp_in = true
@@ -2758,18 +2915,21 @@ func _crimes(dt: float) -> void:
 		else:
 			_runover_by(loose_car)
 
+## (Lote 48) caixa do veículo (frente/traseira inclusive) como função comum: antes era uma closure criada
+## a cada chamada de _runover_by (todo passo de física para cada veículo andando)
+func _in_veh_box(inv: Transform3D, hs: Vector3, air: bool, pos: Vector3) -> bool:
+	var lp: Vector3 = inv * pos
+	if air:
+		return lp.x * lp.x + lp.z * lp.z < maxf(hs.x, hs.z) * maxf(hs.x, hs.z) and lp.y > -1.9 - 0.9 and lp.y < 1.2
+	return absf(lp.x) < hs.x + 0.45 and absf(lp.z) < hs.z + 0.5 and lp.y > -1.9 and lp.y < hs.y * 2.0 + 0.3
+
 func _runover_by(vc) -> void:
-	if vc != null and vc.linear_velocity.length() > 3.0:
+	if vc != null and vc.linear_velocity.length_squared() > 9.0:
 		var inv: Transform3D = vc.global_transform.affine_inverse()
 		var hs: Vector3 = vc.body_size * 0.5
 		var air: bool = vc.kind in ["heli", "plane"]
 		# caixa do veículo (frente/traseira inclusive); antes era um raio de 2,2 m do centro e quem estava
 		# na frente do para-choque "escorregava" pelo carro sem ser atingido
-		var inside := func(pos: Vector3) -> bool:
-			var lp: Vector3 = inv * pos
-			if air:
-				return Vector2(lp.x, lp.z).length() < maxf(hs.x, hs.z) and lp.y > -1.9 - 0.9 and lp.y < 1.2
-			return absf(lp.x) < hs.x + 0.45 and absf(lp.z) < hs.z + 0.5 and lp.y > -1.9 and lp.y < hs.y * 2.0 + 0.3
 		# (Lote 36) só quem está perto do veículo passa pelo teste da caixa (antes todos os pedestres, todo passo)
 		var vp: Vector3 = vc.global_position
 		var rr: float = maxf(hs.x, hs.z) + 3.5
@@ -2777,7 +2937,7 @@ func _runover_by(vc) -> void:
 		for p in peds:
 			if not is_instance_valid(p) or p.down: continue
 			if p.global_position.distance_squared_to(vp) > rr2: continue
-			if inside.call(p.global_position + Vector3(0, 0.9, 0)):
+			if _in_veh_box(inv, hs, air, p.global_position + Vector3(0, 0.9, 0)):
 				var spd: float = vc.linear_velocity.length()
 				if spd < 8.0:
 					p.knock(vc.linear_velocity * 1.1, 30.0, vc)
@@ -2790,13 +2950,14 @@ func _runover_by(vc) -> void:
 				audio.play("hit", p.global_position, 4.0)
 				audio.play("scream", p.global_position, -2.0)
 				_add_wanted(1)
+				var pp0: Vector3 = p.global_position
 				for q in peds:
-					if q != p and q.global_position.distance_to(p.global_position) < 18.0:
+					if q != p and is_instance_valid(q) and q.global_position.distance_squared_to(pp0) < 324.0:     # 18 m
 						q.scare()
 		# policiais e capangas também (patrulha sem estrela inclusive): devagar derruba, rápido mata
-		if vc.linear_velocity.length() > 4.0:
+		if vc.linear_velocity.length_squared() > 16.0:
 			for c in combat.cops + missions.hostiles():
-				if is_instance_valid(c) and c.global_position.distance_squared_to(vp) < rr2 and not c.down and c.get("knocked") is float and c.knocked <= 0.0 and inside.call(c.global_position + Vector3(0, 0.9, 0)):
+				if is_instance_valid(c) and c.global_position.distance_squared_to(vp) < rr2 and not c.down and c.get("knocked") is float and c.knocked <= 0.0 and _in_veh_box(inv, hs, air, c.global_position + Vector3(0, 0.9, 0)):
 					var spd2: float = vc.linear_velocity.length()
 					if spd2 < 9.0 and c.has_method("knock"):
 						c.knock(vc.linear_velocity * 1.1 + Vector3(0, 1.5, 0), 0.0, vc)
@@ -3016,6 +3177,24 @@ var heat := 0.0
 var cop_kills := 0
 var _indoor := 0.0
 var _cam_allow := 1.0
+## (Lote 48) consultas de física da câmera reaproveitadas todo quadro
+var _cam_sph := _mk_cam_sphere()
+var _cam_sq := _mk_cam_sq()
+var _cam_uq := _mk_ray_q()
+var _cam_cq := _mk_ray_q()
+func _mk_cam_sphere() -> SphereShape3D:
+	var sp := SphereShape3D.new()
+	sp.radius = 0.28
+	return sp
+func _mk_cam_sq() -> PhysicsShapeQueryParameters3D:
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = _cam_sph
+	q.collision_mask = 1
+	return q
+func _mk_ray_q() -> PhysicsRayQueryParameters3D:
+	var q := PhysicsRayQueryParameters3D.new()
+	q.collision_mask = 1
+	return q
 func _raise_wanted(n: int) -> void:
 	if interior != "" or ai_ignore:
 		return
@@ -3081,6 +3260,241 @@ func _banana_tick(dt: float) -> void:
 		audio.play("cash", pp)
 		hud.banner("ARMA SECRETA: BANANA EXPLOSIVA", Color(1.0, 0.88, 0.2), 3.5)
 
+## (Lote 48) qual botão de ação aparece (lojas, porta-malas, corpos, baús, festa, imóveis, missões, serviços,
+## oficina) e se há veículo para entrar: 10×/s em vez de todo quadro. Refeito na hora quando o jogador entra/sai
+## de um veículo, morre ou entra num interior, e sempre antes de executar a ação (_shop_action).
+var _act_acc := 0.0
+var _act_veh := 0
+var _act_dead := false
+var _act_int := ""
+var _est_lbl := ""
+func _scan_actions() -> void:
+	_act_acc = 0.0
+	_act_veh = player.vehicle.get_instance_id() if player.vehicle else 0
+	_act_dead = combat.dead
+	_act_int = interior
+	shop_near = ""
+	shop_action = ""
+	if player.vehicle == null and not combat.dead and not vehanim.busy():
+		if interior != "":
+			var it: Dictionary = world2.interiors[interior]
+			shop_near = interior
+			if player.global_position.distance_to(it.exit) < 2.2:
+				shop_action = "exit"
+			elif player.global_position.distance_to(it.counter) < 2.6:
+				shop_action = "buy"
+		else:
+			# lojas de verdade: o atendimento é no balcão, dentro da loja
+			for sh in city.shops:
+				var cp: Vector3 = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3
+				if Vector2(cp.x - player.global_position.x, cp.z - player.global_position.z).length() < 1.9:
+					if absf(cp.y - player.global_position.y) > 2.0:
+						continue
+					shop_near = sh.type
+					match stype(sh.type):
+						"jewel": shop_action = ""
+						"food": shop_action = "eat"
+						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade", "molotov"] else "snack"
+						"tuning": shop_action = ""
+						"club": shop_action = "drink"
+						_: shop_action = "buy"
+			# esconderijos das gangues: cofre, drogas, armas
+			loot_target = gangs.loot_near(player.global_position)
+			if loot_target != null:
+				shop_action = "loot" if gangs.loot_label(loot_target) != "" else ""
+				shop_near = "loot"
+			# casa segura: cama
+			if not city.safehouse.is_empty() and not city.estates.has("safe") and player.global_position.distance_to(city.safehouse.bed) < 2.0:
+				shop_action = "sleep"
+				shop_near = "safe"
+			# corpos e porta-malas
+			if shop_action == "" and combat.down_t <= 0.0:
+				act_target = null
+				for c in cars:
+					if is_instance_valid(c) and c is VehicleBody3D and not c.dead and (c.get("trunk_node") != null or c.kind == "pickup") and (combat.carrying != null or c.cargo > 0):
+						if c.trunk_world().distance_to(player.global_position) < 1.8:
+							shop_action = "trunk"
+							act_target = c
+				if shop_action == "" and combat.carrying != null:
+					shop_action = "drop"
+				elif shop_action == "":
+					for q in peds:
+						if is_instance_valid(q) and q.down and not q.body.parts.is_empty() and is_instance_valid(q.body.parts[0]) and q.body.parts[0].global_position.distance_squared_to(player.global_position + Vector3(0, 0.4, 0)) < 2.56:
+							shop_action = "carry"
+							act_target = q
+							break
+	# táxi: o serviço começa no botão (não ao entrar); Uber/táxi em serviço: botão para encerrar
+	if player.vehicle != null and not passenger_ride and not combat.dead:
+		if missions.active == "" and player.vehicle.get("kind") == "taxi":
+			shop_action = "fare_on"
+		elif missions.active in ["taxi", "uber"]:
+			shop_action = "fare_off"
+	# paraquedas: caindo do alto (pulou do prédio/aeronave) e com paraquedas → botão ABRIR
+	if player.vehicle == null and not combat.dead and has_chute and not player.chute and not player.is_on_floor() and not player.swimming and player.velocity.y < -3.0 and combat.down_t <= 0.0:
+		if height_above_ground() > 9.0:
+			shop_action = "chute"
+	if player.chute and not combat.dead:
+		shop_action = "chute_cut"
+	# ilhas: baú de tesouro (caverna / fundo do mar) e quiosque de mergulho na praia
+	if player.vehicle == null and not combat.dead and shop_action == "" and islets and islets.main:
+		var ch = islets.chest_near(player.global_position)
+		if ch != null:
+			shop_action = "chest"
+			act_target = ch
+		elif player.global_position.distance_to(islets.shop_pos) < 3.0:
+			shop_action = "beachshop"
+	# festa no terraço: portaria (paga a entrada) e porta da escada lá em cima
+	if player.vehicle == null and not combat.dead and shop_action == "":
+		for rt in city.rooftops:
+			if player.global_position.distance_to(rt.entry) < 2.6:
+				shop_action = "roof_in"
+				act_target = rt
+			elif player.global_position.distance_to(rt.exit) < 2.4:
+				shop_action = "roof_out"
+				act_target = rt
+	# posto/academia/quadra/trem (Lote 29b): no trem o botão também aparece "dirigindo"
+	if places and not combat.dead and interior == "" and (player.vehicle == null or places.riding):
+		var pa: String = places.action_at(player.global_position)
+		if pa != "":
+			shop_action = pa
+	if mall and player.vehicle == null and not combat.dead and interior == "" and shop_action == "":
+		var mla: String = mall.action_at(player.global_position)
+		if mla != "":
+			shop_action = mla
+	# boate: portaria, saída e pista de dança (Lote 28b)
+	if player.vehicle == null and not combat.dead and club_sys and interior == "" and shop_action in ["", "drink"]:
+		var ca: String = club_sys.action_at(player.global_position)
+		if ca != "" and not (shop_action == "drink" and ca == "dance"):
+			shop_action = ca
+	# imóveis à venda/comprados e cofres dos negócios (Lote 28)
+	if player.vehicle == null and not combat.dead and shop_action == "" and estate and interior == "":
+		var ea: Array = estate.action_at(player.global_position)
+		if ea[0] != "":
+			shop_action = ea[0]
+			act_target = ea[1]
+	# negócio próprio não se assalta
+	if shop_action == "rob" and estate and shop_near in estate.biz and estate.biz[shop_near].owned:
+		shop_action = "snack"
+	# no ônibus: SENTAR perto de um banco / LEVANTAR sentado
+	if not bus_ride.is_empty():
+		shop_action = "bus_stand" if bus_ride.sit >= 0 else ("bus_sit" if _bus_near_seat() >= 0 else "")
+	# marcador de missão: botão INICIAR (nunca começa sozinho); no racha, botão do menu da corrida
+	if not combat.dead and not passenger_ride:
+		if missions.active == "" and not missions.near_giver.is_empty():
+			shop_action = "mission"
+		elif missions.active == "race" and missions.race_t >= 0.0:
+			shop_action = "race_menu"
+	# serviços de policial/socorrista (Lote 35): PATRULHA/PLANTÃO na viatura/ambulância e ações do chamado
+	if jobs and not combat.dead and interior == "" and not passenger_ride and bus_ride.is_empty():
+		var ja: String = jobs.action_at()
+		if ja != "" and (shop_action == "" or player.vehicle != null or ja in ["job_cuff", "job_hold", "job_talk"]):
+			shop_action = ja
+	# oficina: entrar com o carro na frente da loja
+	if player.vehicle != null and interior == "" and not combat.dead:
+		for sh in city.shops:
+			if stype(sh.type) == "tuning" and Vector2(sh.pos.x - player.global_position.x, sh.pos.z - player.global_position.z).length() < 7.0 and player.vehicle is VehicleBody3D:
+				shop_action = "tune"
+				shop_near = "tuning"
+				tune_shop = sh
+	# botão do carro só aparece com um veículo por perto
+	var ce := false
+	if player.vehicle == null and interior == "" and not combat.dead:
+		for c in cars:
+			if not is_instance_valid(c) or c.get("dead"):
+				continue
+			var er: float = maxf(c.body_size.z, c.body_size.x) * 0.5 + 3.0
+			if c.global_position.distance_squared_to(player.global_position) < er * er and not police.is_unit_car(c) and (missions.active != "race" or c == missions.job_car) and _reachable(c):
+				ce = true
+				break
+	hud.can_enter = ce
+	var est_lbl: String = ""
+	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
+		est_lbl = estate.label(shop_action, act_target)
+	elif club_sys and shop_action in ["club_in", "club_out", "dance", "drink"]:
+		est_lbl = club_sys.label(shop_action)
+	elif places and shop_action in PLACE_ACTS:
+		est_lbl = places.label(shop_action)
+	elif mall and shop_action in MALL_ACTS:
+		est_lbl = mall.label(shop_action)
+	elif jobs and shop_action.begins_with("job_"):
+		est_lbl = jobs.label(shop_action)
+	_est_lbl = est_lbl
+	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "chute_cut": "SOLTAR", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
+
+## (Lote 48) textos fixos do HUD só são refeitos quando o valor muda (antes: 3 strings formatadas por quadro;
+## o rótulo da arma consultava a tabela de variantes, que monta um dicionário novo a cada chamada)
+var _h_wanted := -1
+var _h_money := -1
+var _h_w := "\u0001"
+var _h_vs := ""
+var _h_cl := -2
+var _h_am := -1
+var _h_rl := false
+var _h_bn := -1
+var _h_gm := -1
+func _hud_texts() -> void:
+	if wanted != _h_wanted:
+		_h_wanted = wanted
+		hud.stars.text = "★".repeat(wanted) + "☆".repeat(5 - wanted)
+	if money != _h_money:
+		_h_money = money
+		hud.money.text = "$%d,00" % money
+	var w: String = combat.weapon
+	var vs: String = str(combat.vsel.get(w, ""))
+	var cl: int = int(combat.clip.get(w, -1))
+	var am: int = int(combat.ammo.get(w, 0))
+	var rl: bool = combat.reload_t > 0.0
+	var bn: int = combat.banana
+	var gm: int = int(combat.ammo.get("grenade", 0)) * 1000 + int(combat.ammo.get("molotov", 0))
+	if w != _h_w or vs != _h_vs or cl != _h_cl or am != _h_am or rl != _h_rl or bn != _h_bn or gm != _h_gm or (cl < 0 and combat.MAG.has(w)):
+		_h_w = w
+		_h_vs = vs
+		_h_cl = cl
+		_h_am = am
+		_h_rl = rl
+		_h_bn = bn
+		_h_gm = gm
+		hud.weapon_text = combat.label()
+
+## (Lote 48) sistemas secundários a 10 Hz quando estão parados; todo quadro só quando têm algo
+## que se move na tela (carro dirigido por eles, trem, fogo preso ao corpo, relíquia girando, minijogo).
+## Cada sistema guarda o próprio acumulador, então nenhum tempo se perde ao trocar de ritmo.
+const SYS_DT := 0.1
+var _sys_acc := {}
+func _sys_run(key: String, sys, active: bool, dt: float) -> void:
+	if sys == null:
+		return
+	var a: float = _sys_acc.get(key, 0.0) + dt
+	if active or a >= SYS_DT:
+		_sys_acc[key] = 0.0
+		sys.tick(a)
+	else:
+		_sys_acc[key] = a
+
+func _systems_tick(dt: float) -> void:
+	if incidents:
+		_sys_run("inc", incidents, not incidents.cases.is_empty() or not incidents.tows.is_empty() or not incidents.gang_resp.is_empty(), dt)
+	if events:
+		_sys_run("ev", events, not events.list.is_empty(), dt)
+	if estate:
+		_sys_run("est", estate, not estate.ev.is_empty(), dt)
+	if club_sys:
+		var club_near := false
+		if not club_sys.c.is_empty():
+			var ce: Vector3 = club_sys.c.entry
+			club_near = Vector2(ce.x - player.global_position.x, ce.z - player.global_position.z).length_squared() < 100.0 * 100.0
+		_sys_run("club", club_sys, club_near or club_sys.bottle_t > 0.0 or club_sys.dancing > 0.0 or club_sys.drunk > 0.0, dt)
+	if collect:
+		_sys_run("coll", collect, not collect._near.is_empty() or (player.vehicle != null and player.vehicle.has_meta("rare")), dt)
+	if places:
+		places.tick(dt)          # trem, elevadores e câmera da viagem: sempre todo quadro
+	if minis:
+		_sys_run("mini", minis, minis.game != "", dt)
+	if jobs:
+		_sys_run("jobs", jobs, jobs.duty != "", dt)
+	if fire:
+		_sys_run("fire", fire, not fire.burning.is_empty() or not fire.patches.is_empty(), dt)
+
 func _process(dt: float) -> void:
 	_banana_tick(dt)
 	if _spk_on:
@@ -3096,7 +3510,9 @@ func _process(dt: float) -> void:
 		_spk_rm.clear()
 		_spk_ad.clear()
 		_spk_last = now
-	if not _tp.is_empty() and not _tp_in:
+	if (prof_mode > 0 or not _tp.is_empty()) and not _tp_in:
+		if prof_mode > 0:
+			_prof_tick()
 		_tp_run(false, dt)
 		if true:
 			_tp_in = true
@@ -3117,26 +3533,11 @@ func _process(dt: float) -> void:
 	_upkeep(dt)
 	if _tp_in: _ts("b_upkeep")
 	frames += 1
+	if frames == 30 and shot != "" and OS.get_environment("PROFM") != "":
+		set_prof(int(OS.get_environment("PROFM")))     # teste: liga o perfil da tela
 	_visits_tick(dt)
 	_horror_tick(dt)
-	if incidents:
-		incidents.tick(dt)
-	if events:
-		events.tick(dt)
-	if estate:
-		estate.tick(dt)
-	if club_sys:
-		club_sys.tick(dt)
-	if collect:
-		collect.tick(dt)
-	if places:
-		places.tick(dt)
-	if minis:
-		minis.tick(dt)
-	if jobs:
-		jobs.tick(dt)
-	if fire:
-		fire.tick(dt)
+	_systems_tick(dt)
 	if _tp_in: _ts("c_systems")
 	_enter_hold_tick(dt)
 	_bus_ride_tick(dt)
@@ -3215,7 +3616,9 @@ func _process(dt: float) -> void:
 	var space := get_world_3d().direct_space_state
 	# dentro de casa (teto logo acima, a pé): câmera mais perto e mais baixa
 	if player.vehicle == null and not aiming and not fp:
-		var uq := PhysicsRayQueryParameters3D.create(tgt.global_position + Vector3(0, 1.0, 0), tgt.global_position + Vector3(0, 5.0, 0), 1)
+		var uq := _cam_uq
+		uq.from = tgt.global_position + Vector3(0, 1.0, 0)
+		uq.to = tgt.global_position + Vector3(0, 5.0, 0)
 		uq.exclude = excl
 		var indoor_hit := not space.intersect_ray(uq).is_empty()
 		_indoor = lerpf(_indoor, 1.0 if indoor_hit else 0.0, minf(1.0, dt * 4.0))
@@ -3225,13 +3628,10 @@ func _process(dt: float) -> void:
 		_indoor = 0.0
 	var want_pos := focus + off
 	# esfera (não só um raio): o plano de corte da câmera não entra na parede pelos lados
-	var sph := SphereShape3D.new()
-	sph.radius = 0.28
-	var sq := PhysicsShapeQueryParameters3D.new()
-	sq.shape = sph
+	# (Lote 48) esfera e consultas criadas uma vez só (antes: SphereShape3D.new() e 3 objetos de consulta por quadro)
+	var sq := _cam_sq
 	sq.transform = Transform3D(Basis(), focus)
 	sq.motion = want_pos - focus
-	sq.collision_mask = 1
 	sq.exclude = excl
 	var fr: PackedFloat32Array = space.cast_motion(sq)
 	var allow := 1.0
@@ -3239,7 +3639,9 @@ func _process(dt: float) -> void:
 		allow = fr[0]
 	elif fr.size() == 2 and fr[0] <= 0.001:
 		# esfera já encostada em algo: volta ao raio simples
-		var cq := PhysicsRayQueryParameters3D.create(focus, want_pos, 1)
+		var cq := _cam_cq
+		cq.from = focus
+		cq.to = want_pos
 		cq.exclude = excl
 		var ch := space.intersect_ray(cq)
 		if not ch.is_empty():
@@ -3307,8 +3709,8 @@ func _process(dt: float) -> void:
 		for c in cars:
 			if not is_instance_valid(c) or c == player.vehicle:
 				continue
-			var cd: float = c.global_position.distance_to(player.global_position)
-			if cd < 9.0 and c.linear_velocity.length() > 8.0 and _snd_t.get(c.get_instance_id(), 0) < nowt:
+			var cd2: float = c.global_position.distance_squared_to(player.global_position)
+			if cd2 < 81.0 and c.linear_velocity.length_squared() > 64.0 and _snd_t.get(c.get_instance_id(), 0) < nowt:
 				_snd_t[c.get_instance_id()] = nowt + 4000
 				audio.play("whoosh", c.global_position, 0.0 if c.kind != "boat" else 3.0)
 	# sons contínuos
@@ -3386,160 +3788,18 @@ func _process(dt: float) -> void:
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
 	if hud.info.visible:
 		hud.info.text = fps_text
-	hud.stars.text = "★".repeat(wanted) + "☆".repeat(5 - wanted)
-	hud.money.text = "$%d,00" % money
-	hud.weapon_text = combat.label()
+	_hud_texts()
 	hud.hp = hp
 	hud.armor = armor
-	shop_near = ""
-	shop_action = ""
 	if _tp_in: _ts("g_hud1")
-	if player.vehicle == null and not combat.dead and not vehanim.busy():
-		if interior != "":
-			var it: Dictionary = world2.interiors[interior]
-			shop_near = interior
-			if player.global_position.distance_to(it.exit) < 2.2:
-				shop_action = "exit"
-			elif player.global_position.distance_to(it.counter) < 2.6:
-				shop_action = "buy"
-		else:
-			# lojas de verdade: o atendimento é no balcão, dentro da loja
-			for sh in city.shops:
-				var cp: Vector3 = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3
-				if Vector2(cp.x - player.global_position.x, cp.z - player.global_position.z).length() < 1.9:
-					if absf(cp.y - player.global_position.y) > 2.0:
-						continue
-					shop_near = sh.type
-					match stype(sh.type):
-						"jewel": shop_action = ""
-						"food": shop_action = "eat"
-						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade", "molotov"] else "snack"
-						"tuning": shop_action = ""
-						"club": shop_action = "drink"
-						_: shop_action = "buy"
-			# esconderijos das gangues: cofre, drogas, armas
-			loot_target = gangs.loot_near(player.global_position)
-			if loot_target != null:
-				shop_action = "loot" if gangs.loot_label(loot_target) != "" else ""
-				shop_near = "loot"
-			# casa segura: cama
-			if not city.safehouse.is_empty() and not city.estates.has("safe") and player.global_position.distance_to(city.safehouse.bed) < 2.0:
-				shop_action = "sleep"
-				shop_near = "safe"
-			# corpos e porta-malas
-			if shop_action == "" and combat.down_t <= 0.0:
-				act_target = null
-				for c in cars:
-					if is_instance_valid(c) and c is VehicleBody3D and not c.dead and (c.get("trunk_node") != null or c.kind == "pickup") and (combat.carrying != null or c.cargo > 0):
-						if c.trunk_world().distance_to(player.global_position) < 1.8:
-							shop_action = "trunk"
-							act_target = c
-				if shop_action == "" and combat.carrying != null:
-					shop_action = "drop"
-				elif shop_action == "":
-					for q in peds:
-						if is_instance_valid(q) and q.down and not q.body.parts.is_empty() and is_instance_valid(q.body.parts[0]) and q.body.parts[0].global_position.distance_to(player.global_position + Vector3(0, 0.4, 0)) < 1.6:
-							shop_action = "carry"
-							act_target = q
-							break
-	# táxi: o serviço começa no botão (não ao entrar); Uber/táxi em serviço: botão para encerrar
-	if player.vehicle != null and not passenger_ride and not combat.dead:
-		if missions.active == "" and player.vehicle.get("kind") == "taxi":
-			shop_action = "fare_on"
-		elif missions.active in ["taxi", "uber"]:
-			shop_action = "fare_off"
-	# paraquedas: caindo do alto (pulou do prédio/aeronave) e com paraquedas → botão ABRIR
-	if player.vehicle == null and not combat.dead and has_chute and not player.chute and not player.is_on_floor() and not player.swimming and player.velocity.y < -3.0 and combat.down_t <= 0.0:
-		if height_above_ground() > 9.0:
-			shop_action = "chute"
-	if player.chute and not combat.dead:
-		shop_action = "chute_cut"
-	# ilhas: baú de tesouro (caverna / fundo do mar) e quiosque de mergulho na praia
-	if player.vehicle == null and not combat.dead and shop_action == "" and islets and islets.main:
-		var ch = islets.chest_near(player.global_position)
-		if ch != null:
-			shop_action = "chest"
-			act_target = ch
-		elif player.global_position.distance_to(islets.shop_pos) < 3.0:
-			shop_action = "beachshop"
-	# festa no terraço: portaria (paga a entrada) e porta da escada lá em cima
-	if player.vehicle == null and not combat.dead and shop_action == "":
-		for rt in city.rooftops:
-			if player.global_position.distance_to(rt.entry) < 2.6:
-				shop_action = "roof_in"
-				act_target = rt
-			elif player.global_position.distance_to(rt.exit) < 2.4:
-				shop_action = "roof_out"
-				act_target = rt
-	# posto/academia/quadra/trem (Lote 29b): no trem o botão também aparece "dirigindo"
-	if places and not combat.dead and interior == "" and (player.vehicle == null or places.riding):
-		var pa: String = places.action_at(player.global_position)
-		if pa != "":
-			shop_action = pa
-	if mall and player.vehicle == null and not combat.dead and interior == "" and shop_action == "":
-		var mla: String = mall.action_at(player.global_position)
-		if mla != "":
-			shop_action = mla
-	# boate: portaria, saída e pista de dança (Lote 28b)
-	if player.vehicle == null and not combat.dead and club_sys and interior == "" and shop_action in ["", "drink"]:
-		var ca: String = club_sys.action_at(player.global_position)
-		if ca != "" and not (shop_action == "drink" and ca == "dance"):
-			shop_action = ca
-	# imóveis à venda/comprados e cofres dos negócios (Lote 28)
-	if player.vehicle == null and not combat.dead and shop_action == "" and estate and interior == "":
-		var ea: Array = estate.action_at(player.global_position)
-		if ea[0] != "":
-			shop_action = ea[0]
-			act_target = ea[1]
-	# negócio próprio não se assalta
-	if shop_action == "rob" and estate and shop_near in estate.biz and estate.biz[shop_near].owned:
-		shop_action = "snack"
-	# no ônibus: SENTAR perto de um banco / LEVANTAR sentado
-	if not bus_ride.is_empty():
-		shop_action = "bus_stand" if bus_ride.sit >= 0 else ("bus_sit" if _bus_near_seat() >= 0 else "")
-	# marcador de missão: botão INICIAR (nunca começa sozinho); no racha, botão do menu da corrida
-	if not combat.dead and not passenger_ride:
-		if missions.active == "" and not missions.near_giver.is_empty():
-			shop_action = "mission"
-		elif missions.active == "race" and missions.race_t >= 0.0:
-			shop_action = "race_menu"
-	# serviços de policial/socorrista (Lote 35): PATRULHA/PLANTÃO na viatura/ambulância e ações do chamado
-	if jobs and not combat.dead and interior == "" and not passenger_ride and bus_ride.is_empty():
-		var ja: String = jobs.action_at()
-		if ja != "" and (shop_action == "" or player.vehicle != null or ja in ["job_cuff", "job_hold", "job_talk"]):
-			shop_action = ja
-	# oficina: entrar com o carro na frente da loja
-	if player.vehicle != null and interior == "" and not combat.dead:
-		for sh in city.shops:
-			if stype(sh.type) == "tuning" and Vector2(sh.pos.x - player.global_position.x, sh.pos.z - player.global_position.z).length() < 7.0 and player.vehicle is VehicleBody3D:
-				shop_action = "tune"
-				shop_near = "tuning"
-				tune_shop = sh
+	_act_acc += dt
+	if _act_acc >= SYS_DT or (player.vehicle.get_instance_id() if player.vehicle else 0) != _act_veh or combat.dead != _act_dead or interior != _act_int:
+		_scan_actions()
 	if _tp_in: _ts("h_shops")
 	hud.action_kind = shop_action
 	hud.crouch_on = player.crouch
 	hud.weapon_kind = combat.weapon
 	hud.heli = player.vehicle != null and player.vehicle.kind == "heli"
-	# botão do carro só aparece com um veículo por perto
-	var ce := false
-	if player.vehicle == null and interior == "" and not combat.dead:
-		for c in cars:
-			if is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(player.global_position) < maxf(c.body_size.z, c.body_size.x) * 0.5 + 3.0 and not police.is_unit_car(c) and (missions.active != "race" or c == missions.job_car) and _reachable(c):
-				ce = true
-				break
-	hud.can_enter = ce
-	var est_lbl: String = ""
-	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
-		est_lbl = estate.label(shop_action, act_target)
-	elif club_sys and shop_action in ["club_in", "club_out", "dance", "drink"]:
-		est_lbl = club_sys.label(shop_action)
-	elif places and shop_action in PLACE_ACTS:
-		est_lbl = places.label(shop_action)
-	elif mall and shop_action in MALL_ACTS:
-		est_lbl = mall.label(shop_action)
-	elif jobs and shop_action.begins_with("job_"):
-		est_lbl = jobs.label(shop_action)
-	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "chute_cut": "SOLTAR", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
 	var pk: String = player.vehicle.kind if player.vehicle else ""
 	hud.gas_name = "SUBIR" if pk == "heli" else "ACEL"
 	hud.brk_name = "DESCER" if pk == "heli" else "FREIO"
@@ -3553,7 +3813,7 @@ func _process(dt: float) -> void:
 	if _tp_in: _ts("j_blips")
 	# rastro até o destino (missão/táxi tem prioridade sobre o ponto marcado no mapa)
 	_route_t -= dt
-	_route_tail(dt, est_lbl)
+	_route_tail(dt, _est_lbl)
 
 var _blip_t := 0.0
 func _make_blips() -> void:
