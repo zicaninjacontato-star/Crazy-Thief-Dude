@@ -676,6 +676,8 @@ func _place(c, pos: Vector3, yaw: float) -> void:
 	c.angular_velocity = Vector3.ZERO
 	c.throttle = 0.0
 	c.brake_in = 1.0
+	if c.get("down") == true:
+		c.down = false
 
 ## ponto de reposição: último ponto alcançado, virado para o próximo
 func _cp_spot(cp: int, lap: int, lane: float) -> Array:

@@ -371,6 +371,7 @@ class Animal extends Node3D:
 	var dead_t := 0.0
 	var mn: Node3D
 	var mdl: Node3D
+	var foe: Node3D = null      # Lote 45 (menu de spawn): outro bicho/inimigo para brigar
 
 	func damage(amount: float, dir: Vector3, _gore := false, _src = null, _zone := "torso") -> bool:
 		if down:
@@ -415,8 +416,15 @@ class Animal extends Node3D:
 			global_position += want * dt
 			global_position.y = clampf(global_position.y, mn.world2.SEA_FLOOR + 0.6, mn.world2.WATER_Y - 1.2)
 		else:
-			var on_foot: bool = pl.vehicle == null and not pl.swimming
-			if hostile and on_foot and d < 15.0 and not mn.combat.dead:
+			var on_foot: bool = pl.vehicle == null and not pl.swimming and not mn.ai_ignore
+			if foe != null and is_instance_valid(foe) and foe.get("down") != true and global_position.distance_to(foe.global_position) < 40.0:
+				var tf: Vector3 = foe.global_position - global_position
+				want = Vector3(tf.x, 0, tf.z).normalized() * spd * 2.4
+				if tf.length() < 1.6 and cd <= 0.0:
+					cd = 1.3
+					foe.damage(12.0, tf.normalized(), false, null, "leg")
+					mn.audio.play("boar" if mn.audio.sounds.has("boar") else "punch", global_position, 0.0)
+			elif hostile and on_foot and d < 15.0 and not mn.combat.dead:
 				want = Vector3(to.x, 0, to.z).normalized() * spd * 2.4
 				if d < 1.5 and cd <= 0.0:
 					cd = 1.3
@@ -433,7 +441,7 @@ class Animal extends Node3D:
 			var np := global_position + want * dt
 			np.x = clampf(np.x, area.position.x, area.end.x)
 			np.z = clampf(np.z, area.position.y, area.end.y)
-			np.y = (mn.islets.ground_h(np.x, np.z) if mn.get("islets") else 0.0) + 0.02
+			np.y = get_meta("gy") if has_meta("gy") else (mn.islets.ground_h(np.x, np.z) if mn.get("islets") else 0.0) + 0.02
 			global_position = np
 		if want.length() > 0.1:
 			rotation.y = lerp_angle(rotation.y, atan2(want.x, want.z), minf(1.0, dt * 6.0))

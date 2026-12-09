@@ -506,7 +506,9 @@ func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float) -> Dictionary:
 				bt = t
 				best = {"kind": "wheel", "car": c, "w": w, "pos": from + dir * t}
 		var drv = main.traffic_sys.driver_of(c)
-		if drv and is_instance_valid(drv):
+		if drv == null and c.has_meta("drv_node"):
+			drv = c.get_meta("drv_node")       # Lote 45: motorista/piloto da polícia também leva tiro
+		if drv and is_instance_valid(drv) and drv is Node3D:
 			var dc: Vector3 = drv.global_transform * Vector3(0, 1.15, 0)
 			var t2 := (dc - from).dot(dir)
 			if t2 > 0.3 and t2 < bt and (from + dir * t2).distance_to(dc) < 0.38:
@@ -521,6 +523,9 @@ func _hit_vehicle_part(vh: Dictionary, dmg: float) -> void:
 		main.audio.play("hit", vh.pos, 2.0)
 	else:
 		FX.blood_burst(main, vh.pos, Vector3.UP, 14)
+		if main.police.shoot_driver(c, dmg):
+			main.audio.play("scream", vh.pos, -4.0)
+			return
 		main.traffic_sys.kill_driver(c)
 		if c.get("police") == true:
 			main.police.cop_attacked(c.global_position)      # atirou no policial: +2 estrelas na hora
@@ -760,7 +765,7 @@ func dodge() -> void:
 
 ## NPC brigando acerta o jogador
 func melee_hit_player(dmg: float, from: Vector3) -> void:
-	if dead or down_t > 0.0 or main.player.vehicle != null:
+	if dead or down_t > 0.0 or main.player.vehicle != null or main.ai_ignore:
 		return
 	if dodge_t > 0.0:
 		main.audio.play("swoosh", main.player.global_position, -4.0)
@@ -965,6 +970,30 @@ func _target(fwd: Vector3, rng_max: float, cone: float):
 			best = c
 	return best
 
+## Lote 45: tiro de perto com arma pesada arranca a parte atingida (espingarda até 6 m; fuzil,
+## sniper e Barrett até 4 m; cabeça só com espingarda/sniper)
+func _shot_gore(t, zone: String) -> void:
+	if not main.gore or t.get("body") == null or not is_instance_valid(t.body) or not t.body.ragdolled:
+		return
+	var w: String = weapon
+	var d: float = t.global_position.distance_to(main.player.global_position)
+	var reach: float = {"shotgun": 6.5, "sniper": 4.5, "rifle": 3.5}.get(w, 0.0)
+	if d > reach:
+		return
+	var bone := ""
+	var sd := "L" if randf() < 0.5 else "R"
+	match zone:
+		"head":
+			bone = "head" if w in ["shotgun", "sniper"] else ""
+		"arm":
+			bone = ("upper" if randf() < 0.6 else "fore") + sd
+		"leg":
+			bone = ("thigh" if randf() < 0.6 else "shin") + sd
+	if bone == "" and w == "shotgun" and d < 3.0:
+		bone = ["upperL", "upperR", "thighL", "thighR"][randi() % 4]
+	if bone != "":
+		t.body.gore_tear(1 + (1 if w == "shotgun" and d < 2.2 else 0), bone)
+
 func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
 	if t.get("is_animal") == true:
 		t.damage(dmg, dir, main.gore)       # animal: sem estrela
@@ -988,6 +1017,7 @@ func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
 			main.missions.on_kill(t)
 		return
 	if t.damage(dmg, dir, main.gore, null, zone):
+		_shot_gore(t, zone)
 		if not hostile:
 			main._add_wanted(2 if was_cop else 1)
 		main.audio.play("scream", t.global_position, -4.0)
@@ -1052,7 +1082,7 @@ func _cash_tick() -> void:
 
 func _on_cop_shot(dmg: float, _from: Vector3) -> void:
 	main.audio.play("shot_rifle" if main.wanted >= 3 else "shot_pistol", _from, -3.0)
-	if dead or dmg <= 0.0:
+	if dead or dmg <= 0.0 or main.ai_ignore:
 		return
 	var d: float = dmg * (0.4 if main.player.vehicle != null else 1.0)
 	if main.player.vehicle != null and main.player.vehicle.has_method("take_damage"):
@@ -1170,13 +1200,23 @@ func _die() -> void:
 	dead_t = 0.0
 	down_t = 0.0
 	var p = main.player
-	if p.vehicle != null:
+	# Lote 45: morreu dentro do veículo = o corpo fica lá dentro (caído no banco). Moto/bicicleta/jet ski
+	# não têm onde ficar: o corpo cai.
+	var inside: bool = p.vehicle != null and str(p.vehicle.get("kind")) not in ["moto"] and p.vehicle.get("subkind") != "jetski" and main.seated != null and is_instance_valid(main.seated)
+	if p.vehicle != null and not inside:
 		main.eject_player(Vector3.UP * 3.0)
 	p.collision_layer = 0
 	p.collision_mask = 0
-	if not p.body.ragdolled:
+	if inside:
+		if main.vehanim.busy():
+			main.vehanim.cancel()
+		main.seated.slumped = true
+		main.seated.animate(0, 0)
+		FX.blood_burst(main, main.seated.global_position + Vector3(0, 1.0, 0), Vector3.UP, 12)
+	elif not p.body.ragdolled:
 		p.body.ragdoll(Vector3(rng.randf_range(-2, 2), 2.0, rng.randf_range(-2, 2)), null, false)
-	FX.blood_burst(main, p.global_position + Vector3(0, 1.2, 0), Vector3.UP, 20)
+	if not inside:
+		FX.blood_burst(main, p.global_position + Vector3(0, 1.2, 0), Vector3.UP, 20)
 	main.hud.wasted = "CPF CANCELADO"
 	main.audio.play("scream", p.global_position)
 	main.missions.fail("Você morreu")

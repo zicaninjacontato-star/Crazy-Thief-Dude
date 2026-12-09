@@ -106,8 +106,10 @@ static func rim_edges() -> Array:
 			var a: Vector2 = sd[0]
 			var b: Vector2 = sd[1]
 			var n: Vector2 = sd[2]
-			if bch and n.y != 0.0 and b.x > SHORE_X - 6.0:
-				b.x = SHORE_X - 6.0
+			# a duna do costão (norte/sul da ilha) termina onde a faixa da praia começa: a faixa continua
+			# além da ilha e as duas areias se cruzavam (areia por cima de areia, Lote 45)
+			if bch and n.y != 0.0 and b.x > BEACH_X0:
+				b.x = BEACH_X0
 			var L := a.distance_to(b)
 			var t := (b - a).normalized()
 			var seg_s := -1.0

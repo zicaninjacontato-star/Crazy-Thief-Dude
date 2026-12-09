@@ -615,8 +615,35 @@ func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 				if "siren_on" in c:
 					c.siren_on = true
 
+## Lote 45: tiro no policial que dirige. Moto: cai com dano (morre se o tiro for forte);
+## viatura: o motorista morre, cai na buzina e o carro segue desgovernado até parar
+func shoot_driver(c, dmg: float) -> bool:
+	for u in units:
+		if u.car != c:
+			continue
+		cop_attacked(c.global_position)
+		if c.kind == "moto":
+			if u.get("fell", false):
+				return true
+			_moto_fall(u, c, dmg)
+			return true
+		if u.out:
+			return true
+		var dn = c.get_meta("drv_node") if c.has_meta("drv_node") else null
+		c.remove_meta("drv_node")
+		units.erase(u)
+		c.siren_on = false
+		c.beacon = true
+		c.ai_target = null
+		if dn != null and is_instance_valid(dn):
+			dn.slumped = true
+			dn.animate(0, 0)
+		main.traffic_sys.drifting.append({"car": c, "t": 0.0, "st": rng.randf_range(-0.6, 0.6), "drv": dn, "cols": [], "horn": rng.randf_range(3.0, 6.0)})
+		return true
+	return false
+
 ## policial cai da moto: corpo em ragdoll com a velocidade da moto; levanta depois e continua a pé
-func _moto_fall(u: Dictionary, c) -> void:
+func _moto_fall(u: Dictionary, c, shot := 0.0) -> void:
 	u.fell = true
 	u.out = true
 	var vel: Vector3 = c.linear_velocity
@@ -643,6 +670,14 @@ func _moto_fall(u: Dictionary, c) -> void:
 	cops.append(cp)
 	var sev := vel.length()
 	main.audio.play("hit", pos, 2.0)
+	if shot > 0.0:
+		# tiro: cai da moto ferido (e morre se o tiro for forte ou a vida acabar)
+		cp.hp -= shot * 1.4
+		if cp.hp <= 0.0 or rng.randf() < 0.35:
+			cp.hit(null, vel + Vector3(0, 2.0, 0), main.gore)
+		else:
+			cp.knock(vel * 0.9 + Vector3(0, 2.0, 0))
+		return
 	if sev > 15.0:
 		cp.hit(null, vel * 1.1 + Vector3(0, 3.0, 0), main.gore)      # rápido demais: morre na queda
 	else:
@@ -752,7 +787,8 @@ func _visibility(dt: float, s: int, pp: Vector3) -> void:
 	var sr := 1.0 if knows else 0.7       # procurando: precisa chegar mais perto para reconhecer
 	if main.get("masked") == true:
 		sr *= 0.6                         # de máscara: mais difícil de reconhecer (não impossível)
-	var eye := pp + Vector3(0, 1.3, 0)
+	sr *= main.stealth_k()                # agachado: só reconhece mais de perto
+	var eye := pp + Vector3(0, main.eye_h(), 0)   # e atrás de cobertura baixa o raio bate nela
 	for u in units:
 		if not seen and u.car.global_position.distance_to(pp) < 55.0 * sr and _los(u.car.global_position + Vector3(0, 1.4, 0), eye, u.car):
 			seen = true
@@ -819,7 +855,7 @@ func _bust(dt: float, s: int, pp: Vector3) -> void:
 	var v = main.player.vehicle
 	var on_foot: bool = v == null and absf(main.player.global_position.y - pp.y) < 0.5
 	for cp in cops:
-		if not _standing(cp):
+		if not _standing(cp) or main.ai_ignore:
 			continue
 		var d: float = cp.global_position.distance_to(pp)
 		if absf(cp.global_position.y - pp.y) > 1.2:

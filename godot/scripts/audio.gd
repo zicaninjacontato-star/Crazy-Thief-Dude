@@ -91,6 +91,7 @@ func _ready() -> void:
 	_pending.append(["tank", _tank_shot])
 	_pending.append(["jet", _jet])
 	_pending.append(["jet_loop", _jet_loop])
+	_pending.append(["rotor_loop", _rotor_loop])
 	_pending.append(["horror", _horror])
 	sounds["bark"] = []
 	for k in 3:
@@ -720,6 +721,31 @@ func _jet_loop() -> AudioStreamWAV:
 	w.loop_begin = fade
 	w.loop_end = n
 	return w
+
+## Lote 45: helicóptero passando ao longe — batida das pás (~11 Hz) sobre ronco grave, em laço
+func _rotor_loop() -> AudioStreamWAV:
+	var dur := 2.0
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var y := 0.0
+	var y2 := 0.0
+	for i in n:
+		var t := i / RATE
+		var w := randf() * 2.0 - 1.0
+		y += 0.12 * (w - y)
+		y2 += 0.02 * (w - y2)
+		var slap := pow(maxf(0.0, sin(TAU * 11.0 * t)), 6.0)
+		out[i] = y * (0.25 + slap * 1.6) + y2 * 2.4 + sin(TAU * 55.0 * t) * 0.08 * (0.5 + slap)
+	var fade := int(0.1 * RATE)
+	for i in fade:
+		var k := float(i) / fade
+		out[n - fade + i] = out[n - fade + i] * (1.0 - k) + out[i] * k
+	var wv := _wav(out)
+	wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wv.loop_begin = fade
+	wv.loop_end = n
+	return wv
 
 ## pneu cantando (freada/derrapagem): chiado agudo com tom que oscila, em laço sem emenda
 func _skid_loop() -> AudioStreamWAV:

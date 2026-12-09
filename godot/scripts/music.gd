@@ -58,6 +58,7 @@ func setup(m: Node3D) -> void:
 		var st0: Dictionary = STATIONS[i]
 		_queue.append({"key": "%s_0" % st0.style, "style": st0.style, "bpm": st0.bpm, "seed": 100 + i * 17})
 	_queue.append({"key": "chase_0", "style": "chase", "bpm": 150.0, "seed": 11})
+	_queue.append({"key": "gang_0", "style": "chase", "bpm": 96.0, "seed": 666})     # Lote 45: perseguição da gangue
 	_queue.append({"key": "club_0", "style": "funk", "bpm": 128.0, "seed": 777})
 	for i in STATIONS.size():
 		var st1: Dictionary = STATIONS[i]
@@ -92,7 +93,8 @@ func _process(dt: float) -> void:
 		_in_car = in_car
 		if in_car:
 			# viatura/ambulância: rádio desligado; carro comum lembra a última estação
-			station = -1 if (car.get("police") == true or car.kind in ["plane", "heli"]) else last_station
+			# Lote 45: avião, helicóptero e barco também têm rádio (só viatura e bicicleta não)
+			station = -1 if (car.get("police") == true or car.get("variant") == "bike") else last_station
 			_instant = true
 			if station >= 0:
 				_announce()
@@ -115,8 +117,8 @@ func _process(dt: float) -> void:
 				_dj(stv.style)
 	elif enabled and main.club_sys and main.club_sys.inside and tracks.has("club_0"):
 		want = "club_0"          # dentro da boate
-	elif enabled and in_car:
-		# a pé não tem música (pedido do usuário); no carro com o rádio desligado só a tensão da perseguição
+	elif enabled and not main.combat.dead:
+		# a pé só toca a tensão (polícia ou gangue atrás de você); sem perseguição não há música a pé
 		want = _mood_tick(dt)
 	_mix(want, dt)
 
@@ -132,6 +134,8 @@ func _mood_tick(dt: float) -> String:
 		var m := ""
 		if main.wanted >= 2 and main.police.knows:
 			m = "chase_0"
+		elif main.gangs and main.gangs.hunter != "" and main.gangs.skulls >= 1:
+			m = "gang_0"
 		_mood = m if tracks.has(m) else ""
 	return _mood
 

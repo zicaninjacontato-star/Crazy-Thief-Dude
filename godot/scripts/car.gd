@@ -530,6 +530,7 @@ func break_glass() -> bool:
 
 ## oficina: conserto (vida, motor, fumaça/fogo e pneus)
 func repair() -> void:
+	down = false
 	hp = 100.0
 	_glass_hits = 0
 	for mi in model_root.find_children("*", "MeshInstance3D", true, false):
@@ -683,6 +684,8 @@ func explode() -> void:
 		_wreck_bike()
 		return
 	dead = true
+	siren_on = false      # Lote 45: viatura explodida não continua tocando a sirene
+	beacon = false
 	hp = 0.0
 	throttle = 0.0
 	ai_target = null
@@ -1122,6 +1125,20 @@ func burst_tire(w: VehicleWheel3D) -> void:
 	if spd > 8.0:
 		apply_torque_impulse(Vector3.UP * mass * randf_range(-1.0, 1.0) * spd * 0.25)
 
+## Lote 45: moto levantada (o piloto montou de novo / voltou ao checkpoint): antes `down` ficava true
+## para sempre e o jogador era derrubado 0,5 s depois de sentar
+func stand_up() -> void:
+	if not down:
+		return
+	down = false
+	var f: Vector3 = global_transform.basis.z
+	f.y = 0.0
+	if f.length() < 0.1:
+		f = Vector3.FORWARD
+	global_transform = Transform3D(Basis(Vector3.UP, atan2(f.x, f.z)), global_position + Vector3(0, 0.35, 0))
+	angular_velocity = Vector3.ZERO
+	linear_velocity = Vector3.ZERO
+
 ## moto: piloto caiu → a moto tomba e desliza
 func fall_over() -> void:
 	if down:
@@ -1263,6 +1280,8 @@ func _physics_process(dt: float) -> void:
 	var lim := max_steer * lerpf(1.0, 0.18, clampf(absf(fs) / 28.0, 0.0, 1.0))
 	steering = move_toward(steering, steer_in * lim, dt * 2.2)
 	_anti_flip(dt)
+	if kind == "moto" and not down and not dead:
+		_moto_grip(dt, fs)
 	if spin.size() > 0:
 		for n in spin:
 			n.rotate_x(fs * dt / wheel_r)
@@ -1385,6 +1404,27 @@ func _ai(dt: float) -> void:
 
 ## Estabilidade estilo jogo de mundo aberto: torque que endireita o carro quando ele inclina demais
 ## e, se mesmo assim virar e ficar parado, ele é recolocado de pé depois de 2,5 s.
+## Lote 45: moto não escorrega de lado na curva (escorregava e não voltava). A velocidade lateral e a
+## guinada além da que o guidão pede são amortecidas — só com a roda da frente quebrada/estourada/torta
+## a moto escorrega de verdade.
+func _moto_grip(dt: float, fs: float) -> void:
+	var front_bad := false
+	for w in wheels:
+		if w.use_as_steering and (w in broken_wheels or w in burst or bent.has(w)):
+			front_bad = true
+	var k := 0.6 if front_bad else 7.0
+	if get_meta("wet", 0.0) > 0.5:
+		k *= 0.7
+	var bx: Vector3 = global_transform.basis.x
+	var lat := linear_velocity.dot(bx)
+	linear_velocity -= bx * lat * minf(1.0, k * dt)
+	# guinada desejada pela geometria do guidão (entre-eixos ~1,5 m)
+	var want := fs * tan(steering) / 1.5
+	var up: Vector3 = global_transform.basis.y
+	var yr := angular_velocity.dot(up)
+	if absf(fs) > 1.0:
+		angular_velocity += up * (want - yr) * minf(1.0, (0.8 if front_bad else 5.0) * dt)
+
 func _anti_flip(dt: float) -> void:
 	if down:
 		return

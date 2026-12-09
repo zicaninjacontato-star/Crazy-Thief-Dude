@@ -1573,6 +1573,9 @@ func _markings() -> void:
 		for q in N + 1:
 			var cross := (q - N * 0.5) * CELL
 			for side in [-1.0, 1.0]:
+				# Lote 45: na borda da grade a faixa ficava fora da rua (em cima da grama)
+				if absf(cross + side * (ROADW * 0.5 + 1.5)) > ext - ROADW * 0.5:
+					continue
 				for st in range(-5, 6):
 					zebra.append(Transform3D(Basis(), Vector3(road + st * 1.2, 0.012, cross + side * (ROADW * 0.5 + 1.5))))
 					zebra.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(cross + side * (ROADW * 0.5 + 1.5), 0.012, road + st * 1.2)))
@@ -3117,10 +3120,11 @@ func _districts() -> void:
 	# ---- NORTE: ruas só de casas
 	# (Lote 35) sem pontas soltas: a rua z=300 começa na saída do túnel (x −128), a z=378 numa travessa
 	# em x −52, e as duas terminam no travessa da praia (x 246)
-	_road(Vector3(-128, 0, 300), Vector3(246, 0, 300), 12.0)
-	_road(Vector3(-52, 0, 378), Vector3(246, 0, 378), 12.0)
+	# (Lote 45) terminam na rua x=224 (que segue até z=378): a travessa em x=246 ficava debaixo da areia
+	# da praia (aparecia no minimapa, mas não no jogo)
+	_road(Vector3(-128, 0, 300), Vector3(224, 0, 300), 12.0)
+	_road(Vector3(-52, 0, 378), Vector3(224, 0, 378), 12.0)
 	_road(Vector3(-52, 0, 300), Vector3(-52, 0, 378), 11.0)
-	_road(Vector3(246, 0, 300), Vector3(246, 0, 378), 11.0)
 	for x in [-96.0, 224.0]:
 		_road(Vector3(x, 0, e), Vector3(x, 0, 378.0 if x > 0.0 else 300.0), 12.0)
 	# x = 96: a rampa da via expressa ocupa o trecho até z = 284; a rua continua depois da rua de casas
@@ -3185,6 +3189,15 @@ func _districts() -> void:
 	# para a areia, ao lado do quiosque de praia)
 	_beach_house(Transform3D(Basis(Vector3.UP, PI * 0.5), W2.BEACH_HOUSE))
 	village = VILLAGE.new().build(self)
+	# Lote 45: o novo jogo começa na casinha da vila (de graça); a casa segura antiga vira imóvel à venda
+	if village.has("home_info"):
+		var hi: Dictionary = village.home_info
+		estates["vila"] = {"name": "Casa na Vila", "price": 0, "door": hi.door, "sign": hi.sign, "sign_yaw": hi.sign_yaw,
+			"bed": hi.bed, "spawn": hi.spawn, "garage": hi.garage, "icon": "home"}
+	if not safehouse.is_empty():
+		var sd: Vector3 = safehouse.door
+		estates["safe"] = {"name": "Casa Segura", "price": 9000, "door": sd, "sign": sd + Vector3(1.6, 2.2, 1.3), "sign_yaw": PI,
+			"bed": safehouse.bed, "spawn": safehouse.spawn, "garage": [[safehouse.garage[0], safehouse.garage[1]]], "icon": "home"}
 	# ---- CENTRO DE LAZER (Lote 35): boliche, campinho de pênalti e fliperama do posto (sem sorteio)
 	leisure = LEISURE.new().build(self)
 

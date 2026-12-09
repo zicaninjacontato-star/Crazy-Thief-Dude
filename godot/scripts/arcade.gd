@@ -360,6 +360,8 @@ func explode() -> void:
 		return
 	dead = true
 	engine_on = false
+	if "siren_on" in self:
+		set("siren_on", false)
 	var burnt := M.plain(Color(0.06, 0.055, 0.05), 0.95)
 	for n in model_root.find_children("*", "MeshInstance3D", true, false):
 		n.material_override = burnt

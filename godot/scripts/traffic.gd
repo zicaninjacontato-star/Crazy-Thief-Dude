@@ -370,7 +370,7 @@ func kill_driver(car) -> void:
 			else:
 				a.drv.slumped = true
 				a.drv.animate(0, 0)
-				drifting.append({"car": car, "t": 0.0, "st": rng.randf_range(-0.7, 0.7), "drv": a.drv, "cols": a.cols})
+				drifting.append({"car": car, "t": 0.0, "st": rng.randf_range(-0.7, 0.7), "drv": a.drv, "cols": a.cols, "horn": rng.randf_range(3.0, 6.0)})
 			return
 
 ## moto atingida/atropelada: piloto vira ragdoll (levanta se não morreu) e a moto tomba
@@ -468,8 +468,14 @@ func _physics_process(dt: float) -> void:
 		d.t += dt
 		d.st = clampf(d.st + rng.randf_range(-1.5, 1.5) * dt, -0.9, 0.9)
 		dc.steer_in = d.st
-		dc.throttle = 0.35 if d.t < 2.5 else 0.0
-		dc.brake_in = 0.0 if d.t < 4.0 else 0.4
+		# Lote 45: motorista morto cai em cima da buzina — desgovernado alguns segundos e para sozinho
+		dc.throttle = 0.4 if d.t < 3.5 else 0.0
+		dc.brake_in = 0.0 if d.t < 5.5 else minf(1.0, (d.t - 5.5) * 0.35)
+		if d.t < d.get("horn", 0.0):
+			d.ht = d.get("ht", 0.0) - dt
+			if d.ht <= 0.0:
+				d.ht = 0.42
+				main.audio.play("horn", dc.global_position, 1.0)
 	# otimização: cada motorista decide a cada 2 quadros de física (metade num, metade no outro)
 	_tick += 1
 	_pp = main.player.vehicle.global_position if main.player.vehicle else main.player.global_position

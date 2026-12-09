@@ -668,6 +668,13 @@ func _physics_process(dt: float) -> void:
 		_main_target = null
 	if target == null or not is_instance_valid(target):
 		return
+	# Lote 45: "ignorado pela IA" (códigos/Modo Diretor): fica parado em guarda em vez de vir atrás do jogador
+	if not _alt_on and target is CharacterBody3D and target.get("crouch") != null and get_tree().current_scene.get("ai_ignore") == true:
+		velocity.x = 0
+		velocity.z = 0
+		move_and_slide()
+		body.animate(0.0, dt)
+		return
 	var tp: Vector3 = target.global_position
 	if kind != "thug" and kind.begins_with("gang") == false:
 		trail_add(get_tree().current_scene.player.global_position)

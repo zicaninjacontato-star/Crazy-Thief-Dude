@@ -61,9 +61,9 @@ func inside(p: Vector3) -> bool:
 	return W2.BASE.grow(-1.0).has_point(Vector2(p.x, p.z)) and p.y < 20.0
 
 func _sees(from: Vector3, to: Vector3, r: float) -> bool:
-	if from.distance_to(to) > r:
+	if from.distance_to(to) > r * main.stealth_k():
 		return false
-	var q := PhysicsRayQueryParameters3D.create(from + Vector3(0, 1.6, 0), to + Vector3(0, 1.2, 0), 1)
+	var q := PhysicsRayQueryParameters3D.create(from + Vector3(0, 1.6, 0), to + Vector3(0, minf(1.2, main.eye_h()), 0), 1)
 	q.exclude = [main.player.get_rid()]
 	if main.player.vehicle:
 		q.exclude.append(main.player.vehicle.get_rid())

@@ -12,6 +12,7 @@ var inertia := {}
 var alive := false
 var t := 0.0
 var world2: Node = null
+var screamed := false   # Lote 45: grito ao cair de altura (só quem está vivo)
 
 const W0 := 11.0         # frequência natural da "mola" (rad/s)
 
@@ -25,6 +26,16 @@ func _physics_process(dt: float) -> void:
 	if not any:
 		queue_free()
 		return
+	if alive and not screamed and t < 8.0:
+		var hb = parts.get("hips")
+		if hb != null and is_instance_valid(hb) and hb.linear_velocity.y < -8.0:
+			var hp: Vector3 = hb.global_position
+			var q := PhysicsRayQueryParameters3D.create(hp, hp + Vector3(0, -7.0, 0), 1)
+			if hb.get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+				screamed = true
+				var m = get_tree().current_scene
+				if m and m.get("audio"):
+					m.audio.play("scream", hp, 4.0)
 	# rigidez: vivo (derrubado) segura bem e relaxa até 45%; morto relaxa em ~1,5 s até 18%
 	var stiff: float = lerpf(1.0, 0.45, clampf(t / 2.5, 0.0, 1.0)) if alive else lerpf(0.85, 0.18, clampf(t / 1.5, 0.0, 1.0))
 	var kp := W0 * W0 * stiff

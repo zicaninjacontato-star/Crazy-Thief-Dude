@@ -487,9 +487,9 @@ func _seen_by(g: String, pp: Vector3) -> bool:
 		if not is_instance_valid(q) or q.down:
 			continue
 		var d: float = q.global_position.distance_to(pp)
-		if d > 30.0:
+		if d > 30.0 * main.stealth_k():
 			continue
-		var qr := PhysicsRayQueryParameters3D.create(q.global_position + Vector3(0, 1.6, 0), pp + Vector3(0, 1.3, 0), 1)
+		var qr := PhysicsRayQueryParameters3D.create(q.global_position + Vector3(0, 1.6, 0), pp + Vector3(0, main.eye_h(), 0), 1)
 		qr.exclude = [q.get_rid(), main.player.get_rid()]
 		if main.player.vehicle:
 			qr.exclude.append(main.player.vehicle.get_rid())

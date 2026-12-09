@@ -1035,7 +1035,44 @@ func show_cheats() -> void:
 	_pb(box, "Vida infinita: %s" % _on(main.god), func(): main.god = not main.god; show_cheats())
 	_pb(box, "Muito dinheiro (+$99.999)", func(): main.money += 99999; main.audio.play("cash"); show_cheats())
 	_pinfo(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4), 24)
+	var dr = main.director
+	if dr:
+		_pb(box, "MODO DIRETOR (câmera livre, sem HUD)", func():
+			_close()
+			if not dr.start():
+				main._msg("Saia do veículo para usar o Modo Diretor", true), true, "pin", Color(0.3, 0.8, 1.0))
+		_pb(box, "Opacidade do joystick (Modo Diretor): %d%%" % int(round(dr.joy_alpha * 100.0)), func(): dr.joy_alpha = fmod(snappedf(dr.joy_alpha, 0.2) + 0.2, 1.2); show_cheats())
+		_pb(box, "MENU DE SPAWN (veículos, armas, objetos...)", func(): show_spawn(""), true, "plus", Color(1.0, 0.8, 0.2))
+		_pb(box, "Ignorado pela IA: %s" % _on(main.ai_ignore), func(): main.ai_ignore = not main.ai_ignore; show_cheats())
+		_pinfo(box, "Ignorado: inimigos e animais não atacam você, mas continuam brigando entre si.", Color(0.8, 0.8, 0.85), 17)
 	_pb(box, "VOLTAR", func(): show_pause(true), true, "exit", Color(0.95, 0.2, 0.2))
+
+## Lote 45: menu de spawn (categoria → item); o item aparece na frente do jogador
+## (ou de onde a câmera do Modo Diretor está olhando)
+func show_spawn(cat: String) -> void:
+	var dr = main.director
+	if cat == "":
+		var box := _popen("SPAWN", "plus")
+		for c in dr.catalog():
+			var cid: String = c[1]
+			_pb(box, c[0], func(): show_spawn(cid))
+		_pb(box, "Ignorado pela IA: %s" % _on(main.ai_ignore), func(): main.ai_ignore = not main.ai_ignore; show_spawn(""))
+		_pb(box, "VOLTAR", func(): show_cheats(), true, "exit", Color(0.95, 0.2, 0.2))
+		return
+	var title := ""
+	var items: Array = []
+	for c in dr.catalog():
+		if c[1] == cat:
+			title = c[0]
+			items = c[2]
+	var box2 := _popen(title, "plus")
+	for it in items:
+		var iid: String = it[1]
+		_pb(box2, it[0], func():
+			var r: String = dr.spawn(cat, iid)
+			_close()
+			main._msg(r + ": " + str(it[0]), true))
+	_pb(box2, "VOLTAR", func(): show_spawn(""), true, "exit", Color(0.95, 0.2, 0.2))
 
 func show_settings(back: Callable) -> void:
 	var box := _popen("CONFIGURAÇÕES", "gear")
@@ -1490,7 +1527,7 @@ func apply_now() -> void:
 
 func save_game() -> void:
 	var c = main.combat
-	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "vsel": c.vsel, "vown": c.vown, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
+	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "vsel": c.vsel, "vown": c.vown, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "pois": main.hud.map_pois.map(func(v): return [v.x, v.z]), "outfit": main.player.outfit, "time": main.tod,
 		"estate": main.estate.to_dict() if main.estate else {},
 		"coll": main.collect.to_dict() if main.collect else {},
 		"fit": main.places.to_dict() if main.places else {},

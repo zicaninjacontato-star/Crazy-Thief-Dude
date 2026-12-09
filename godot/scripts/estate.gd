@@ -28,6 +28,7 @@ var _signs := {}         # id/tipo -> Label3D
 var ev := {}             # evento em andamento {kind, type, t, ...}
 var ev_t := 0.0          # tempo até o próximo evento
 var _sync := false
+var start := "vila"      # Lote 45: onde fica o carro inicial ("vila" = carro velho na casinha; "safe" = esportivo na casa segura, saves antigos)
 
 func setup(m: Node3D) -> void:
 	main = m
@@ -84,7 +85,7 @@ func to_dict() -> Dictionary:
 	var b := {}
 	for t in biz:
 		b[t] = {"owned": biz[t].owned, "cash": int(biz[t].cash), "closed": biz[t].closed}
-	return {"owned": owned.keys(), "home": home, "biz": b}
+	return {"owned": owned.keys(), "home": home, "biz": b, "v45": 1, "start": start}
 
 func from_dict(d: Dictionary) -> void:
 	owned = {}
@@ -92,6 +93,23 @@ func from_dict(d: Dictionary) -> void:
 		if main.city.estates.has(id):
 			owned[id] = true
 	home = d.get("home", "")
+	if d.get("new", false):
+		# Lote 45: novo jogo = casinha simples na vila, com um carro velho na porta
+		start = "vila"
+		if main.city.estates.has("vila"):
+			owned["vila"] = true
+			home = "vila"
+	elif not d.has("v45"):
+		# save de antes do Lote 45: o jogador já morava na casa segura (continua dele, com o esportivo)
+		start = "safe"
+		if main.city.estates.has("safe"):
+			owned["safe"] = true
+			if home == "":
+				home = "safe"
+		if main.city.estates.has("vila"):
+			owned["vila"] = true
+	else:
+		start = d.get("start", "vila")
 	if not owned.has(home):
 		home = ""
 	for t in BIZ:
@@ -102,7 +120,7 @@ func from_dict(d: Dictionary) -> void:
 	refresh()
 
 func reset() -> void:
-	from_dict({})
+	from_dict({"new": true})
 
 ## pula o tempo (morte com hora sorteada etc.) sem render
 func sync_time() -> void:
@@ -111,7 +129,20 @@ func sync_time() -> void:
 func spawn() -> Vector3:
 	if home != "" and owned.get(home, false):
 		return main.city.estates[home].spawn
+	for id in ["vila", "safe"]:
+		if owned.get(id, false):
+			return main.city.estates[id].spawn
 	return Vector3.INF
+
+## Lote 45: vaga do carro inicial (casinha da vila ou casa segura)
+func start_slot() -> Array:
+	var id := "safe" if start == "safe" else "vila"
+	if main.city.estates.has(id):
+		return main.city.estates[id].garage[0]
+	return []
+
+func owns_safe() -> bool:
+	return owned.get("safe", false) or not main.city.estates.has("safe")
 
 func any_biz() -> bool:
 	for t in biz:

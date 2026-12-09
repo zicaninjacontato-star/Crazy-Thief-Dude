@@ -1029,7 +1029,7 @@ func _animate_core(speed: float, dt: float) -> void:
 		bones.head.rotation.x = 0.25
 		if slumped:
 			bones.chest.rotation.x = 0.75
-			bones.head.rotation = Vector3(0.6, 0.3, 0.2)
+			bones.head.rotation = Vector3(0.9, 0.12, 0.08)      # cabeça caída no volante (buzina)
 			up[0].rotation.x = 0.1
 			up[1].rotation.x = 0.1
 		return
@@ -1659,7 +1659,11 @@ func _impact_tick() -> void:
 			get_tree().physics_frame.disconnect(_impact_tick)
 		return
 	var v: Vector3 = _imp_rb.linear_velocity
-	if _imp_prev.length() > 6.0 and (_imp_prev - v).length() > 6.0:
+	# Lote 45: gore de queda — bater no chão muito rápido arranca membros
+	var dv := (_imp_prev - v).length()
+	if dv > 22.0 and _imp_prev.y < -12.0:
+		gore_tear(1 if dv < 30.0 else 2)
+	if _imp_prev.length() > 6.0 and dv > 6.0:
 		var ex: Array = []
 		for pb in parts:
 			if is_instance_valid(pb):
@@ -1667,6 +1671,76 @@ func _impact_tick() -> void:
 		FXW.wall_splat(get_tree().current_scene, _imp_rb.global_position - _imp_prev.normalized() * 0.15, _imp_prev, 1.3, ex, 0.8 + minf(_imp_prev.length(), 20.0) * 0.04)
 		_imp_n += 1
 	_imp_prev = v
+
+## ---------------------------------------------------------------- gore realista (Lote 45)
+var _rbs := {}
+var _mu: Node = null
+var _torn_list: Array = []
+const LIMBS := ["upperL", "upperR", "thighL", "thighR", "foreL", "foreR", "shinL", "shinR", "head"]
+
+func _gore_on() -> bool:
+	var sc := get_tree().current_scene if is_inside_tree() else null
+	return sc != null and sc.get("gore") == true
+
+## arranca até n membros do corpo em ragdoll (prefer = osso preferido, ex.: o da região do tiro)
+func gore_tear(n: int, prefer := "") -> int:
+	if not ragdolled or _rbs.is_empty() or not _gore_on():
+		return 0
+	var done := 0
+	if prefer != "" and tear_limb(prefer):
+		done += 1
+	var pool := LIMBS.duplicate()
+	pool.shuffle()
+	for l in pool:
+		if done >= n:
+			break
+		# cabeça só em explosão/tiro direto (quem chama com prefer = "head"); aqui é raro
+		if l == "head" and randf() < 0.75:
+			continue
+		if tear_limb(l):
+			done += 1
+	return done
+
+## solta um osso (e o que vem depois dele) do corpo: junta some, a pele some ali e o pedaço
+## vira a cápsula antiga, com jato de sangue e rastro
+func tear_limb(n: String) -> bool:
+	var rb = _rbs.get(n)
+	if rb == null or not is_instance_valid(rb) or rb.has_meta("torn") or n in ["hips", "chest"]:
+		return false
+	# já arrancado junto com o pai (ex.: antebraço de um braço que já saiu)
+	var p := n
+	while SK_PARENT.has(p) and SK_PARENT[p] != "":
+		p = SK_PARENT[p]
+		if p in _torn_list:
+			return false
+	var j = rb.get_meta("joint") if rb.has_meta("joint") else null
+	if j != null and is_instance_valid(j):
+		j.queue_free()
+	rb.set_meta("torn", true)
+	_torn_list.append(n)
+	if _mu and is_instance_valid(_mu):
+		_mu.parent_of.erase(n)
+	var cut := [n]
+	var grow := true
+	while grow:
+		grow = false
+		for n2 in SK_PARENT:
+			if SK_PARENT[n2] in cut and not n2 in cut:
+				cut.append(n2)
+				grow = true
+	for n2 in cut:
+		if skinned and _skel and is_instance_valid(_skel) and _bidx.has(n2):
+			_skel.set_bone_pose_scale(_bidx[n2], Vector3.ONE * 0.001)
+		var r2 = _rbs.get(n2)
+		if r2 != null and is_instance_valid(r2):
+			for ch in r2.get_children():
+				if ch is MeshInstance3D and ch.has_meta("classic"):
+					ch.visible = true
+	var sc := get_tree().current_scene
+	FXW.blood_burst(sc, rb.global_position, Vector3.UP + Vector3(randf_range(-0.5, 0.5), 0, randf_range(-0.5, 0.5)), 36)
+	FXW.blood_trail(rb)
+	rb.apply_central_impulse(Vector3(randf_range(-1, 1), randf_range(0.6, 1.6), randf_range(-1, 1)) * rb.mass * 2.5)
+	return true
 
 ## Ragdoll físico: cada osso vira um corpo rígido ligado por juntas com limites.
 ## gore = arranca um membro se o impacto for forte.
@@ -1795,10 +1869,13 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 		mu.rel0[n] = (bones[parent_of[n]].global_basis.inverse() * bones[n].global_basis).orthonormalized()
 	world.add_child(mu)
 	mu.add_to_group("tmp")
+	_rbs = rbs
+	_mu = mu
+	_torn_list = [] if torn == "" else [torn]
 	rag_alive = false
 	# corpo que bate forte numa parede/chão deixa sangue nela
 	_imp_rb = rbs.get("chest")
-	_imp_t = 4.0
+	_imp_t = 8.0
 	_imp_n = 0
 	_imp_prev = impulse
 	if not get_tree().physics_frame.is_connected(_impact_tick):
