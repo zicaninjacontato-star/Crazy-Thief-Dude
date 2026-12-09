@@ -125,7 +125,10 @@ func set_engine(on: bool, rpm: float, throttle: float) -> void:
 	eng_target_vol = (0.16 + throttle * 0.22) if on else 0.0
 
 func set_siren(on: bool, dist: float) -> void:
-	sir_target = clampf(1.0 - dist / 120.0, 0.0, 1.0) * 0.35 if on else 0.0
+	# Lote 47: ouve de longe, mas baixinho, e cresce chegando perto (antes caía em linha reta:
+	# a 60 m ainda estava pela metade do volume)
+	var k := 1.0 / (1.0 + pow(maxf(0.0, dist) / 14.0, 1.5))
+	sir_target = (k * 0.35 if dist < 280.0 else 0.0) if on else 0.0
 
 func _process(_dt: float) -> void:
 	_fill_engine()

@@ -34,7 +34,11 @@ func _physics_process(dt: float) -> void:
 			if hb.get_world_3d().direct_space_state.intersect_ray(q).is_empty():
 				screamed = true
 				var m = get_tree().current_scene
-				if m and m.get("audio"):
+				# Lote 47: o protagonista grita com a própria voz gravada (o grito sintetizado fica para os NPCs)
+				var me: bool = m != null and m.get("player") != null and m.player.body != null and is_instance_valid(m.player.body) and (get_parent() == m.player.body or m.player.body.is_ancestor_of(self))
+				if me and m.get("pvoice") != null and m.pvoice.say("fall"):
+					pass
+				elif m and m.get("audio"):
 					m.audio.play("scream", hp, 4.0)
 	# rigidez: vivo (derrubado) segura bem e relaxa até 45%; morto relaxa em ~1,5 s até 18%
 	var stiff: float = lerpf(1.0, 0.45, clampf(t / 2.5, 0.0, 1.0)) if alive else lerpf(0.85, 0.18, clampf(t / 1.5, 0.0, 1.0))

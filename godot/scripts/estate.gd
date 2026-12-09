@@ -291,7 +291,7 @@ func start_event(t: String, kind: String) -> void:
 	ev = {"kind": kind, "type": t, "t": 0.0, "units": [], "car": null, "nav": {}, "stolen": 0}
 	var door: Vector3 = sh.pos
 	if kind == "gang":
-		var g: String = "g" if rng.randf() < 0.5 else "p"
+		var g: String = "p"   # Lote 47: só existe a Gangue Rosa
 		ev.gang = g
 		var gname: String = "Verde" if g == "g" else "Rosa"
 		for k in 4:

@@ -49,6 +49,11 @@ func cop_crime(t, n: int, killed: bool) -> void:
 			main.police.seen = true
 			main.police.last_known = main.player.global_position
 		return
+	# Lote 47: a vítima é um policial: ele mesmo viu → estrela na hora (antes dependia de testemunha
+	# e bater num policial da patrulha a pé não dava nada)
+	if t in cops and not main.ai_ignore:
+		main.police.assaulted(main.player.global_position, n)
+		return
 	main._add_wanted(n)
 
 func setup(m: Node3D) -> void:
@@ -61,15 +66,19 @@ func cycle() -> void:
 	for k in W.ORDER.size():
 		i = (i + 1) % W.ORDER.size()
 		var w: String = W.ORDER[i]
-		if owned.get(w, false) and (w == "fist" or ammo.get(w, 0) > 0):
+		if owned.get(w, false) and (w == "fist" or ammo.get(w, 0) > 0 or (w == "pistol" and banana > 0)):
 			weapon = w
+			if w == "pistol" and ammo.get(w, 0) <= 0:
+				vsel["pistol"] = "banana"
 			break
 	_equip()
 
 func select(w: String) -> void:
 	reload_t = 0.0
-	if owned.get(w, false) and (w == "fist" or ammo.get(w, 0) > 0):
+	if owned.get(w, false) and (w == "fist" or ammo.get(w, 0) > 0 or (w == "pistol" and banana > 0)):
 		weapon = w
+		if w == "pistol" and ammo.get(w, 0) <= 0 and banana > 0:
+			vsel["pistol"] = "banana"
 		_equip()
 
 func _equip() -> void:
@@ -103,7 +112,10 @@ func vid(w: String) -> String:
 		var ow := owned_variants("grenade")
 		var sel: String = str(vsel.get(w, "frag"))
 		return sel if ow.has(sel) or ow.is_empty() else ow[0]
-	return str(vsel.get(w, vs[0].id))
+	var sv := str(vsel.get(w, vs[0].id))
+	if sv == "banana" and banana <= 0:
+		return vs[0].id
+	return sv
 func owned_variants(w: String) -> Array:
 	var vs: Array = W.variants(w)
 	if w == "grenade":
@@ -118,9 +130,24 @@ func owned_variants(w: String) -> Array:
 	var have: Array = vown.get(w, [])
 	var out: Array = []
 	for v in vs:
-		if v.id == vs[0].id or have.has(v.id):
+		if v.get("secret", false):
+			if v.id == "banana" and banana > 0:
+				out.append(v.id)
+		elif v.id == vs[0].id or have.has(v.id):
 			out.append(v.id)
 	return out
+## Lote 47: arma banana (classe pistola) — munição própria, não se compra, volta à cabana ao morrer/dormir
+var banana := 0
+func banana_on() -> bool:
+	return weapon == "pistol" and banana > 0 and vid("pistol") == "banana"
+func give_banana(n: int) -> void:
+	banana = mini(25, banana + n)
+	if not owned.get("pistol", false):
+		owned["pistol"] = true
+		ammo["pistol"] = ammo.get("pistol", 0)
+	vsel["pistol"] = "banana"
+	weapon = "pistol"
+	_equip()
 ## dados da arma com o modelo escolhido
 func wd(w: String) -> Dictionary:
 	return W.vdata(w, vid(w))
@@ -179,6 +206,8 @@ func _clip(w: String) -> int:
 	return mini(clip[w], ammo.get(w, 0))
 
 func reload() -> void:
+	if banana_on():
+		return
 	if not MAG.has(weapon) or reload_t > 0.0 or ammo.get(weapon, 0) <= _clip(weapon) or _clip(weapon) >= mag_of(weapon):
 		return
 	reload_t = RELOAD[weapon] * vmult(weapon, "reload")
@@ -192,6 +221,8 @@ func label() -> String:
 	var d: Dictionary = wd(weapon)
 	if weapon == "fist":
 		return d.name
+	if banana_on():
+		return "%s  %d" % [d.name, banana]
 	if MAG.has(weapon):
 		var c := _clip(weapon)
 		return "%s  %d/%d%s" % [d.name, c, maxi(0, ammo.get(weapon, 0) - c), "  ⟳" if reload_t > 0.0 else ""]
@@ -205,7 +236,7 @@ func _process(dt: float) -> void:
 		if reload_t <= 0.0 and MAG.has(weapon):
 			clip[weapon] = mini(mag_of(weapon), ammo.get(weapon, 0))
 			main.audio.play("click", main.player.global_position, -4.0)
-	elif MAG.has(weapon) and _clip(weapon) <= 0 and ammo.get(weapon, 0) > 0 and main.player.vehicle == null:
+	elif MAG.has(weapon) and _clip(weapon) <= 0 and ammo.get(weapon, 0) > 0 and main.player.vehicle == null and not banana_on():
 		reload()
 	cool -= dt
 	aim_t -= dt
@@ -313,6 +344,9 @@ func shoot() -> void:
 	var fwd := Vector3(sin(main.cam_yaw + PI), 0, cos(main.cam_yaw + PI))
 	if weapon == "fist":
 		_punch(fwd)
+		return
+	if banana_on():
+		_banana_shot(p, fwd)
 		return
 	if ammo.get(weapon, 0) <= 0:
 		cycle()
@@ -663,6 +697,7 @@ func _punch(fwd: Vector3) -> void:
 				main.audio.play("swoosh", t.global_position, -4.0)
 				return
 			var dmg: float = {0: 12.0, 1: 14.0, 4: 18.0, 3: 26.0, 2: 30.0}[kind]
+			_melee_witness(t)
 			if main.places:
 				dmg *= main.places.punch_mult()        # academia: força
 			if t.get("mode") == "brawl" and t.get("blocking"):
@@ -701,6 +736,23 @@ func _punch(fwd: Vector3) -> void:
 				cop_crime(t, 1, false)
 			return
 	main.audio.play("swoosh", p.global_position, -6.0)
+
+## Lote 47: quem vê o jogador bater em alguém reage (antes só tiro/morte assustava; os clientes do
+## shopping e os atendentes ficavam parados olhando). 1 vez a cada 1,5 s.
+var _mw_t := 0
+func _melee_witness(t) -> void:
+	var now := Time.get_ticks_msec()
+	if now - _mw_t < 1500:
+		return
+	_mw_t = now
+	var tp: Vector3 = _tpos(t)
+	for q in main.peds:
+		if is_instance_valid(q) and q != t and not q.down and absf(q.global_position.y - tp.y) < 3.0 and q.global_position.distance_to(tp) < 14.0:
+			if q.mode in ["brawl", "hostage", "handsup", "escort"]:
+				continue
+			if q.mode == "clerk" and not q.has_meta("shopper"):
+				continue
+			q.scare()
 
 ## posição real do alvo (no chão o corpo é o ragdoll, não o nó)
 func _tpos(t) -> Vector3:
@@ -803,6 +855,52 @@ func melee_hit_player(dmg: float, from: Vector3) -> void:
 		p.body.hurt_side = 1.0 if rng.randf() < 0.5 else -1.0
 	if dmg > 15.0 and rng.randf() < 0.35 and main.hp > 0.0:
 		knockdown(dir * 3.0 + Vector3(0, 1.0, 0), 1.8)
+
+# ---------------------------------------------------------------- banana explosiva (Lote 47)
+func _banana_shot(p, fwd: Vector3) -> void:
+	if p.vehicle != null:
+		return
+	banana -= 1
+	aim_t = 1.6
+	main.police.armed_t = 5.0
+	var muzzle: Vector3 = p.global_position + Vector3(0, 1.38, 0)
+	var dir := fwd
+	if aim:
+		var ray := _aim_ray()
+		var hit := _ray_hit(ray[0], ray[1], 120.0)
+		dir = (hit.pos - muzzle).normalized()
+		_face(hit.pos)
+	else:
+		var t = _target(fwd, 60.0, 0.55)
+		if t:
+			dir = (t.global_position + Vector3(0, 1.0, 0) - muzzle).normalized()
+			_face(t.global_position)
+	if aim:
+		main.cam_pitch = minf(main.cam_pitch + 0.05, 1.0)
+	muzzle += Vector3(dir.x, 0, dir.z).normalized() * 0.65
+	main.audio.play("swoosh" if main.audio.sounds.has("swoosh") else "shot", muzzle, 2.0)
+	var n := Node3D.new()
+	var yel := M.plain(Color(0.97, 0.83, 0.16), 0.55)
+	for k in 3:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.09, 0.09, 0.16)
+		mi.mesh = bm
+		mi.material_override = yel if k < 2 else M.plain(Color(0.3, 0.2, 0.08), 0.8)
+		mi.position = Vector3(0, -absf(k - 1.0) * 0.05 + 0.05, (k - 1.0) * 0.14)
+		mi.rotation.x = (k - 1.0) * 0.45
+		n.add_child(mi)
+	main.add_child(n)
+	n.add_to_group("tmp")
+	n.global_position = muzzle
+	n.look_at(muzzle + dir, Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT)
+	rockets.append({"n": n, "dir": dir, "t": 0.0, "spd": 34.0, "spin": true})
+	if banana <= 0:
+		vsel["pistol"] = W.variants("pistol")[0].id
+		if ammo.get("pistol", 0) <= 0:
+			cycle()
+		else:
+			_equip()
 
 # ---------------------------------------------------------------- foguete e granada
 func _fire_rocket(from: Vector3, dir: Vector3) -> void:
@@ -942,6 +1040,8 @@ func _projectiles(dt: float) -> void:
 			if is_instance_valid(c) and not c.down and c.global_position.distance_to(to - Vector3(0, 1.0, 0)) < 1.0:
 				boom = true
 		n.global_position = to
+		if r.get("spin", false):
+			n.rotate_object_local(Vector3.RIGHT, dt * 14.0)     # banana girando no ar
 		if boom:
 			main.explode_at(to, 7.0, 220.0)
 			n.queue_free()
@@ -1509,6 +1609,7 @@ func rob_target() -> void:
 	var q = _nearest_handsup()
 	if q == null:
 		return
+	main.pvoice.say("rob_npc")
 	var v := rng.randi_range(15, 380)
 	main.money += v
 	main._msg("Assalto: +$%d" % v)
@@ -1550,9 +1651,11 @@ func npc_out(car, how: String) -> void:
 		var info: Dictionary = main.traffic_sys.release(car)
 		if info.is_empty() or not is_instance_valid(info.get("drv")):
 			return
+		var lk: Array = info.drv.get("build_args") if info.drv.get("build_args") != null else []
 		info.drv.queue_free()
 		var Cop := preload("res://scripts/cop.gd")
 		var t = Cop.new()
+		t.look = lk.duplicate()          # Lote 47: o motorista sai com a mesma roupa
 		main.add_child(t)
 		t.setup(rng.randi(), "thug")
 		var tp: Vector3 = car.door_world() + car.global_transform.basis.x * 0.8

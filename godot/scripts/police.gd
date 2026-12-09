@@ -206,6 +206,13 @@ func seen_by_cop(pos: Vector3) -> bool:
 	for u in units:
 		if is_instance_valid(u.car) and u.car.global_position.distance_to(pos) < 40.0:
 			return true
+	# Lote 47: patrulha a pé e viaturas de patrulha no trânsito também veem o crime
+	for cp in patrol_cops:
+		if is_instance_valid(cp) and not cp.down and cp.global_position.distance_to(pos) < 30.0:
+			return true
+	for c in main.cars:
+		if is_instance_valid(c) and c.get("police") == true and not c.dead and c.has_meta("patrol") and c.global_position.distance_to(pos) < 35.0:
+			return true
 	return false
 
 ## há polícia passando perto (patrulha a pé, viatura de patrulha no trânsito, unidades)?
@@ -976,6 +983,30 @@ func partner_out(c, angry := true) -> void:
 		cop_attacked(pos)
 
 ## agressão direta a um policial (roubo da viatura/moto, tiro no policial que dirige)
+## Lote 47: o jogador bateu numa viatura com policial dentro, ou agrediu um policial (patrulha a pé):
+## a polícia viu (é a vítima) → estrela na hora, sem depender de testemunha
+var _bump_t := 0
+func bumped(car) -> void:
+	if main.ai_ignore or (main.jobs != null and main.jobs.duty != ""):
+		return
+	var crewed: bool = car.get("driver") != null or main.traffic_sys.is_agent(car) or units.any(func(u): return u.car == car)
+	if not crewed:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _bump_t < 3000:
+		return
+	_bump_t = now
+	assaulted(main.player.global_position, 1)
+
+func assaulted(pos: Vector3, n: int) -> void:
+	if main.ai_ignore:
+		return
+	if main.wanted == 0 or n > 1:
+		main._raise_wanted(n)
+	knows = true
+	seen = true
+	last_known = pos
+
 func cop_attacked(pos: Vector3) -> void:
 	if main.ai_ignore:
 		return

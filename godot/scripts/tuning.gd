@@ -36,7 +36,7 @@ const SEAT := [Color(0, 0, 0, 0), Color(0.05, 0.05, 0.055), Color(0.55, 0.05, 0.
 const ENG := [1.0, 1.15, 1.3, 1.5]
 const VMX := [1.0, 1.06, 1.12, 1.2]
 const ARM := [1.0, 0.75, 0.55, 0.4]
-const SUSP := [0.0, -0.06, -0.12, 0.14]
+const SUSP := [0.0, -0.05, -0.09, 0.14]
 const TINT := [0.62, 0.76, 0.88, 0.96]
 
 static func cats_for(c) -> Array:
@@ -415,6 +415,11 @@ static func _susp(c, lv: int) -> void:
 	for w in c.wheels:
 		w.wheel_rest_length = maxf(0.03, r0 + SUSP[lv])
 		w.suspension_stiffness = k0 * (1.25 if lv in [1, 2] else 1.0)
+		# rebaixado: curso da mola menor (senão na freada/lombada o nariz afundava abaixo das rodas)
+		if not w.has_meta("trav0"):
+			w.set_meta("trav0", w.suspension_travel)
+		var t0: float = w.get_meta("trav0")
+		w.suspension_travel = t0 if SUSP[lv] >= 0.0 else maxf(0.07, t0 * (1.0 + SUSP[lv] / maxf(0.05, r0)))
 	# na oficina o carro é posicionado por script (sem física): a altura nova da suspensão entra
 	# como deslocamento do chassi, senão a prévia não mudava nada (as rodas só desciam até o chão)
 	c.set_meta("susp_dy", maxf(0.03, r0 + SUSP[lv]) - r0)

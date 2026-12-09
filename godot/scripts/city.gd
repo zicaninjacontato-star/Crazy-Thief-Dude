@@ -933,16 +933,20 @@ func _gas_station(cx: float, cz: float, inner: float) -> void:
 	var pole := Vector3(cx - h + 2.0, 0.2, cz - h + 2.0)
 	_box(Vector3(0.5, 9.0, 0.5), pole + Vector3(0, 4.5, 0), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
 	_box(Vector3(3.6, 3.0, 0.4), pole + Vector3(0, 8.0, 0), red, false)
-	var pr := Label3D.new()
-	pr.text = "POSTO\nGASOLINA 5,99\nETANOL 3,89"
-	pr.font_size = 64
-	pr.pixel_size = 0.009
-	pr.modulate = Color(1, 1, 1)
-	pr.outline_size = 8
-	pr.shaded = false
-	pr.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	pr.position = pole + Vector3(0, 8.0, 0)
-	add_child(pr)
+	# Lote 47: texto fixo nas duas faces da placa (antes era um texto "virado para a câmera" no meio
+	# da caixa: a placa vermelha cortava as letras)
+	for sd in [1.0, -1.0]:
+		var pr := Label3D.new()
+		pr.text = "POSTO\nGASOLINA 5,99\nETANOL 3,89"
+		pr.font_size = 44
+		pr.pixel_size = 0.0085
+		pr.modulate = Color(1, 1, 1)
+		pr.outline_size = 6
+		pr.shaded = false
+		pr.double_sided = false
+		pr.rotation.y = 0.0 if sd > 0.0 else PI
+		pr.position = pole + Vector3(0, 8.0, sd * 0.215)
+		add_child(pr)
 	gas = {"pumps": pumps, "canopy": Vector3(cx, 0.3, ccz), "center": Vector3(cx, 0.3, cz)}
 	_store_info["gas"] = {"door": Vector3(cx, 0.3, zf - 1.2), "counter": cnt, "clerk": cnt + Vector3(0, 0, 1.0), "center": Vector3(cx, 0.3, (zf + zb) * 0.5),
 		"x0": x0, "x1": x1, "z0": zf, "z1": zb}
@@ -1549,6 +1553,23 @@ func _park(cx: float, cz: float, inner: float) -> void:
 	add_child(g)
 	_box(Vector3(6, 0.6, 6), Vector3(cx, 0.45, cz), M.concrete(Color(0.7, 0.7, 0.68)))
 	_box(Vector3(5, 0.2, 5), Vector3(cx, 0.8, cz), M.plain(Color(0.15, 0.3, 0.38), 0.05, 0.3), false)
+
+## Lote 47: praça (sem sorteio da cidade): gramado, fonte, caminhos em cruz, bancos e canteiros
+func _plaza(cx: float, cz: float, inner: float) -> void:
+	_park(cx, cz, inner)
+	var path := M.concrete(Color(0.72, 0.7, 0.66))
+	_box(Vector3(inner, 0.04, 3.2), Vector3(cx, 0.19, cz), path, false)
+	_box(Vector3(3.2, 0.04, inner), Vector3(cx, 0.19, cz), path, false)
+	var wood := M.plain(Color(0.5, 0.33, 0.2), 0.8)
+	var iron := M.plain(Color(0.15, 0.15, 0.16), 0.5, 0.6)
+	for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+		for k in [8.0, 15.0]:
+			var side := Vector2(-d.y, d.x) * 2.6
+			var bp := Vector3(cx + d.x * k + side.x, 0.18, cz + d.y * k + side.y)
+			var along_x: bool = absf(d.x) > 0.5
+			_box(Vector3(1.8 if along_x else 0.5, 0.08, 0.5 if along_x else 1.8), bp + Vector3(0, 0.45, 0), wood)
+			_box(Vector3(0.08, 0.45, 0.08), bp + Vector3(0, 0.22, 0), iron, false)
+			_plant(Vector3(cx + d.x * k - side.x * 1.4, 0.18, cz + d.y * k - side.y * 1.4))
 
 var _trees: Array = []
 var _lamps: Array = []
@@ -3212,7 +3233,8 @@ func _districts() -> void:
 	_expressway()
 	_tunnel()
 	_construction(40.0, -282.0, 42.0)
-	_gang_hq(-90.0, -282.0, 42.0, "g", 0.0)
+	# Lote 47: a Gangue Verde saiu (ficava colada no Shopping): no lugar do esconderijo, uma praça
+	_plaza(-90.0, -282.0, 42.0)
 	_warehouses(150.0, -282.0, 42.0)
 	var xx2 := -190.0
 	while xx2 < 160.0:
@@ -3609,6 +3631,7 @@ func _footbridge(c: Vector3, dir: Vector3) -> void:
 		_boxr(Vector3(3.0, hh, 0.8), Transform3D(b, Vector3(m.x, gy - 0.3 + hh * 0.5, m.z)), M.rock(), true)
 
 ## MIRANTE no alto do morro maior: deque com guarda-corpo, quiosque coberto, bancos, luneta e placa
+var banana_spot := Vector3.INF
 func _lookout(top: Vector3) -> void:
 	var wd := M.wood()
 	_box(Vector3(12.0, 0.35, 12.0), top + Vector3(0, 0.2, 0), wd, true)
@@ -3636,6 +3659,7 @@ func _lookout(top: Vector3) -> void:
 	_box(Vector3(0.12, 1.2, 0.12), top + Vector3(0, 0.95, -4.6), M.plain(Color(0.2, 0.2, 0.22), 0.4, 0.8), false)
 	_boxr(Vector3(0.18, 0.18, 0.7), Transform3D(Basis(Vector3.RIGHT, 0.2), top + Vector3(0, 1.6, -4.7)), M.plain(Color(0.15, 0.3, 0.6), 0.3, 0.7), false)
 	_sign("MIRANTE DA SERRA", top + Vector3(0, 4.6, -4.2), PI, Color(1.0, 0.85, 0.3), 90)
+	banana_spot = top + Vector3(-2.0, 1.15, 1.5)      # arma secreta em cima do banco da cabana (main._banana_tick)
 
 ## VIA EXPRESSA: avenida elevada que atravessa a cidade inteira de norte a sul por cima da rua x = 96
 ## (pilares no canteiro central, fora dos cruzamentos), com rampas que descem até as ruas de casas

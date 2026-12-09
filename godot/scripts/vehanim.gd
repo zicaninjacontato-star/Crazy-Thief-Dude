@@ -300,6 +300,14 @@ func _at_door() -> void:
 	p.velocity = Vector3.ZERO
 	var dp: Vector3 = car.global_position - p.global_position
 	p.body.rotation.y = atan2(dp.x, dp.z)
+	# Lote 47: fala do roubo (carro raro / com gente dentro / vazio trancado)
+	if main.pvoice:
+		if car.has_meta("rare"):
+			main.pvoice.say("steal_rare")
+		elif not drv_info.is_empty() and is_instance_valid(drv_info.get("drv")):
+			main.pvoice.say("steal_npc")
+		elif not car.get("unlocked") and car.get("police") != true:
+			main.pvoice.say("steal_empty")
 	var kind := _kind(car)
 	if kind == "moto":
 		if not drv_info.is_empty():

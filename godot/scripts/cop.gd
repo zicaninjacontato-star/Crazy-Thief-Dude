@@ -67,6 +67,7 @@ func setup(seed: int, kind := "cop") -> void:
 	_strafe = 1.0 if rng.randf() < 0.5 else -1.0
 
 var _skin := Color.WHITE
+var look: Array = []          # [camisa, calça, pele, cabelo, ex] (Humanoid.build_args); vazio = roupa do tipo
 func _rebuild_body(first := false) -> void:
 	body = Humanoid.new()
 	var skin := _skin
@@ -118,6 +119,14 @@ func _rebuild_body(first := false) -> void:
 				dmg = 6.0 if weapon == "smg" else 8.0
 		_:
 			body.build(Color(0.12, 0.2, 0.42), Color(0.08, 0.1, 0.2), skin, Color(0.05, 0.06, 0.12), {"hat": 1, "hat_c": Color(0.08, 0.1, 0.22)})
+	# Lote 47: NPC comum que ficou hostil (motorista que sai atirando, caixa que reage, segurança)
+	# mantém a MESMA roupa — antes virava o "capanga" de jaqueta vermelha
+	if look.size() >= 5:
+		body.free()
+		body = Humanoid.new()
+		var ex: Dictionary = (look[4] as Dictionary).duplicate()
+		ex.erase("prop")
+		body.build(look[0], look[1], look[2], look[3], ex)
 	add_child(body)
 	body.set_far(80.0)
 	body.give_gun(W.gun_mesh(weapon))

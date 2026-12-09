@@ -278,6 +278,10 @@ func show_wheel() -> void:
 		if w == "grenade":
 			has = has or main.combat.owned.get("molotov", false)
 			am = main.combat.ammo.get(main.combat.class_key("grenade"), 0)
+		elif w == "pistol" and main.combat.vid("pistol") == "banana":
+			am = main.combat.banana
+		elif w == "pistol" and am <= 0 and main.combat.banana > 0:
+			am = main.combat.banana       # só a banana tem munição: a classe continua escolhível
 		b.text = (main.combat.wd(w).name if W.DATA.has(w) else w) + ("" if w == "fist" else "\n%d" % am)
 		if main.combat.owned_variants(w).size() > 1:
 			b.text += "  ◀ ▶"
@@ -1085,6 +1089,7 @@ func show_settings(back: Callable) -> void:
 	_pb(box, "Clima: %s" % CLIMA[clampi(int(settings.get("weather", 0)), 0, 3)], func(): settings.weather = (clampi(int(settings.get("weather", 0)), 0, 3) + 1) % 4; _apply(); show_settings(back))
 	_pb(box, "Música do jogo (perseguição, praia): %s" % _on(settings.get("music", true)), func(): settings.music = not settings.get("music", true); _apply(); show_settings(back))
 	_pb(box, "Volume do rádio do carro: %d%%" % int(settings.get("radio_vol", 80)), func(): settings.radio_vol = (int(settings.get("radio_vol", 80)) + 20) % 120; _apply(); show_settings(back))
+	_pb(box, "Volume da voz do personagem: %d%%" % int(settings.get("voice_vol", 100)), func(): settings.voice_vol = (int(settings.get("voice_vol", 100)) + 20) % 120; _apply(); show_settings(back); if main.pvoice: main.pvoice.say("mg_hit"))
 	_pb(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
 	_pb(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
 	_pb(box, "Limitar FPS (vsync): %s" % ("Ligado (60/30/20)" if settings.get("vsync", false) else "Desligado (FPS livre)"), func(): settings.vsync = not settings.get("vsync", false); _apply(); show_settings(back))
@@ -1529,7 +1534,7 @@ func apply_now() -> void:
 
 func save_game() -> void:
 	var c = main.combat
-	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "vsel": c.vsel, "vown": c.vown, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "pois": main.hud.map_pois.map(func(v): return [v.x, v.z]), "outfit": main.player.outfit, "time": main.tod,
+	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "vsel": c.vsel, "vown": c.vown, "banana": c.banana, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "pois": main.hud.map_pois.map(func(v): return [v.x, v.z]), "outfit": main.player.outfit, "time": main.tod,
 		"estate": main.estate.to_dict() if main.estate else {},
 		"coll": main.collect.to_dict() if main.collect else {},
 		"fit": main.places.to_dict() if main.places else {},
@@ -1913,6 +1918,8 @@ func show_guns(sel: String) -> void:
 		for v in vs:
 			var vid0: String = v.id
 			var have_v: bool = c.owned_variants(sel).has(vid0)
+			if v.get("secret", false) and not have_v:
+				continue           # arma secreta não aparece na loja
 			var vb := Button.new()
 			vb.custom_minimum_size = Vector2(250, 50)
 			vb.add_theme_font_size_override("font_size", 18)

@@ -53,7 +53,10 @@ var wanted := 0:
 		# Lote 46: "Ignorado pela IA" vale para todos: nenhuma estrela nova (as que já existem ficam)
 		if ai_ignore and v > wanted:
 			return
+		var w0 := wanted
 		wanted = v
+		if pvoice:
+			pvoice.wanted_changed(w0, v)
 var wanted_timer := 0.0
 var bust_timer := 0.0
 var cam_yaw := PI
@@ -78,6 +81,8 @@ var hp := 100.0:
 	set(v):
 		if god and v < hp and not (combat != null and combat.force_dead):
 			return
+		if pvoice and v < hp:
+			pvoice.damage(hp - v)
 		hp = v
 var gore := true
 var _step_ph := 0.0
@@ -100,6 +105,7 @@ var weather: Node3D
 var dogs: Node3D
 var music: Node
 var voices: Node
+var pvoice: Node      # Lote 47: falas gravadas do protagonista (pvoice.gd)
 var police: Node
 var world2: Node3D
 var missions: Node
@@ -253,6 +259,9 @@ func _ready() -> void:
 	voices = preload("res://scripts/voices.gd").new()
 	add_child(voices)
 	voices.setup(self)
+	pvoice = preload("res://scripts/pvoice.gd").new()
+	add_child(pvoice)
+	pvoice.setup(self)
 	music = preload("res://scripts/music.gd").new()
 	add_child(music)
 	music.setup(self)
@@ -711,6 +720,8 @@ func new_game() -> void:
 	combat.wmods = {}
 	combat.vsel = {}
 	combat.vown = {}
+	combat.banana = 0
+	banana_reset()
 	combat.weapon = "fist"
 	tod = 10.0
 	play_s = 0.0
@@ -760,6 +771,8 @@ func load_game() -> void:
 	combat.wmods = d.get("wmods", {}).duplicate(true)
 	combat.vsel = d.get("vsel", {}).duplicate(true)
 	combat.vown = d.get("vown", {}).duplicate(true)
+	combat.banana = int(d.get("banana", 0))
+	banana_reset()
 	var w: String = d.get("weapon", "fist")
 	combat.weapon = w if ow.has(w) else "fist"
 	tod = float(d.get("time", 10.0))
@@ -963,6 +976,8 @@ func apply_settings(s: Dictionary) -> void:
 	if music:
 		music.enabled = bool(s.get("music", true))
 		music.radio_vol = float(s.get("radio_vol", 80)) / 100.0
+	if pvoice:
+		pvoice.set_volume(float(s.get("voice_vol", 100)) / 100.0)
 
 func _on_ped_died(p) -> void:
 	_drop_cash_later(p)
@@ -1105,13 +1120,14 @@ func _on_crash(c, dv: float) -> void:
 		FX.debris(self, pv + Vector3(0, 0.9, 0), c.paint_c, c.linear_velocity * 0.4 + Vector3(randf_range(-3, 3), 4, randf_range(-3, 3)))
 	if c.kind == "moto" and dv > 6.0 and traffic_sys.is_agent(c):
 		traffic_sys.eject_rider(c, false)
-	elif dv > 6.0 and player.vehicle and c != player.vehicle and traffic_sys.is_agent(c) and not c.has_meta("crash_react") and c.global_position.distance_to(player.vehicle.global_position) < 10.0:
+	elif dv > 6.0 and player.vehicle and c != player.vehicle and c.get("police") != true and traffic_sys.is_agent(c) and not c.has_meta("crash_react") and c.global_position.distance_to(player.vehicle.global_position) < 10.0:
 		_crash_reaction(c, dv)
 	# batida de frente muito forte: quem está dentro atravessa o para-brisa
 	var thru: bool = dv > 21.0 and c is VehicleBody3D and c.kind in CarModel.KINDS.keys() + ["police", "taxi"] and c.get("_dv_local") != null and c._dv_local.z < -absf(c._dv_local.x)
 	if thru and c != player.vehicle and traffic_sys.is_agent(c):
 		_windshield_npc(c)
 	if c == player.vehicle:
+		pvoice.car_crash(dv)
 		hp -= maxf(0.0, dv - 8.0) * (2.4 if c.kind == "moto" else 0.9)
 		hud.flash = 0.2
 		if thru and not god:
@@ -2010,7 +2026,7 @@ func enter_as_passenger(car) -> void:
 	seated.sitting = true
 	seated.scale = Vector3.ONE * 0.85
 	var sp := seat_pos(car)
-	seated.position = Vector3(-absf(sp.x), sp.y, sp.z - 0.95)
+	seated.position = Vector3(-absf(sp.x), sp.y, sp.z)   # banco do carona (atrás caía no porta-malas em hatch/esportivo)
 	car.add_child(seated)
 	seated.animate(0, 0)
 
@@ -2917,6 +2933,7 @@ func sees_player(from_eye: Vector3, r: float, ex: Array = []) -> bool:
 func _add_wanted(n: int) -> void:
 	if interior != "" or n <= 0 or ai_ignore:
 		return
+	_guards_react(player.global_position)
 	if jobs and jobs.excuse_crime():
 		return
 	var pos: Vector3 = player.global_position
@@ -3030,7 +3047,42 @@ var _spk_a: Node = null
 var _spk_rm: Array = []
 var _spk_ad: Array = []
 var _spk_b: Node = null
+## Lote 47: arma secreta BANANA na cabana do Mirante da Serra; pegou = some até morrer ou dormir
+var _banana_n: Node3D = null
+var _banana_taken := false
+func banana_reset() -> void:
+	_banana_taken = false
+	if _banana_n and is_instance_valid(_banana_n):
+		_banana_n.visible = true
+func _banana_tick(dt: float) -> void:
+	if city == null or city.get("banana_spot") == null or city.banana_spot == Vector3.INF:
+		return
+	if _banana_n == null:
+		_banana_n = Node3D.new()
+		add_child(_banana_n)
+		var g: Node3D = preload("res://scripts/weapons.gd").gun_mesh("pistol", {"v": "banana"})
+		g.rotation = Vector3(PI * 0.5, 0, 0)
+		g.scale = Vector3.ONE * 1.6
+		_banana_n.add_child(g)
+		var lt := OmniLight3D.new()
+		lt.light_color = Color(1.0, 0.9, 0.3)
+		lt.light_energy = 0.8
+		lt.omni_range = 2.2
+		_banana_n.add_child(lt)
+		_banana_n.global_position = city.banana_spot
+	_banana_n.visible = not _banana_taken
+	if _banana_taken:
+		return
+	_banana_n.rotate_y(dt * 1.6)
+	var pp: Vector3 = player.global_position
+	if player.vehicle == null and not combat.dead and pp.distance_to(city.banana_spot) < 1.7:
+		_banana_taken = true
+		combat.give_banana(25)
+		audio.play("cash", pp)
+		hud.banner("ARMA SECRETA: BANANA EXPLOSIVA", Color(1.0, 0.88, 0.2), 3.5)
+
 func _process(dt: float) -> void:
+	_banana_tick(dt)
 	if _spk_on:
 		var now := Time.get_ticks_usec()
 		if _spk_last > 0 and now - _spk_last > int(OS.get_environment("SPIKE")) * 1000 and frames > 60:
@@ -3659,6 +3711,92 @@ func _test9(v: String) -> void:
 	if v == "seatgrid":
 		_seatgrid()
 		return
+	if v == "pvoice":
+		# Lote 47: falas do protagonista — carregamento, prioridade, esperas, sorteio e ganchos
+		var pv = pvoice
+		if frames == 5:
+			set_meta("pv_t0", Time.get_ticks_msec())
+		if frames > 5 and not has_meta("pv_ready") and pv._streams.size() >= 34:
+			set_meta("pv_ready", frames)
+			print("PVO loaded=", pv._streams.size(), " ms=", Time.get_ticks_msec() - int(get_meta("pv_t0")), " frame=", frames)
+			# sorteio: 60 escolhas por categoria, nenhuma repetição seguida e distribuição igual
+			for c in ["hurt", "fall", "crash_npc", "mg_miss", "steal_empty"]:
+				var cnt := {}
+				var rep := 0
+				var prev := ""
+				for k in 60:
+					var f: String = pv._pick(c)
+					cnt[f] = cnt.get(f, 0) + 1
+					if f == prev:
+						rep += 1
+					prev = f
+				print("PVO bag ", c, " repeats=", rep, " counts=", cnt.values())
+			pv.log_lines.clear()
+			pv._p.stop()
+			pv._cur_pri = -1
+			pv._next_ok = 0.0
+			pv._cat_t.clear()
+			set_meta("pv_s", 0)
+		if has_meta("pv_ready"):
+			var st: int = get_meta("pv_s")
+			var ms: int = Time.get_ticks_msec()
+			if not has_meta("pv_ms"):
+				set_meta("pv_ms", ms)
+			var el: int = ms - int(get_meta("pv_ms"))
+			# passos por tempo real (o áudio anda em tempo real)
+			var steps := [
+				[0, func(): hp -= 20.0],                                  # dano forte → hurt
+				[150, func(): hp -= 25.0],                                # de novo: espera
+				[300, func(): pv.minigame(true)],                         # prioridade menor com voz tocando
+				[450, func(): pv.say("fall")],                            # mesma prioridade: não corta
+				[4500, func(): wanted = 1],                               # estrela acende → police
+				[4700, func(): wanted = 2],                               # subir de 1 p/ 2 não fala
+				[9000, func(): pv.car_hit_vehicle(11.0); pv.car_crash(12.0)],   # batida em carro → crash_npc (sem "parede")
+				[14000, func(): pv.car_crash(13.0)],                      # parede/poste
+				[14100, func(): pv.car_crash(13.0)],                      # batida contínua: barrada
+				[19000, func(): pv.say("mg_hit")],
+				[19100, func(): pv.say("fall")],                          # alta corta normal
+				[24000, func(): hp -= 3.0],                               # dano pequeno: nada
+				[24500, func(): wanted = 0; pv.idle_force()],
+			]
+			while st < steps.size() and el >= int(steps[st][0]):
+				steps[st][1].call()
+				st += 1
+				set_meta("pv_s", st)
+			if st >= steps.size() and el > 27000 and not has_meta("pv_done"):
+				set_meta("pv_done", 1)
+				for l in pv.log_lines:
+					print("PVO ", l)
+				get_tree().quit()
+		return
+	if v == "banana":
+		# Lote 47: pega a banana na cabana do mirante, atira, troca na roleta, morre/renasce e ela volta
+		if frames == 8:
+			combat.owned["pistol"] = true
+			combat.ammo["pistol"] = 24
+			player.global_position = city.banana_spot + Vector3(3.0, -0.5, 0)
+		if frames == 20:
+			player.global_position = city.banana_spot + Vector3(0, -0.9, 0)
+		if frames == 40:
+			print("BAN pick taken=", _banana_taken, " banana=", combat.banana, " w=", combat.weapon, " vid=", combat.vid("pistol"), " owned=", combat.owned_variants("pistol"), " label=", combat.label())
+			cam_yaw = 0.0
+			cam_pitch = -0.15
+		if frames >= 50 and frames <= 110 and frames % 20 == 10:
+			var nb: int = combat.banana
+			combat.cool = 0.0
+			combat.shoot()
+			print("BAN shot f=", frames, " ", nb, "->", combat.banana, " rockets=", combat.rockets.size())
+		if frames == 130:
+			print("BAN after rockets=", combat.rockets.size(), " label=", combat.label())
+			combat.cycle_variant("pistol", 1)
+			print("BAN cycle vid=", combat.vid("pistol"), " label=", combat.label())
+			combat.cycle_variant("pistol", 1)
+			print("BAN cycle2 vid=", combat.vid("pistol"), " label=", combat.label())
+		if frames == 150:
+			reset_world()
+			print("BAN reset taken=", _banana_taken, " vis=", _banana_n.visible)
+		if frames == 170:
+			get_viewport().get_texture().get_image().save_png(shot.get_base_dir() + "/banana_hand.png")
 	if v in ["swimpose", "gun1", "gun2", "gun3"]:
 		if frames == 4:
 			if v == "swimpose":
@@ -4102,7 +4240,7 @@ func _test9(v: String) -> void:
 			cam_yaw = 1.6
 			cam_pitch = -0.1
 			for i in 5:
-				var cs = _spawn_car(Vector3(-76.0 - i * 6.0, 0.8 + (1.2 if i == 4 else 0.0), 38.0), PI * 0.5, Color(0.7, 0.2, 0.2), false, "sedan")
+				var cs = _spawn_car(Vector3(-76.0 - i * 6.0, 0.8 + (1.2 if i == 4 else 0.0), 38.0), PI * 0.5, Color(0.7, 0.2, 0.2), false, OS.get_environment("SUSPK") if OS.get_environment("SUSPK") != "" else "sedan")
 				cs.set_meta("st", i)
 				if i < 4:
 					TUNING._susp(cs, i)
@@ -4111,7 +4249,12 @@ func _test9(v: String) -> void:
 			for cs2 in cars:
 				if is_instance_valid(cs2) and cs2.has_meta("st"):
 					var w0 = cs2.wheels[0]
-					line += " | %d y=%.3f vy=%.2f rest=%.2f k=%.0f c=%s" % [cs2.get_meta("st"), cs2.global_position.y, cs2.linear_velocity.y, w0.wheel_rest_length, w0.suspension_stiffness, w0.is_in_contact()]
+					var bmin := 99.0
+					for mi9 in cs2.model_root.find_children("*", "MeshInstance3D", true, false):
+						if mi9.visible and mi9.mesh != null and mi9.name != "lod":
+							var ab: AABB = mi9.global_transform * mi9.get_aabb()
+							bmin = minf(bmin, ab.position.y)
+					line += " | %d y=%.3f rest=%.2f c=%s body=%.3f wb=%.3f" % [cs2.get_meta("st"), cs2.global_position.y, w0.wheel_rest_length, w0.is_in_contact(), bmin, w0.global_position.y - w0.wheel_radius]
 			print(line)
 	if v == "midlod":
 		# LOD intermediário dos carros: mesma vista com e sem (draw calls + fotos para comparar)
@@ -7656,6 +7799,9 @@ func _shot_tick() -> void:
 		if frames % 20 == 0 or (frames > 100 and frames < 130): print("MOTO ", frames, " down=", player.vehicle.down, " roll=", snappedf(player.vehicle.global_transform.basis.x.y, 0.02), " v=", snappedf(player.vehicle.speed_kmh(), 1), " up=", snappedf(player.vehicle.global_transform.basis.y.y, 0.01), " pos=", player.vehicle.global_position.snapped(Vector3.ONE))
 	if shot_view == "motoride" and frames > 8 and frames % 20 == 0:
 		print("MOTO2 ", frames, " veh=", player.vehicle != null, " rag=", player.body.ragdolled if player.body else false)
+		if player.vehicle:
+			var vv = player.vehicle
+			print("MOTO3 frz=", vv.freeze, " slp=", vv.sleeping, " ci=", vv.custom_integrator, " ef=", snappedf(vv.engine_force, 1), " brk=", snappedf(vv.brake, 1), " thr=", vv.throttle, " bin=", vv.brake_in, " hold=", vv.get("hold"), " pm=", vv.process_mode, " contacts=", vv.wheels.map(func(w): return w.is_in_contact()), " lv=", vv.linear_velocity.snapped(Vector3.ONE*0.01), " gp=", vv.global_position, " m=", vv.mass, " gs=", vv.gravity_scale, " lk=", [vv.axis_lock_linear_x, vv.axis_lock_linear_y, vv.axis_lock_linear_z], " tr=", vv.wheels.map(func(w): return [w.use_as_traction, w.wheel_friction_slip, w.engine_force, w.brake, snappedf(w.get_rpm(), 1)]), " st=", PhysicsServer3D.body_get_mode(vv.get_rid()), " pe=", vv.get_parent().name, " dm=", vv.disable_mode, " cnt=", vv.get_colliding_bodies().map(func(b): return b.name))
 	if shot_view == "chute":
 		if frames == 5:
 			has_chute = true
@@ -8380,7 +8526,8 @@ func _spawn_places() -> void:
 		var mshirts := [Color(0.95, 0.95, 0.95), Color(0.1, 0.1, 0.12), Color(0.75, 0.15, 0.25), Color(0.2, 0.35, 0.7), Color(0.85, 0.75, 0.55)]
 		for k in ml.people.size():
 			var pr: Array = ml.people[k]
-			_static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [mshirts[k % mshirts.size()], Color(0.15, 0.15, 0.2), skin[k % 3], hair[k % 3]])
+			var sq := _static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [mshirts[k % mshirts.size()], Color(0.15, 0.15, 0.2), skin[k % 3], hair[k % 3]])
+			sq.set_meta("shopper", Rect2(-57.0, -270.5, 22.0, 12.0))     # Lote 47: reage a briga/tiro
 	# viela das gangues: 2 gangsters passando serviço
 	for g in city.gang_hq.keys():
 		var hq: Dictionary = city.gang_hq[g]
@@ -8604,6 +8751,7 @@ func race_reset_world(pos: Vector3) -> void:
 
 func reset_world() -> void:
 	_lt = Time.get_ticks_msec()
+	banana_reset()
 	if director:
 		director.stop()
 		director.spawned.clear()
@@ -8862,6 +9010,7 @@ func sleep_until(hour: float) -> void:
 		tod = hour
 		daynight.apply(0.0, true)
 		hp = 100.0
+		banana_reset()
 		ui.save_game()
 		_msg("Jogo salvo · %02d:00" % int(hour), true))
 
@@ -8957,6 +9106,7 @@ func _rob_clerk(t: String) -> void:
 		_msg("O caixa está vazio. Volte mais tarde")
 		return
 	_rob_cds[t] = now + 150.0
+	pvoice.say("rob_npc")
 	var cash := rng.randi_range(180, 650)
 	var r := rng.randi() % 6
 	police.on_crime()
@@ -9008,6 +9158,37 @@ func _alarm(q) -> void:
 	wanted = maxi(wanted, 2)
 	police.on_crime()
 
+## Lote 47: segurança (de preto: obra, boate) que vê um crime perto saca a arma e atira no jogador.
+## Vira um "Cop" hostil com a MESMA roupa (look) no mesmo lugar.
+func _guards_react(pos: Vector3) -> void:
+	if ai_ignore or (jobs and jobs.excuse_crime()):
+		return
+	for q in peds.duplicate():
+		if not is_instance_valid(q) or q.down or q.mode != "clerk" or str(q.vex.get("work", "")) != "guard":
+			continue
+		var d: float = q.global_position.distance_to(pos)
+		if d > 35.0 or absf(q.global_position.y - pos.y) > 4.0:
+			continue
+		if d > 8.0 and not sees_player(q.global_position + Vector3(0, 1.6, 0), 35.0, [q]):
+			continue
+		var gp: Vector3 = q.global_position
+		var lk: Array = q.body.build_args.duplicate() if q.body else []
+		peds.erase(q)
+		q.queue_free()
+		var cp = Cop.new()
+		cp.look = lk
+		add_child(cp)
+		cp.setup(rng.randi(), "thug")
+		cp.set_weapon("pistol")
+		cp.hp = 150.0
+		cp.global_position = gp
+		cp.target = player
+		cp.pref = 7.0
+		cp.shot_player.connect(combat._on_cop_shot)
+		missions.thugs.append(cp)
+		if voices:
+			voices.say(cp, "angry", 1.0)
+
 ## o caixa saca uma espingarda: vira um "capanga" hostil no mesmo lugar
 func _clerk_fight(q, delay: float) -> void:
 	get_tree().create_timer(delay).timeout.connect(func():
@@ -9015,9 +9196,11 @@ func _clerk_fight(q, delay: float) -> void:
 			return
 		var pos: Vector3 = q.global_position
 		var cols: Array = q._cols
+		var lk: Array = q.body.build_args.duplicate() if q.body else []
 		peds.erase(q)
 		q.queue_free()
 		var cp = Cop.new()
+		cp.look = lk                     # Lote 47: o caixa continua com a mesma roupa
 		add_child(cp)
 		cp.setup(rng.randi(), "thug")
 		cp.global_position = pos

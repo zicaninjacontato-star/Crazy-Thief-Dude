@@ -1155,7 +1155,7 @@ func drive_to(c, tgt: Vector3, nxt: Vector3, vmax: float) -> void:
 	var want: float = vmax
 	if turn > 0.6:
 		# velocidade que ainda dá para frear até a curva (≈7 m/s² de freio)
-		var vc := lerpf(13.0, 8.0, clampf((turn - 0.6) / 1.2, 0.0, 1.0))
+		var vc := lerpf(13.0, 8.0, clampf((turn - 0.6) / 1.2, 0.0, 1.0)) * (1.3 if c.get_meta("dt_crazy", false) else 1.0)
 		want = minf(vmax, sqrt(vc * vc + 2.0 * 7.0 * maxf(0.0, dist - 9.0)))
 	var fs: float = c.forward_speed()
 	if local.z < -1.0 and fs < 2.0:
@@ -1530,7 +1530,47 @@ func board_ride() -> void:
 	ride.i = 1
 	ride.state = "riding"
 	ride.from = car.global_position
+	ride.fast = false
 	main.audio.play("door", car.global_position)
+	# corrida turbo: +$25, o motorista dirige feito doido; sem isso respeita semáforo e o carro da frente
+	if main.money >= UBER_FAST:
+		main.ui.show_mission_offer("UBER", "Quer chegar mais rápido? Por +$%d o motorista pisa fundo (sem respeitar semáforo). Senão ele segue as leis de trânsito." % UBER_FAST,
+			[["ACELERAR · +$%d" % UBER_FAST, true, func(): uber_fast()]])
+
+const UBER_FAST := 25
+func uber_fast() -> void:
+	if ride.is_empty() or ride.get("fast", false) or main.money < UBER_FAST:
+		return
+	main.money -= UBER_FAST
+	ride.fast = true
+	main.hud.banner("Motorista: SEGURA AÍ!", Color(1.0, 0.8, 0.3), 2.5)
+
+## modo normal do Uber: limite de velocidade por semáforo vermelho à frente e pelo carro da frente
+func _legal_limit(car, want: float) -> float:
+	var ts = main.traffic_sys
+	var pos: Vector3 = car.global_position
+	var fwd: Vector3 = car.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	if ts != null:
+		var n: Vector2i = ts.node_at(pos + fwd * 16.0)
+		if n.x >= 0 and n.y >= 0 and n.x < ts.N and n.y < ts.N:
+			var rel: Vector3 = ts.node_pos(n) - pos
+			rel.y = 0.0
+			var d: float = rel.dot(fwd)
+			var lat: float = (rel - fwd * d).length()
+			var axis := "ns" if absf(fwd.z) > absf(fwd.x) else "ew"
+			if lat < 9.0 and d > 12.5 and d < 45.0 and ts._signal_ok(n) and not ts.green(axis, n):
+				want = minf(want, sqrt(2.0 * 6.0 * maxf(0.0, d - 13.5)))
+	var fs: float = car.forward_speed()
+	var look: float = 5.0 + maxf(0.0, fs) * 1.3
+	var q := PhysicsRayQueryParameters3D.create(pos + Vector3(0, 0.7, 0) + fwd * 2.4, pos + Vector3(0, 0.7, 0) + fwd * (2.4 + look))
+	q.exclude = [car.get_rid()]
+	var r: Dictionary = car.get_world_3d().direct_space_state.intersect_ray(q)
+	if not r.is_empty() and r.collider is VehicleBody3D:
+		var gap: float = (r.position - pos).length() - 2.4
+		want = minf(want, maxf(0.0, (gap - 2.5) * 0.8))
+	return want
 
 func end_ride(arrived: bool) -> void:
 	if ride.is_empty():
@@ -1573,6 +1613,16 @@ func _ride_tick(dt: float) -> void:
 		return
 	var tgt: Vector3 = path[ride.i]
 	var nxt: Vector3 = path[mini(ride.i + 1, path.size() - 1)]
-	drive_to(car, tgt, nxt, 13.0)
+	var fast: bool = ride.get("fast", false) and ride.state == "riding"
+	car.set_meta("dt_crazy", fast)
+	drive_to(car, tgt, nxt, 25.0 if fast else 12.0)
+	if not fast:
+		var lim := _legal_limit(car, 12.0)
+		var fs2: float = car.forward_speed()
+		if fs2 > lim + 0.5 and car.throttle >= 0.0:
+			car.throttle = 0.0
+			car.brake_in = clampf((fs2 - lim) * 0.25, 0.3, 1.0)
+	elif randf() < 0.004:
+		main.audio.play("horn", car.global_position, 2.0)
 	if Vector2(car.global_position.x - tgt.x, car.global_position.z - tgt.z).length() < 6.0:
 		ride.i += 1

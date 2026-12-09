@@ -250,6 +250,7 @@ func gym_hit() -> void:
 		train.anim = 0.9
 		train.hit = 0.0
 		train.msg = "PERFEITO!"
+		main.pvoice.minigame(true)
 		main.audio.play("punch" if train.kind == "bag" else "step_road", pl.global_position, -2.0)
 	elif near:
 		train.good = float(train.get("good", 0.0)) + 0.5
@@ -257,6 +258,7 @@ func gym_hit() -> void:
 		train.msg = "QUASE"
 	else:
 		train.msg = "ERROU"
+		main.pvoice.minigame(false)
 		main.audio.play("click", pl.global_position, -6.0)
 	if train.kind == "curl" and train.anim > 0.0:
 		pl.body.arm_pose = "curl"
@@ -464,9 +466,12 @@ func _bb_tick(dt: float) -> void:
 				bb.made += 1
 				main.audio.play("cash", hz, -2.0)
 				main.hud.banner("CESTA! (%d)" % bb.made, Color(1.0, 0.7, 0.2), 1.2)
+				main.pvoice.minigame(true)
 			bb.prev_y = y
 			bb.mind = minf(bb.get("mind", 99.0), ball.global_position.distance_to(hz))
 		if bb.t > 3.2:
+			if not bb.scored:
+				main.pvoice.minigame(false)
 			bb.mind = 99.0
 			if is_instance_valid(ball):
 				ball.queue_free()

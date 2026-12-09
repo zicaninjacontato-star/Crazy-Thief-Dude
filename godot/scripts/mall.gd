@@ -122,7 +122,13 @@ static func build(c) -> Dictionary:
 		c.shops.append(sh)
 	# ---- hall: luzes, bancos, vasos, mesas da praça de alimentação
 	for k in 6:
-		c._box(Vector3(0.6, 0.04, 10.0), Vector3(-58.0 + k * 9.0, UP - 0.45, -264.0), light_m, false)
+		# Lote 47: a luminária do teto do térreo que caía no vão das escadas rolantes ficava "solta"
+		# atravessando a escada: ela vai para a beira do vão
+		var lx := -58.0 + k * 9.0
+		if lx > ESC_XB - 1.5 and lx < ESC_XB + ESC_RUN + 1.5:
+			c._box(Vector3(0.6, 0.04, 4.0), Vector3(lx, UP - 0.45, -261.0), light_m, false)
+			continue
+		c._box(Vector3(0.6, 0.04, 10.0), Vector3(lx, UP - 0.45, -264.0), light_m, false)
 	for t in [Vector3(-56.0, FL, -260.0), Vector3(-51.0, FL, -260.0), Vector3(-56.0, FL, -266.5), Vector3(-51.0, FL, -266.5)]:
 		c._table(t, Vector2(1.2, 1.2), Color(0.95, 0.95, 0.95))
 		for a in 4:
@@ -152,7 +158,6 @@ static func build(c) -> Dictionary:
 		# chapas de pente nas pontas
 		c._box(Vector3(1.0, 0.02, 1.3), Vector3(ESC_XB - 0.55, FL + 0.01, ez), M.plain(Color(0.7, 0.7, 0.72), 0.3, 0.8), false)
 		c._box(Vector3(1.0, 0.02, 1.3), Vector3(ESC_XB + ESC_RUN + 0.55, UP + 0.01, ez), M.plain(Color(0.7, 0.7, 0.72), 0.3, 0.8), false)
-		_label(c, "SOBE ▲" if i == 0 else "DESCE ▼", Vector3(ESC_XB - 1.2, FL + 1.6, ez), -PI * 0.5, Color(0.4, 1.0, 0.5) if i == 0 else Color(1.0, 0.5, 0.4), 50, 0.008)
 	# guarda-corpo do vão no 1º andar (a ponta de cima, onde a escada chega, fica aberta)
 	var rail_h := 1.05
 	for z in [-264.4, -270.0]:

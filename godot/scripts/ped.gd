@@ -365,6 +365,9 @@ func scare() -> void:
 		return
 	if mode in ["cower", "leap", "crawl"]:
 		return
+	if mode == "clerk" and has_meta("shopper") and not down:
+		_shopper_react()
+		return
 	if not down and mode != "hostage" and mode != "handsup" and mode != "clerk" and mode != "call":
 		_end_mode()
 		if flee <= 0.0:
@@ -485,6 +488,33 @@ func _party_tick(dt: float) -> void:
 	body.animate(0.0, dt)
 
 ## crime perto: corre pelo terraço, parte para cima, se abaixa com medo ou (raro) pula lá de cima
+## Lote 47: cliente do shopping (parado olhando vitrine/comendo) reage a briga/tiro: corre pelo
+## hall, se encolhe com medo ou, raramente, parte para cima
+func _shopper_react() -> void:
+	var main := get_tree().current_scene
+	var pl = main.player
+	var near_pl: bool = pl.global_position.distance_to(global_position) < 6.0
+	var r := _rng.randf()
+	body.arm_pose = ""
+	if r < 0.5:
+		mode = ""
+		var y := global_position.y
+		var rr: Rect2 = get_meta("shopper")
+		loop = [Vector3(rr.position.x, y, rr.position.y), Vector3(rr.end.x, y, rr.position.y), Vector3(rr.end.x, y, rr.end.y), Vector3(rr.position.x, y, rr.end.y)]
+		idx = _rng.randi() % 4
+		speed = 1.2
+		flee = 12.0
+		cross_to = Vector3.INF
+		main.audio.play("scream", global_position, -6.0)
+	elif r < 0.62 and near_pl:
+		mode = ""
+		start_brawl()
+	else:
+		mode = "cower"
+		mode_t = _rng.randf_range(10.0, 16.0)
+		body.arm_pose = "cower"
+		main.audio.play("scream", global_position, -8.0)
+
 func _party_react() -> void:
 	_set_prop("")
 	body.arm_pose = ""
@@ -627,7 +657,7 @@ func _mode_tick(dt: float) -> void:
 		body.animate(0.0, dt)
 		mode_t -= dt
 		if mode_t <= 0.0:
-			mode = "party"
+			mode = "clerk" if has_meta("shopper") else "party"
 			body.arm_pose = ""
 		return
 	if mode == "leap":

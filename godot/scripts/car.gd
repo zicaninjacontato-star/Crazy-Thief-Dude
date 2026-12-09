@@ -763,6 +763,13 @@ func _on_body_entered2(other: Node) -> void:
 	_hit_cd[other.get_instance_id()] = t + 400
 	var ov: Vector3 = other.linear_velocity if "linear_velocity" in other else Vector3.ZERO
 	var rel := (linear_velocity - ov).length()
+	# Lote 47: o jogador bateu na viatura (com policial dentro) → procurado e perseguição
+	if police and rel > 2.5 and not dead and _mainn != null and _mainn.get("player") != null and other == _mainn.player.vehicle:
+		_mainn.police.bumped(self)
+	# Lote 47: fala do jogador (batida em outro veículo) — antes do sinal de batida, que fala "parede"
+	if _mainn != null and _mainn.get("pvoice") != null and _mainn.get("player") != null and _mainn.player.vehicle != null \
+			and (self == _mainn.player.vehicle or other == _mainn.player.vehicle) and other is VehicleBody3D:
+		_mainn.pvoice.car_hit_vehicle(rel)
 	if rel < 6.0:
 		return
 	var dir: Vector3 = (other.global_position - global_position)
@@ -1415,15 +1422,22 @@ func _moto_grip(dt: float, fs: float) -> void:
 	var k := 0.6 if front_bad else 7.0
 	if get_meta("wet", 0.0) > 0.5:
 		k *= 0.7
+	# Lote 47: por IMPULSO. Antes escrevia linear_velocity/angular_velocity direto dentro do
+	# _physics_process: isso apagava a força das rodas (o VehicleBody3D aplica tração no estado do
+	# corpo) e TODAS as motos/bicicletas ficavam paradas com o motor ligado.
 	var bx: Vector3 = global_transform.basis.x
 	var lat := linear_velocity.dot(bx)
-	linear_velocity -= bx * lat * minf(1.0, k * dt)
+	if absf(lat) > 0.02:
+		apply_central_impulse(-bx * lat * mass * minf(1.0, k * dt))
 	# guinada desejada pela geometria do guidão (entre-eixos ~1,5 m)
 	var want := fs * tan(steering) / 1.5
 	var up: Vector3 = global_transform.basis.y
 	var yr := angular_velocity.dot(up)
 	if absf(fs) > 1.0:
-		angular_velocity += up * (want - yr) * minf(1.0, (0.8 if front_bad else 5.0) * dt)
+		var dw: Vector3 = up * (want - yr) * minf(1.0, (0.8 if front_bad else 5.0) * dt)
+		var inv: Basis = get_inverse_inertia_tensor()
+		if absf(inv.determinant()) > 1e-9:
+			apply_torque_impulse(inv.inverse() * dw)
 
 func _anti_flip(dt: float) -> void:
 	if down:

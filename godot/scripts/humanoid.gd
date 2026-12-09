@@ -82,7 +82,9 @@ static func material() -> StandardMaterial3D:
 
 ## ex (opcional): jacket (Color, alfa 0 = sem), hat (0 nenhum, 1 boné, 2 touca), hat_c (Color), glasses (bool)
 var _pc := [Color.WHITE, Color.GRAY, Color.WHITE]
+var build_args: Array = []    # Lote 47: cores/roupa usadas (quem vira hostil mantém a mesma aparência)
 func build(shirt: Color, pants: Color, skin: Color, hair: Color, ex := {}) -> void:
+	build_args = [shirt, pants, skin, hair, ex.duplicate()]
 	if SKIN_ALL:
 		skinned = true
 	skin_c = skin

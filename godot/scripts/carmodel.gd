@@ -313,7 +313,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	# motorista ia sentado lá atrás), banco traseiro só em cabine longa; altura pela linha de cintura
 	var seat_c := Color(0.09, 0.09, 0.1)
 	var seat_y := clampf(belt - 0.45, 0.36, 0.85)
-	var drv_z := maxf(zc1 - 1.15, zc0 + 0.5)
+	var drv_z := maxf(zc1 - 0.85, zc0 + 0.5)   # 1,15 deixava o motorista atrás da coluna B (parecia o banco de trás)
 	var z_lo := maxf(zc0 - 0.1, -L * 0.5 + 0.45)
 	var z_hi := zc1 + 0.12
 	var floor_y := minf(0.36, seat_y - 0.12)

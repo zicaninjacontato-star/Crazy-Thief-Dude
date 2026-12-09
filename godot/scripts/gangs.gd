@@ -28,9 +28,11 @@ func setup(m: Node3D) -> void:
 	var city = m.city
 	var hq: Dictionary = city.gang_hq
 	T = {
-		"g": {"name": "Gangue Verde", "c": hq["g"].c if hq.has("g") else Vector3(-90.0, 0, -282.0), "r": 55.0, "col": Color(0.15, 0.85, 0.3)},
 		"p": {"name": "Gangue Rosa", "c": hq["p"].c if hq.has("p") else Vector3(city._center(5), 0, city._center(6)), "r": 52.0, "col": Color(1.0, 0.35, 0.72)},
 	}
+	# Lote 47: a Gangue Verde (ao lado do Shopping) foi removida; só volta se o esconderijo existir
+	if hq.has("g"):
+		T["g"] = {"name": "Gangue Verde", "c": hq["g"].c, "r": 55.0, "col": Color(0.15, 0.85, 0.3)}
 	# os raios de "ponto livre" só enxergam as colisões depois de alguns passos de física
 	for k in 3:
 		await main.get_tree().physics_frame

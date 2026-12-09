@@ -870,7 +870,7 @@ func _start_gangcops(ev: Dictionary) -> bool:
 	var sp := _walk_spot(70.0, 130.0)
 	if sp == Vector3.INF:
 		return false
-	var g := "g" if rng.randf() < 0.5 else "p"
+	var g := "p"   # Lote 47: só existe a Gangue Rosa
 	ev.gs = []
 	for k in 3:
 		var q := _mk_cop(sp + Vector3(rng.randf_range(-3, 3), 0, rng.randf_range(-3, 3)), "gang_" + g, g)

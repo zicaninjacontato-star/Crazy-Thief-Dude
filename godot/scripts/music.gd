@@ -8,6 +8,7 @@ extends Node
 ##   calma na praia; no resto, só os sons da cidade. Troca com fade de ~2,5 s.
 
 const SR := 22050.0
+const NTRACK := 4          # músicas por estação
 
 const STATIONS := [
 	{"name": "RÁDIO BAILE 103.3", "style": "funk", "bpm": 130.0},
@@ -60,9 +61,11 @@ func setup(m: Node3D) -> void:
 	_queue.append({"key": "chase_0", "style": "chase", "bpm": 150.0, "seed": 11})
 	_queue.append({"key": "gang_0", "style": "chase", "bpm": 96.0, "seed": 666})     # Lote 45: perseguição da gangue
 	_queue.append({"key": "club_0", "style": "funk", "bpm": 128.0, "seed": 777})
-	for i in STATIONS.size():
-		var st1: Dictionary = STATIONS[i]
-		_queue.append({"key": "%s_1" % st1.style, "style": st1.style, "bpm": st1.bpm * 1.04, "seed": 100 + i * 17 + 5})
+	# Lote 47: 4 músicas por estação (antes 2 quase iguais: mesmo arranjo, só mudava o tom)
+	for k in range(1, NTRACK):
+		for i in STATIONS.size():
+			var st1: Dictionary = STATIONS[i]
+			_queue.append({"key": "%s_%d" % [st1.style, k], "style": st1.style, "bpm": st1.bpm * [1.0, 1.05, 0.94, 1.09][k], "seed": 100 + i * 17 + k * 5, "v": k})
 	_make_panel()
 	if OS.get_environment("MUSIC_SYNC") != "":
 		# testes: gera na hora
@@ -112,7 +115,12 @@ func _process(dt: float) -> void:
 		# troca de faixa a cada ~2 voltas; às vezes entra o locutor antes
 		if want != "" and _cur_key == want and _plays > _len(want) * 2.0 - 0.5:
 			_plays = 0.0
-			_track_i = (_track_i + 1) % 2
+			# próxima música sorteada (nunca a mesma), entre as que já ficaram prontas
+			var ok: Array = []
+			for k2 in NTRACK:
+				if k2 != _track_i and tracks.has("%s_%d" % [stv.style, k2]):
+					ok.append(k2)
+			_track_i = ok[randi() % ok.size()] if not ok.is_empty() else 0
 			if randf() < 0.7 and (djs.has(stv.style) or _tts()):
 				_dj(stv.style)
 	elif enabled and main.club_sys and main.club_sys.inside and tracks.has("club_0"):
@@ -206,7 +214,7 @@ func next_station() -> void:
 		station = -1
 	if station >= 0:
 		last_station = station
-	_track_i = 0
+	_track_i = randi() % NTRACK      # cada troca de estação cai numa música diferente (sem pronta = a 1ª)
 	_plays = 0.0
 	_instant = true
 	if _djp:
@@ -266,6 +274,13 @@ static func render(spec: Dictionary) -> PackedFloat32Array:
 	# progressões (graus da escala)
 	var progs := {"pop": [0, 4, 5, 3], "funk": [0, 0, 5, 6], "rock": [0, 5, 3, 4], "lofi": [1, 4, 0, 5], "forro": [0, 3, 4, 0], "chase": [0, 0, 5, 4], "beach": [0, 3, 4, 3]}
 	var prog: Array = progs.get(style, [0, 3, 4, 0])
+	# variações (Lote 47): cada música da estação com outra progressão
+	var alt := {"pop": [[5, 3, 0, 4], [0, 5, 3, 4], [3, 4, 5, 5]], "funk": [[0, 3, 0, 5], [5, 5, 3, 4], [0, 6, 5, 4]],
+		"rock": [[0, 3, 4, 3], [5, 3, 0, 4], [0, 6, 5, 6]], "lofi": [[3, 2, 1, 0], [5, 3, 1, 4], [1, 5, 3, 4]],
+		"forro": [[0, 4, 3, 4], [5, 3, 4, 0], [0, 0, 3, 4]]}
+	var vv: int = int(spec.get("v", 0))
+	if vv > 0 and alt.has(style):
+		prog = alt[style][(vv - 1) % 3]
 	var swing := 0.12 if style in ["lofi", "beach"] else 0.0
 	for bar in bars:
 		var deg: int = prog[bar % 4]
