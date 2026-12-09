@@ -503,19 +503,21 @@ func _physics_process_body(dt: float) -> void:
 		# OTIMIZAÇÃO: longe (>220 m) e fora da vista o carro congela (sem física/IA); volta a andar a <200 m
 		var dh: float = c.global_position.distance_squared_to(_pp)
 		if (i + _tick) % 20 == 0:
-			if not c.hold_far and not fast and dh > 220.0 * 220.0 and main.police.hidden_from_player(c.global_position):
+			# Lote 50: fora da vista congela já a >150 m (antes 220); volta a <135 m (ou se aparecer na tela a <200 m)
+			if not c.hold_far and not fast and dh > 150.0 * 150.0 and main.police.hidden_from_player(c.global_position):
 				c.hold_far = true
-			elif c.hold_far and (dh < 200.0 * 200.0 or fast):
+			elif c.hold_far and (dh < 135.0 * 135.0 or fast or (dh < 200.0 * 200.0 and main.cam.is_position_in_frustum(c.global_position))):
 				c.hold_far = false
 				c.freeze = false
 		if c.hold_far:
 			continue
 		# longe do jogador decide com menos frequência (o carro segue com o último volante/acelerador)
+		# Lote 50: a cada 2 passos só perto (<60 m); 4 até 120 m; 8 além
 		var dv := 2
-		var d2: float = c.global_position.distance_squared_to(_pp)
-		if d2 > 250.0 * 250.0:
+		var d2: float = dh
+		if d2 > 120.0 * 120.0:
 			dv = 8
-		elif d2 > 120.0 * 120.0:
+		elif d2 > 60.0 * 60.0:
 			dv = 4
 		if (i + _tick) % dv == 0 or fast:
 			_drive(a, dt if fast else dt * float(dv))

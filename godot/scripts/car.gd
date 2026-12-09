@@ -327,6 +327,7 @@ var _mid_on := false
 var _mid_sig := 0
 var _mid_chk := randf() * 0.25
 var _mid_parts: Array = []
+var _mid_rc := 0.0
 
 static var mid_disabled := false
 func _mid_ok() -> bool:
@@ -362,56 +363,81 @@ func _mid_collect() -> Array:
 		out.append(mi)
 	return out
 
+## Lote 50: o material entra na assinatura como "papel" (ordem em que aparece), não pelo RID —
+## carros do mesmo modelo com cores diferentes dividem a malha unida; a cor vai por material de superfície
+var _mid_mats: Array = []
+func _mid_mat_of(mi, si: int) -> Material:
+	var m: Material = mi.material_override
+	if m == null:
+		m = mi.get_surface_override_material(si)
+	if m == null:
+		m = mi.mesh.surface_get_material(si)
+	return m
+
 func _mid_signature(parts: Array) -> int:
 	var a: Array = []
+	var mats: Array = []
+	var mrid := {}
 	for mi in parts:
+		if not is_instance_valid(mi):
+			a.append(-1)
+			continue
 		var vis: bool = mi.is_visible_in_tree()
 		a.append(vis)
 		if not vis:
 			continue
 		a.append(mi.mesh.get_rid())
-		a.append(mi.material_override.get_rid() if mi.material_override else RID())
+		for si in mi.mesh.get_surface_count():
+			var m := _mid_mat_of(mi, si)
+			var r: RID = m.get_rid() if m else RID()
+			if not mrid.has(r):
+				mrid[r] = mats.size()
+				mats.append(m)
+			a.append(mrid[r])
 		var xf := _mid_local(mi)
 		a.append(xf.origin.snapped(Vector3.ONE * 0.001))
 		a.append(xf.basis.x.snapped(Vector3.ONE * 0.001))
 		a.append(xf.basis.y.snapped(Vector3.ONE * 0.001))
 		a.append(xf.basis.z.snapped(Vector3.ONE * 0.001))
+	_mid_mats = mats
 	return hash(a)
 
 func _mid_build(parts: Array, sig: int) -> void:
 	var am: ArrayMesh = _mid_cache.get(sig)
 	if am == null:
 		var sts := {}
-		var mats := []
+		var keys := []
+		var mrid := {}
 		for mi in parts:
-			if not mi.is_visible_in_tree():
+			if not is_instance_valid(mi) or not mi.is_visible_in_tree():
 				continue
 			var xf := _mid_local(mi)
 			for si in mi.mesh.get_surface_count():
-				var m: Material = mi.material_override
-				if m == null:
-					m = mi.get_surface_override_material(si)
-				if m == null:
-					m = mi.mesh.surface_get_material(si)
+				var m := _mid_mat_of(mi, si)
+				var r: RID = m.get_rid() if m else RID()
+				if not mrid.has(r):
+					mrid[r] = mrid.size()
 				# mesma superfície só com mesmo material E mesmo formato de vértice (misturar peça com e sem
 				# cor/tangente/UV estragava as normais: para-choque branco, traseira escura)
 				var fm: int = mi.mesh.surface_get_format(si) & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
 				# com e sem índice também não podem se misturar (o SurfaceTool perde os triângulos sem índice)
 				var ix: bool = (mi.mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_INDEX) != 0
-				var key := [m, fm, ix]
+				var key := [mrid[r], fm, ix]
 				if not sts.has(key):
 					var st := SurfaceTool.new()
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
 					sts[key] = st
-					mats.append(key)
+					keys.append(key)
 				sts[key].append_from(mi.mesh, si, xf)
 		am = ArrayMesh.new()
 		if OS.get_environment("MIDORD") == "1":
-			mats.reverse()
-		for key2 in mats:
+			keys.reverse()
+		var roles := PackedInt32Array()
+		for key2 in keys:
 			var st2: SurfaceTool = sts[key2]
 			st2.commit(am)
-			am.surface_set_material(am.get_surface_count() - 1, key2[0])
+			roles.append(key2[0])
+		am.set_meta("roles", roles)
 		if _mid_cache.size() > 96:
 			_mid_cache.clear()
 		_mid_cache[sig] = am
@@ -421,9 +447,19 @@ func _mid_build(parts: Array, sig: int) -> void:
 		_mid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		model_root.add_child(_mid)
 	_mid.mesh = am
+	_mid_apply_mats()
 	_mid.visibility_range_end = M.lod_vehicle()
 	_mid.visibility_range_end_margin = 4.0
 	_mid_sig = sig
+
+var _mid_applied: Array = []
+func _mid_apply_mats() -> void:
+	if _mid == null or not is_instance_valid(_mid) or _mid.mesh == null:
+		return
+	_mid_applied = _mid_mats.duplicate()
+	var rl: PackedInt32Array = _mid.mesh.get_meta("roles", PackedInt32Array())
+	for i in rl.size():
+		_mid.set_surface_override_material(i, _mid_mats[rl[i]] if rl[i] < _mid_mats.size() else null)
 
 func _mid_set_layers(parts: Array, hide: bool) -> void:
 	for mi in parts:
@@ -460,11 +496,19 @@ func _mid_tick(dt: float) -> void:
 	if f != _mid_budget_f:
 		_mid_budget_f = f
 		_mid_budget = 1
-	var parts := _mid_collect()
+	# Lote 50: a lista de peças (busca recursiva no modelo) só é refeita a cada 2 s; a assinatura
+	# continua a cada 0,25 s (porta abrindo, amassado, pintura etc. refazem a malha como antes)
+	_mid_rc -= 0.25
+	var parts: Array = _mid_parts
+	if _mid_rc <= 0.0 or parts.is_empty():
+		_mid_rc = 2.0
+		parts = _mid_collect()
 	if parts.size() < 8:
 		_mid_off()
 		return
 	var sig := _mid_signature(parts)
+	if _mid_on and sig == _mid_sig and _mid_mats != _mid_applied:
+		_mid_apply_mats()          # só a pintura mudou: a malha é a mesma
 	if not _mid_on or sig != _mid_sig or parts.size() != _mid_parts.size():
 		if sig != _mid_sig and not _mid_cache.has(sig):
 			if _mid_budget <= 0:

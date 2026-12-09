@@ -982,8 +982,10 @@ func _fps_tick() -> void:
 		if _pk_on and not _pk_win.is_empty():
 			_pk_top = " (" + _pk_fmt(_pk_win, n) + ")"
 		_pk_win.clear()
-		fps_text = "%d FPS · %.0f ms (pior %.0f) · CPU %.1f%s · GPU %.1f · pode ~%d%s · b%s" % [
-			roundi(fps_show), fm, _fps_worst / 1000.0, c, _pk_top, g, mini(roundi(pode), 999), " · vsync" if vs else "", build_id]
+		_dynres(g, c)
+		fps_text = "%d FPS · %.0f ms (pior %.0f) · CPU %.1f%s · GPU %.1f · pode ~%d%s%s · b%s" % [
+			roundi(fps_show), fm, _fps_worst / 1000.0, c, _pk_top, g, mini(roundi(pode), 999), " · vsync" if vs else "",
+			(" · res %d%%" % roundi(_res_cur * 100.0)) if _res_cur < _res_base - 0.01 else "", build_id]
 		if _pk_on and _pk_spike != "" and Time.get_ticks_msec() < _pk_spike_until:
 			fps_text += "\n" + _pk_spike
 		_fps_us = 0
@@ -992,10 +994,45 @@ func _fps_tick() -> void:
 		_fps_cpu = 0.0
 		_fps_gpu = 0.0
 
+## Lote 50: resolução dinâmica (só no celular): a GPU passou de ~24 ms por quadro (abaixo de 40 FPS por
+## causa da GPU) = desce a escala 3D aos poucos até 60% da escolhida; folga (<14 ms) = sobe de volta.
+## Nada some da tela: só a nitidez muda enquanto a GPU estiver apertada.
+var _res_base := 1.0
+var _res_cur := 1.0
+var _res_ok := 0
+var _res_dyn := OS.has_feature("mobile") or OS.get_environment("DYNRES") == "1"
+func _dynres(gpu: float, cpu: float) -> void:
+	if not _res_dyn or gpu <= 0.0:
+		return
+	var vp := get_viewport()
+	var lo := maxf(0.42, _res_base * 0.6)
+	if gpu > 24.0 and gpu > cpu * 0.7 and _res_cur > lo + 0.001:
+		_res_cur = maxf(lo, _res_cur - 0.06)
+		_res_ok = 0
+		vp.scaling_3d_scale = _res_cur
+	elif gpu < 14.0 and _res_cur < _res_base - 0.001:
+		_res_ok += 1
+		if _res_ok >= 4:
+			_res_ok = 0
+			_res_cur = minf(_res_base, _res_cur + 0.04)
+			vp.scaling_3d_scale = _res_cur
+	else:
+		_res_ok = 0
+
+## vsync desligado: no Android alguns aparelhos não aceitam "imediato" e o Godot volta para FIFO
+## (trava em 60/30/20/15); aí tenta MAILBOX, que não segura o quadro esperando a tela
+func _set_vsync(on: bool) -> void:
+	if on:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_MAILBOX)
+
 func apply_settings(s: Dictionary) -> void:
 	# vsync: ligado = trava em 60/30/20/15; desligado = FPS livre (até 60)
 	var vsync_on: bool = s.get("vsync", false)
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_on else DisplayServer.VSYNC_DISABLED)
+	_set_vsync(vsync_on)
 	Engine.max_fps = 0 if vsync_on else 60
 	cam_mode = clampi(int(s.get("cam", 1)), 0, 2)
 	if hud:
@@ -1013,7 +1050,9 @@ func apply_settings(s: Dictionary) -> void:
 	var mobile := OS.has_feature("mobile")
 	# BAIXO = leve de verdade (texturas e luz continuam as mesmas): resolução menor, sem sombra/glow/FXAA,
 	# visão até 320 m, LOD mais perto e menos gente/carros na rua
-	get_viewport().scaling_3d_scale = ([0.5, 0.7, 0.9] if mobile else [0.7, 0.9, 1.0])[q]
+	_res_base = ([0.5, 0.7, 0.9] if mobile else [0.7, 0.9, 1.0])[q]
+	_res_cur = _res_base
+	get_viewport().scaling_3d_scale = _res_base
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q > 0 else Viewport.SCREEN_SPACE_AA_DISABLED
 	M.lod_k = [0.65, 0.85, 1.0][q]
 	# população (pedestres e trânsito; polícia e gangues não mudam): 0 muito baixo … 3 alto
