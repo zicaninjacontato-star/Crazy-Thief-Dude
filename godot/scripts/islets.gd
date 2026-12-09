@@ -531,19 +531,19 @@ static func _boar_meshes() -> void:
 		return
 	var fur := Color(0.23, 0.18, 0.14)
 	var fur2 := Color(0.3, 0.24, 0.19)
-	var mane := Color(0.1, 0.085, 0.07)
+	var mane := Color(0.13, 0.1, 0.08)
 	var snout := Color(0.45, 0.33, 0.3)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# tronco: traseira mais baixa, ombros altos e largos, barriga mais clara
 	_ellr(st, Vector3(0, 0.56, -0.28), Vector3(0.5, 0.5, 0.78), Vector3(0.08, 0, 0), fur)
-	_ellr(st, Vector3(0, 0.63, 0.14), Vector3(0.58, 0.64, 0.72), Vector3(-0.06, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.62, 0.12), Vector3(0.56, 0.58, 0.76), Vector3(-0.06, 0, 0), fur)
 	_ellr(st, Vector3(0, 0.46, -0.06), Vector3(0.46, 0.34, 0.95), Vector3.ZERO, fur2)
 	# crina eriçada no lombo (da nuca ao meio das costas)
-	for k in 7:
-		var z := 0.42 - k * 0.12
-		var y := 0.93 - k * 0.022 - (0.03 if k == 0 else 0.0)
-		_ellr(st, Vector3(0, y, z), Vector3(0.1, 0.16 - k * 0.012, 0.2), Vector3(-0.35, 0, 0), mane)
+	for k in 12:
+		var z := 0.42 - k * 0.07
+		var y := 0.89 - k * 0.014
+		_ellr(st, Vector3(0, y, z), Vector3(0.12, 0.12 - k * 0.005, 0.18), Vector3(-0.3, 0, 0), mane)
 	# pescoço grosso e cabeça em cunha (testa alta, focinho descendo)
 	_ellr(st, Vector3(0, 0.62, 0.46), Vector3(0.44, 0.5, 0.42), Vector3(0.2, 0, 0), fur)
 	_ellr(st, Vector3(0, 0.56, 0.72), Vector3(0.32, 0.38, 0.52), Vector3(0.42, 0, 0), fur)
@@ -574,17 +574,30 @@ static func _boar_meshes() -> void:
 		var ls := SurfaceTool.new()
 		ls.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var th := 0.17 if back else 0.15
-		_ellr(ls, Vector3(0, -0.12, 0.0), Vector3(th, 0.36, th * 1.25), Vector3(0.12 if back else -0.05, 0, 0), fur)
-		_ellr(ls, Vector3(0, -0.36, -0.02 if back else 0.02), Vector3(0.075, 0.3, 0.085), Vector3.ZERO, fur.darkened(0.15))
-		_ellr(ls, Vector3(0, -0.5, 0.03), Vector3(0.08, 0.07, 0.11), Vector3.ZERO, Color(0.07, 0.06, 0.05))
+		_ellr(ls, Vector3(0, -0.1, 0.0), Vector3(th, 0.42, th * 1.3), Vector3(0.1 if back else -0.04, 0, 0), fur)
+		_ellr(ls, Vector3(0, -0.33, -0.01 if back else 0.01), Vector3(0.1, 0.36, 0.11), Vector3.ZERO, fur.darkened(0.12))
+		_ellr(ls, Vector3(0, -0.5, 0.025), Vector3(0.095, 0.08, 0.12), Vector3.ZERO, Color(0.08, 0.07, 0.06))
 		_boar_leg.append(ls.commit())
+
+## pelo fosco (o material de cor por vértice padrão é liso e brilhava como plástico)
+static var _bmat: StandardMaterial3D
+static func _boar_mat() -> StandardMaterial3D:
+	if _bmat == null:
+		_bmat = StandardMaterial3D.new()
+		_bmat.vertex_color_use_as_albedo = true
+		_bmat.roughness = 1.0
+		_bmat.metallic_specular = 0.05
+		_bmat.rim_enabled = true
+		_bmat.rim = 0.35
+		_bmat.rim_tint = 0.6
+	return _bmat
 
 func _boar() -> Node3D:
 	_boar_meshes()
 	var n := Node3D.new()
 	var mi := MeshInstance3D.new()
 	mi.mesh = _boar_body
-	mi.material_override = CM.vc_mat()
+	mi.material_override = _boar_mat()
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 90.0
 	n.add_child(mi)

@@ -5702,6 +5702,13 @@ func _test9(v: String) -> void:
 				cine_cam = true
 				cam.global_position = Vector3(float(cs[0]), float(cs[1]), float(cs[2]))
 				cam.look_at(Vector3(tt.x, float(OS.get_environment("TY")), tt.z))
+			if OS.get_environment("BOAR") != "" and islets != null:
+				for a in islets.animals:
+					if is_instance_valid(a) and a.kind == "javali":
+						a.process_mode = Node.PROCESS_MODE_DISABLED
+						a.global_position = Vector3(tt.x, islets.ground_h(tt.x, tt.z), tt.z)
+						a.rotation.y = float(OS.get_environment("BOAR"))
+						break
 			if OS.get_environment("RAYY") != "" and frames == 25:
 				var cs2 := OS.get_environment("CAM").split(",")
 				var c0 := Vector3(float(cs2[0]), float(cs2[1]), float(cs2[2]))
