@@ -1555,7 +1555,7 @@ var _lamps: Array = []
 var props: Array = []        # postes e árvores quebráveis
 var map_houses: Array = []   # plantas das casas fora da grade (minimapa/mapa)
 var _fallen: Array = []
-var pmm := {}                # MultiMeshInstance3D: pole, head, trunk, crown
+var pmm := {}                # pole, head, trunk, crown → {mesh, mat, cells: [MultiMeshInstance3D], map: [[célula, índice]]}
 var _pgrid := {}
 
 func _markings() -> void:
@@ -1588,8 +1588,8 @@ func _markings() -> void:
 					zebra.append(Transform3D(Basis(), Vector3(road + st * 1.2, 0.012, cross + side * (ROADW * 0.5 + 1.5))))
 					zebra.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(cross + side * (ROADW * 0.5 + 1.5), 0.012, road + st * 1.2)))
 	# faixas pintadas: plano de 2 triângulos (antes caixa de 12)
-	_multimesh(_mesh_plane(Vector2(0.15, 3.0)), M.plain(Color(0.85, 0.75, 0.2), 0.6), dash).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_multimesh(_mesh_plane(Vector2(0.6, 2.6)), M.plain(Color(0.86, 0.86, 0.84), 0.6), zebra).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mm_cells(_mesh_plane(Vector2(0.15, 3.0)), M.plain(Color(0.85, 0.75, 0.2), 0.6), dash, false)
+	_mm_cells(_mesh_plane(Vector2(0.6, 2.6)), M.plain(Color(0.86, 0.86, 0.84), 0.6), zebra, false)
 
 func _props() -> void:
 	var lamps: Array = []
@@ -1635,23 +1635,22 @@ func _props() -> void:
 	pole.height = 7.0
 	pole.radial_segments = 8
 	pole.rings = 1
-	pmm["pole"] = _multimesh(pole, M.plain(Color(0.18, 0.19, 0.2), 0.4, 0.8), lamps)
+	pmm["pole"] = _mm_cells(pole, M.plain(Color(0.18, 0.19, 0.2), 0.4, 0.8), lamps)
 	lamp_mat = M.emissive(Color(1.0, 0.86, 0.62), 1.5).duplicate()
-	pmm["head"] = _multimesh(_mesh_box(Vector3(0.5, 0.18, 0.9)), lamp_mat, heads)
-	pmm["head"].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pmm["head"] = _mm_cells(_mesh_box(Vector3(0.5, 0.18, 0.9)), lamp_mat, heads, false)
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.14
 	trunk.bottom_radius = 0.22
 	trunk.height = 3.0
 	trunk.radial_segments = 8
 	trunk.rings = 1
-	pmm["trunk"] = _multimesh(trunk, M.bark(), trunks)
+	pmm["trunk"] = _mm_cells(trunk, M.bark(), trunks)
 	var crown := SphereMesh.new()
 	crown.radius = 2.2
 	crown.height = 3.6
 	crown.radial_segments = 8
 	crown.rings = 5
-	pmm["crown"] = _multimesh(crown, M.leaves(), crowns)
+	pmm["crown"] = _mm_cells(crown, M.leaves(), crowns)
 	for i in props.size():
 		var k := _pcell(props[i].pos)
 		if not _pgrid.has(k):
@@ -1711,21 +1710,21 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	if is_instance_valid(pr.shape):
 		pr.shape.queue_free()
 	if not pr.has("xf0"):
-		var a: MultiMesh = (pmm.pole if pr.type == "lamp" else pmm.trunk).multimesh
-		var b2: MultiMesh = (pmm.head if pr.type == "lamp" else pmm.crown).multimesh
-		pr.xf0 = [a.get_instance_transform(pr.idx), b2.get_instance_transform(pr.idx)]
+		var ka: String = "pole" if pr.type == "lamp" else "trunk"
+		var kb: String = "head" if pr.type == "lamp" else "crown"
+		pr.xf0 = [_pget(ka, pr.idx), _pget(kb, pr.idx)]
 	var zero := Transform3D(Basis().scaled(Vector3(0.001, 0.001, 0.001)), Vector3(0, -50, 0))
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 4
 	rb.collision_mask = 1
 	var p: Vector3 = pr.pos
 	if pr.type == "lamp":
-		pmm.pole.multimesh.set_instance_transform(pr.idx, zero)
-		pmm.head.multimesh.set_instance_transform(pr.idx, zero)
+		_pset("pole", pr.idx, zero)
+		_pset("head", pr.idx, zero)
 		_lamps.erase(p)
 		rb.mass = 90.0
-		_rb_part(rb, pmm.pole.multimesh.mesh, pmm.pole.material_override, Vector3(0, 3.5, 0), Basis())
-		_rb_part(rb, pmm.head.multimesh.mesh, pmm.head.material_override, Vector3(0, 7.0, 0), Basis())
+		_rb_part(rb, pmm.pole.mesh, pmm.pole.mat, Vector3(0, 3.5, 0), Basis())
+		_rb_part(rb, pmm.head.mesh, pmm.head.mat, Vector3(0, 7.0, 0), Basis())
 		var cs := CollisionShape3D.new()
 		var bx := BoxShape3D.new()
 		bx.size = Vector3(0.25, 7.0, 0.25)
@@ -1733,13 +1732,13 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 		cs.position = Vector3(0, 3.5, 0)
 		rb.add_child(cs)
 	else:
-		pmm.trunk.multimesh.set_instance_transform(pr.idx, zero)
-		pmm.crown.multimesh.set_instance_transform(pr.idx, zero)
+		_pset("trunk", pr.idx, zero)
+		_pset("crown", pr.idx, zero)
 		_trees.erase(p)
 		rb.mass = 350.0
 		var sc: float = pr.sc
-		_rb_part(rb, pmm.trunk.multimesh.mesh, pmm.trunk.material_override, Vector3(0, 1.5, 0), Basis())
-		_rb_part(rb, pmm.crown.multimesh.mesh, pmm.crown.material_override, Vector3(0, 4.2, 0), Basis().scaled(Vector3(sc, sc * 0.9, sc)))
+		_rb_part(rb, pmm.trunk.mesh, pmm.trunk.mat, Vector3(0, 1.5, 0), Basis())
+		_rb_part(rb, pmm.crown.mesh, pmm.crown.mat, Vector3(0, 4.2, 0), Basis().scaled(Vector3(sc, sc * 0.9, sc)))
 		var cs2 := CollisionShape3D.new()
 		var bx2 := BoxShape3D.new()
 		bx2.size = Vector3(0.45, 3.0, 0.45)
@@ -1781,7 +1780,7 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	cy.height = 0.45 if pr.type == "lamp" else 0.7
 	cy.radial_segments = 6
 	stump.mesh = cy
-	stump.material_override = pmm.pole.material_override if pr.type == "lamp" else pmm.trunk.material_override
+	stump.material_override = pmm.pole.mat if pr.type == "lamp" else pmm.trunk.mat
 	get_parent().add_child(stump)
 	stump.add_to_group("tmp")
 	stump.global_position = p + Vector3(0, cy.height * 0.5, 0)
@@ -1806,13 +1805,13 @@ func restore_props() -> void:
 			pr.stump.queue_free()
 		var p: Vector3 = pr.pos
 		if pr.type == "lamp":
-			pmm.pole.multimesh.set_instance_transform(pr.idx, pr.xf0[0])
-			pmm.head.multimesh.set_instance_transform(pr.idx, pr.xf0[1])
+			_pset("pole", pr.idx, pr.xf0[0])
+			_pset("head", pr.idx, pr.xf0[1])
 			_lamps.append(p)
 			pr.shape = _prop_shape(p, 0.15, 7.0)
 		else:
-			pmm.trunk.multimesh.set_instance_transform(pr.idx, pr.xf0[0])
-			pmm.crown.multimesh.set_instance_transform(pr.idx, pr.xf0[1])
+			_pset("trunk", pr.idx, pr.xf0[0])
+			_pset("crown", pr.idx, pr.xf0[1])
 			_trees.append(p)
 			pr.shape = _prop_shape(p, 0.25, 3.0)
 
@@ -1822,6 +1821,38 @@ func _rb_part(rb: RigidBody3D, mesh: Mesh, mat: Material, pos: Vector3, b: Basis
 	mi.material_override = mat
 	mi.transform = Transform3D(b, pos)
 	rb.add_child(mi)
+
+## Lote 46 (otimização): postes, árvores e faixas pintadas em MultiMesh por pedaço do mapa
+## (`BATCH_CELL`). Antes cada um era 1 MultiMesh cobrindo o mapa inteiro: a câmera e a sombra
+## nunca descartavam nada. Mesmas instâncias, mesmas transformações: visual igual.
+func _mm_cells(mesh: Mesh, mat: Material, xf: Array, shadow := true) -> Dictionary:
+	var groups := {}
+	var map: Array = []
+	map.resize(xf.size())
+	for k in xf.size():
+		var o: Vector3 = xf[k].origin
+		var key := Vector2i(floori(o.x / BATCH_CELL), floori(o.z / BATCH_CELL))
+		if not groups.has(key):
+			groups[key] = []
+		map[k] = [key, groups[key].size()]
+		groups[key].append(xf[k])
+	var cells := {}
+	for key in groups:
+		var mmi := _multimesh(mesh, mat, groups[key])
+		if not shadow:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cells[key] = mmi
+	for k in map.size():
+		map[k] = [cells[map[k][0]], map[k][1]]
+	return {"mesh": mesh, "mat": mat, "cells": cells.values(), "map": map}
+
+func _pget(key: String, idx: int) -> Transform3D:
+	var m: Array = pmm[key].map[idx]
+	return (m[0] as MultiMeshInstance3D).multimesh.get_instance_transform(m[1])
+
+func _pset(key: String, idx: int, xf: Transform3D) -> void:
+	var m: Array = pmm[key].map[idx]
+	(m[0] as MultiMeshInstance3D).multimesh.set_instance_transform(m[1], xf)
 
 func _multimesh(mesh: Mesh, mat: Material, xf: Array) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
@@ -2964,6 +2995,8 @@ var extra_roads: Array = []      # [a, b, largura, cor] para o minimapa/mapa
 var hills: Array = []            # [centro (x,z), raio, altura]
 const VILLAGE := preload("res://scripts/village.gd")
 const LEISURE := preload("res://scripts/leisure.gd")
+const MALL := preload("res://scripts/mall.gd")
+var mall := {}                   # Lote 46: {entry, cars, people, rect, elev, jewel}
 var leisure := {}                # Lote 35: {bowl, pen, arcade}
 var village := {}                # Lote 34: vila do farol (clinic, police, lh)
 var village_loops: Array = []    # índices em walk_loops das calçadas da vila
@@ -3208,6 +3241,8 @@ func _districts() -> void:
 			"bed": safehouse.bed, "spawn": safehouse.spawn, "garage": [[safehouse.garage[0], safehouse.garage[1]]], "icon": "home"}
 	# ---- CENTRO DE LAZER (Lote 35): boliche, campinho de pênalti e fliperama do posto (sem sorteio)
 	leisure = LEISURE.new().build(self)
+	# ---- SHOPPING (Lote 46): o boliche e o pênalti ficam no 1º andar (sem sorteio)
+	mall = MALL.build(self)
 
 ## SERRA (noroeste): trilhas (faixa de terra pintada sobre o relevo, sem caixas), um riacho que nasce
 ## num laguinho e desce até o mar ao norte (a leste da base do exército), com margens de terra e água

@@ -1686,6 +1686,11 @@ func _tune_set(cat: String, v) -> void:
 		return
 	_tune_new[cat] = v
 	TN.apply(_tune_car, _tune_new)
+	# Lote 46: furadeira ao montar a peça (pintura = spray, sem furadeira)
+	if cat != "paint":
+		main.audio.play("drill", null, -4.0)
+	else:
+		main.audio.play("swoosh", null, -2.0)
 	_tune_panel()
 
 # ---------------------------------------------------------------- AMMU★NATION nova: prévia 3D + estatísticas

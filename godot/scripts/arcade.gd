@@ -642,11 +642,18 @@ func _heli_phys(dt: float) -> void:
 		var to := c - global_position
 		to.y = 0
 		# longe do alvo vem a toda (senão demorava minutos para chegar); perto segue a velocidade da estrela
-		target_v = to.limit_length(ai_speed if to.length() < 80.0 else maxf(ai_speed, 36.0))
+		# Lote 46: mais lento (era 36 m/s longe)
+		target_v = to.limit_length(ai_speed if to.length() < 80.0 else maxf(ai_speed, 26.0))
 		# Lote 40: longe voa ALTO (acima dos prédios) e só desce perto; sondas à frente e embaixo
 		# sobem por cima do que estiver no caminho (antes batia em prédio e caía antes de chegar)
 		var hd := to.length()
 		var want_y: float = ai_target.global_position.y + (22.0 if hd < 70.0 else lerpf(22.0, 58.0, clampf((hd - 70.0) / 60.0, 0.0, 1.0)))
+		# Lote 46: o jogador voando (helicóptero/avião): acompanha a altura dele em vez de ficar por cima
+		var mn = get_tree().current_scene
+		var pv = mn.player.vehicle if mn and mn.get("player") else null
+		var air_t: bool = pv != null and pv != self and pv.get("kind") in ["heli", "plane"] and pv.global_position.y > 6.0
+		if air_t:
+			want_y = pv.global_position.y + 1.5
 		_av_t -= dt
 		if _av_t <= 0.0:
 			_av_t = 0.2
@@ -659,13 +666,13 @@ func _heli_phys(dt: float) -> void:
 				var q := PhysicsRayQueryParameters3D.create(o, o + dirv * clampf(10.0 + hv0.length() * 1.6, 12.0, 60.0), 1)
 				q.exclude = [get_rid()]
 				var r := ss.intersect_ray(q)
-				if not r.is_empty() and r.collider != ai_target:
+				if not r.is_empty() and r.collider != ai_target and r.collider != pv:
 					_av_y = maxf(_av_y, 14.0)
 					_av_slow = 0.35
 			var qd := PhysicsRayQueryParameters3D.create(global_position, global_position + Vector3(0, -60, 0), 1)
 			qd.exclude = [get_rid()]
 			var rd := ss.intersect_ray(qd)
-			_av_floor = rd.position.y if not rd.is_empty() and rd.collider != ai_target else -100.0
+			_av_floor = rd.position.y if not rd.is_empty() and rd.collider != ai_target and rd.collider != pv else -100.0
 		if _av_floor > -99.0:
 			want_y = maxf(want_y, _av_floor + 12.0)
 		if _av_y > 0.0:

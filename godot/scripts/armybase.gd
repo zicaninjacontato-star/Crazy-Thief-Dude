@@ -61,6 +61,8 @@ func inside(p: Vector3) -> bool:
 	return W2.BASE.grow(-1.0).has_point(Vector2(p.x, p.z)) and p.y < 20.0
 
 func _sees(from: Vector3, to: Vector3, r: float) -> bool:
+	if main.ai_ignore:
+		return false
 	if from.distance_to(to) > r * main.stealth_k():
 		return false
 	var q := PhysicsRayQueryParameters3D.create(from + Vector3(0, 1.6, 0), to + Vector3(0, minf(1.2, main.eye_h()), 0), 1)
@@ -71,6 +73,8 @@ func _sees(from: Vector3, to: Vector3, r: float) -> bool:
 
 ## 5 estrelas direto: o exército vem atrás (sem precisar de testemunha nem de matar policiais)
 func army_alert(why: String) -> void:
+	if main.ai_ignore:
+		return
 	main.cop_kills = maxi(main.cop_kills, main.ARMY_COP_KILLS)
 	main.wanted = 5
 	main.heat = main.HEAT[5]

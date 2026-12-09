@@ -198,6 +198,8 @@ func _los(a: Vector3, b: Vector3, self_body) -> bool:
 
 ## algum policial/viatura vê este ponto?
 func seen_by_cop(pos: Vector3) -> bool:
+	if main.ai_ignore:
+		return false
 	for cp in cops:
 		if is_instance_valid(cp) and not cp.down and cp.global_position.distance_to(pos) < 30.0:
 			return true
@@ -314,7 +316,8 @@ func tick(dt: float) -> void:
 		# helicóptero: devagar até 4★ (dá para fugir); no máximo de estrelas, a toda velocidade
 		# (Lote 40) perto acompanha a velocidade do jogador (antes 12 m/s: ficava para trás de carro)
 		var pspd: float = main.player.vehicle.linear_velocity.length() if main.player.vehicle else main.player.velocity.length()
-		heli.ai_speed = 34.0 if s >= 5 else clampf(pspd * 1.05 + 4.0, 14.0, 30.0)
+		# Lote 46: mais devagar (era até 30, 34 a 5★)
+		heli.ai_speed = 26.0 if s >= 5 else clampf(pspd * 0.95 + 2.0, 11.0, 22.0)
 	_army_tick(dt, s, real_p.global_position)
 	_units_tick(dt, s, p, pp)
 	_cops_tick(dt, s, p)
@@ -476,6 +479,7 @@ func _spawn_unit2(kind: String, s: int, pp: Vector3) -> void:
 			c.paint_black()
 	units.append({"car": c, "kind": kind, "out": false, "crew": 4 if kind in ["swat", "armored"] else (1 if kind == "moto" else 2)})
 	main.traffic_sys._driver({"car": c})       # motorista visível (vira policial a pé ao descer)
+	add_partner(c)
 
 func _spawn_heli(pp: Vector3) -> void:
 	# o helicóptero parado no heliponto da delegacia decola (se ainda estiver lá, inteiro e vazio)
@@ -639,6 +643,8 @@ func shoot_driver(c, dmg: float) -> bool:
 			dn.slumped = true
 			dn.animate(0, 0)
 		main.traffic_sys.drifting.append({"car": c, "t": 0.0, "st": rng.randf_range(-0.6, 0.6), "drv": dn, "cols": [], "horn": rng.randf_range(3.0, 6.0)})
+		if c.has_meta("pas_node"):
+			main.get_tree().create_timer(2.2).timeout.connect(func(): partner_out(c))
 		return true
 	return false
 
@@ -693,6 +699,11 @@ func _crew_out(u: Dictionary, s: int) -> void:
 	c.throttle = 0.0
 	c.brake_in = 1.0
 	# o motorista que estava sentado vira um dos policiais que descem (não fica ninguém "preso" lá dentro)
+	if c.has_meta("pas_node"):
+		var pn = c.get_meta("pas_node")
+		if is_instance_valid(pn):
+			pn.queue_free()
+		c.remove_meta("pas_node")
 	if c.has_meta("drv_node"):
 		var dn = c.get_meta("drv_node")
 		if is_instance_valid(dn):
@@ -855,7 +866,7 @@ func _bust(dt: float, s: int, pp: Vector3) -> void:
 	var v = main.player.vehicle
 	var on_foot: bool = v == null and absf(main.player.global_position.y - pp.y) < 0.5
 	for cp in cops:
-		if not _standing(cp) or (main.director and main.director.active):
+		if not _standing(cp) or main.ai_ignore or (main.director and main.director.active):
 			continue
 		var d: float = cp.global_position.distance_to(pp)
 		if absf(cp.global_position.y - pp.y) > 1.2:
@@ -913,8 +924,61 @@ func angry_cop(pos: Vector3, push: Vector3, cols := []) -> void:
 	cp.knock(push, 0.0)
 	cop_attacked(pos)
 
+## Lote 46: parceiro visível no banco do carona (antes só o motorista aparecia e desciam 2)
+func add_partner(c) -> void:
+	if not is_instance_valid(c) or c.get("kind") == "moto" or c.has_meta("pas_node") or not (c is VehicleBody3D):
+		return
+	var old = c.get_meta("drv_node") if c.has_meta("drv_node") else null
+	main.traffic_sys._driver({"car": c})
+	var h = c.get_meta("drv_node")
+	if old != null:
+		c.set_meta("drv_node", old)
+	else:
+		c.remove_meta("drv_node")
+	h.position.x = -h.position.x
+	c.set_meta("pas_node", h)
+
+## tiro no carona: morre sentado (a equipe que desce fica com um a menos)
+func shoot_passenger(c, _dmg: float) -> void:
+	if not c.has_meta("pas_node"):
+		return
+	var h = c.get_meta("pas_node")
+	c.remove_meta("pas_node")
+	if is_instance_valid(h):
+		h.slumped = true
+		h.animate(0, 0)
+	for u in units:
+		if u.car == c:
+			u.crew = maxi(0, u.crew - 1)
+	if main.wanted > 0:
+		main.cop_kills += 1
+	cop_attacked(c.global_position)
+
+## o carona vivo desce e vira policial a pé (motorista morto, viatura roubada...)
+func partner_out(c, angry := true) -> void:
+	if not is_instance_valid(c) or not c.has_meta("pas_node"):
+		return
+	var h = c.get_meta("pas_node")
+	c.remove_meta("pas_node")
+	var pos: Vector3 = c.global_position + c.global_transform.basis.x * (signf(h.position.x) * (c.body_size.x * 0.5 + 0.8)) if is_instance_valid(h) else c.global_position
+	if is_instance_valid(h):
+		h.queue_free()
+	pos.y = main.ground_at(pos, [c.get_rid()]) + 0.1
+	var cp := Cop.new()
+	main.add_child(cp)
+	cp.setup(rng.randi(), "rural" if c.has_meta("rural") else ("soldier" if c.has_meta("military") else "cop"))
+	cp.global_position = pos
+	cp.shot_player.connect(main.combat._on_cop_shot)
+	cp.died.connect(_on_cop_down)
+	cops.append(cp)
+	if angry:
+		cp.target = main.player
+		cop_attacked(pos)
+
 ## agressão direta a um policial (roubo da viatura/moto, tiro no policial que dirige)
 func cop_attacked(pos: Vector3) -> void:
+	if main.ai_ignore:
+		return
 	main._raise_wanted(2)
 	knows = true
 	seen = true
@@ -1040,6 +1104,7 @@ func _spawn_army_truck(pp: Vector3) -> void:
 	c.set_meta("military", true)
 	units.append({"car": c, "kind": "army", "out": false, "crew": 4})
 	main.traffic_sys._driver({"car": c})
+	add_partner(c)
 
 func _activate_patrols(pp: Vector3) -> void:
 	for a in main.traffic_sys.agents.duplicate():
@@ -1109,7 +1174,7 @@ func _boat_chase(u: Dictionary, dt: float, s: int, pp: Vector3, d: float) -> voi
 		b.steer_in = 0.0
 	# atirador na lancha
 	u.cool = u.get("cool", 1.5) - dt
-	if u.cool <= 0.0 and d < 60.0 and not b.has_meta("dead_gun"):
+	if u.cool <= 0.0 and d < 60.0 and not b.has_meta("dead_gun") and not main.ai_ignore:
 		u.cool = rng.randf_range(0.9, 1.6)
 		var from: Vector3 = b.global_position + Vector3(0, 1.6, 0)
 		var hitp := rng.randf() < 0.3 + s * 0.04

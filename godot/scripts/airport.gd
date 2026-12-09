@@ -260,6 +260,8 @@ func inside(p: Vector3) -> bool:
 	return p.x > X0 and p.x < X1 and p.z > Z0 and p.z < Z1
 
 func _sees(from: Vector3, to: Vector3, r: float) -> bool:
+	if main.ai_ignore:
+		return false
 	if from.distance_to(to) > r * main.stealth_k():
 		return false
 	var q := PhysicsRayQueryParameters3D.create(from + Vector3(0, 1.6, 0), to + Vector3(0, minf(1.2, main.eye_h()), 0), 1)

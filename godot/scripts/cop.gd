@@ -673,8 +673,8 @@ func _physics_process(dt: float) -> void:
 	if target == null or not is_instance_valid(target):
 		return
 	# Lote 45: "ignorado pela IA" (códigos/Modo Diretor): fica parado em guarda em vez de vir atrás do jogador
-	# (polícia/exército não: "ignorado pela IA" vale só para inimigos e animais)
-	if not _alt_on and not is_law() and target is CharacterBody3D and target.get("crouch") != null and get_tree().current_scene.get("ai_ignore") == true:
+	# (Lote 46: vale para TODOS — polícia, exército, gangues, seguranças)
+	if not _alt_on and target is CharacterBody3D and target.get("crouch") != null and get_tree().current_scene.get("ai_ignore") == true:
 		velocity.x = 0
 		velocity.z = 0
 		move_and_slide()

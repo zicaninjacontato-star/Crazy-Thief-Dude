@@ -48,7 +48,12 @@ var traffic: Array = []
 var police_car = null
 var my_car = null
 var seated: Node3D
-var wanted := 0
+var wanted := 0:
+	set(v):
+		# Lote 46: "Ignorado pela IA" vale para todos: nenhuma estrela nova (as que já existem ficam)
+		if ai_ignore and v > wanted:
+			return
+		wanted = v
 var wanted_timer := 0.0
 var bust_timer := 0.0
 var cam_yaw := PI
@@ -303,6 +308,8 @@ var collect = null     # coleções (Lote 28b)
 var jobs = null        # serviços de policial e socorrista (Lote 35)
 var minis = null       # minijogos: boliche, pênalti, fliperama, pesca, jet ski (Lote 35)
 var places = null      # posto, academia, quadra e trem (Lote 29b)
+var mall = null        # Shopping: escada rolante, elevador, joalheria (Lote 46)
+const MALL_ACTS := ["jewel_rob", "jewel_grab", "jewel_look"]
 var flyover = null
 var events = null      # Lote 45: eventos aleatórios (events.gd)
 var director = null    # Lote 45: Modo Diretor e menu de spawn (códigos)
@@ -1060,6 +1067,9 @@ func _spawn_extras() -> void:
 	places = preload("res://scripts/places.gd").new()
 	add_child(places)
 	places.setup(self)
+	mall = preload("res://scripts/mall.gd").new()
+	add_child(mall)
+	mall.setup(self)
 	minis = preload("res://scripts/minigames.gd").new()
 	add_child(minis)
 	minis.setup(self)
@@ -1304,6 +1314,9 @@ func _shop_action() -> void:
 	if places and shop_action in PLACE_ACTS:
 		places.do_action(shop_action)
 		return
+	if mall and shop_action in MALL_ACTS:
+		mall.do_action(shop_action)
+		return
 	if jobs and shop_action.begins_with("job_"):
 		jobs.do_action(shop_action)
 		return
@@ -1317,7 +1330,7 @@ func _shop_action() -> void:
 		"exit":
 			ui.cinematic(SHOP_NAMES.get(interior, ""), "saindo...", leave_interior)
 		"buy":
-			ui.show_shop(shop_near.trim_prefix("v_") if interior == "" else interior)
+			ui.show_shop(stype(shop_near) if interior == "" else interior)
 		"eat":
 			if money >= 12:
 				money -= 12
@@ -1557,6 +1570,8 @@ func _add_shark(pos: Vector3) -> void:
 	shark = sharks[0].n
 
 func _shark_bite(dmg: float) -> void:
+	if ai_ignore:
+		return
 	var pp: Vector3 = player.global_position
 	FX.blood_burst(self, pp + Vector3(0, 0.9, 0), Vector3.UP, 40)
 	audio.play("scream", pp)
@@ -2022,6 +2037,14 @@ func finish_enter(best) -> Node3D:
 		_msg("Paraquedas a bordo: pule e toque PARAQUEDAS", true)
 	if best.get("down") == true and best.has_method("stand_up"):
 		best.stand_up()
+	# Lote 46: carona da viatura desce (e parte para cima) quando o jogador entra
+	if best.has_meta("pas_node"):
+		var pn = best.get_meta("pas_node")
+		if is_instance_valid(pn) and pn.slumped:
+			pn.queue_free()
+			best.remove_meta("pas_node")
+		else:
+			police.partner_out(best, not (jobs and jobs.cop_ok(best)))
 	player.vehicle = best
 	player.visible = false
 	player.collision_layer = 0
@@ -2892,7 +2915,7 @@ func sees_player(from_eye: Vector3, r: float, ex: Array = []) -> bool:
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 func _add_wanted(n: int) -> void:
-	if interior != "" or n <= 0:
+	if interior != "" or n <= 0 or ai_ignore:
 		return
 	if jobs and jobs.excuse_crime():
 		return
@@ -2929,7 +2952,7 @@ func _add_wanted(n: int) -> void:
 
 ## a testemunha terminou a ligação: estrelas + zona de busca amarela no local do crime
 func witness_report(q) -> void:
-	if crime_pending <= 0:
+	if crime_pending <= 0 or ai_ignore:
 		return
 	# de máscara: a testemunha muitas vezes não consegue descrever quem foi (mas nem sempre)
 	if masked and rng.randf() < 0.45:
@@ -2977,7 +3000,7 @@ var cop_kills := 0
 var _indoor := 0.0
 var _cam_allow := 1.0
 func _raise_wanted(n: int) -> void:
-	if interior != "":
+	if interior != "" or ai_ignore:
 		return
 	# estrela que caiu (fuga) ou que foi posta direto: o calor acompanha
 	if wanted < 5:
@@ -3332,8 +3355,11 @@ func _process(dt: float) -> void:
 			for sh in city.shops:
 				var cp: Vector3 = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3
 				if Vector2(cp.x - player.global_position.x, cp.z - player.global_position.z).length() < 1.9:
+					if absf(cp.y - player.global_position.y) > 2.0:
+						continue
 					shop_near = sh.type
-					match sh.type.trim_prefix("v_"):
+					match stype(sh.type):
+						"jewel": shop_action = ""
 						"food": shop_action = "eat"
 						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade", "molotov"] else "snack"
 						"tuning": shop_action = ""
@@ -3398,6 +3424,10 @@ func _process(dt: float) -> void:
 		var pa: String = places.action_at(player.global_position)
 		if pa != "":
 			shop_action = pa
+	if mall and player.vehicle == null and not combat.dead and interior == "" and shop_action == "":
+		var mla: String = mall.action_at(player.global_position)
+		if mla != "":
+			shop_action = mla
 	# boate: portaria, saída e pista de dança (Lote 28b)
 	if player.vehicle == null and not combat.dead and club_sys and interior == "" and shop_action in ["", "drink"]:
 		var ca: String = club_sys.action_at(player.global_position)
@@ -3429,7 +3459,7 @@ func _process(dt: float) -> void:
 	# oficina: entrar com o carro na frente da loja
 	if player.vehicle != null and interior == "" and not combat.dead:
 		for sh in city.shops:
-			if sh.type.trim_prefix("v_") == "tuning" and Vector2(sh.pos.x - player.global_position.x, sh.pos.z - player.global_position.z).length() < 7.0 and player.vehicle is VehicleBody3D:
+			if stype(sh.type) == "tuning" and Vector2(sh.pos.x - player.global_position.x, sh.pos.z - player.global_position.z).length() < 7.0 and player.vehicle is VehicleBody3D:
 				shop_action = "tune"
 				shop_near = "tuning"
 				tune_shop = sh
@@ -3453,6 +3483,8 @@ func _process(dt: float) -> void:
 		est_lbl = club_sys.label(shop_action)
 	elif places and shop_action in PLACE_ACTS:
 		est_lbl = places.label(shop_action)
+	elif mall and shop_action in MALL_ACTS:
+		est_lbl = mall.label(shop_action)
 	elif jobs and shop_action.begins_with("job_"):
 		est_lbl = jobs.label(shop_action)
 	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "chute_cut": "SOLTAR", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
@@ -3477,7 +3509,11 @@ func _make_blips() -> void:
 	var flash_c: Color = Color(0.2, 0.45, 1.0) if int(Time.get_ticks_msec() / 250) % 2 == 0 else Color(1, 0.15, 0.15)
 	if interior == "":
 		for sh in city.shops:
+			if sh.get("mall", false):
+				continue
 			bl.append({"pos": sh.pos, "col": sh.col.darkened(0.2), "icon": sh.type})
+		if not city.mall.is_empty():
+			bl.append({"pos": city.mall.entry, "col": Color(0.85, 0.6, 0.2), "icon": "mall"})
 		if not city.safehouse.is_empty() and not city.estates.has("safe"):
 			bl.append({"pos": city.safehouse.door, "col": Color(0.2, 0.65, 0.3), "icon": "safe"})
 		bl.append({"pos": city.police_pos, "col": Color(0.15, 0.3, 0.75), "icon": "police"})
@@ -3551,12 +3587,14 @@ func _route_tail(dt: float, est_lbl: String) -> void:
 			hud.hint.text = club_sys.hint(shop_action)
 		elif shop_action in PLACE_ACTS:
 			hud.hint.text = places.hint(shop_action)
+		elif shop_action in MALL_ACTS:
+			hud.hint.text = mall.hint(shop_action)
 		elif shop_action.begins_with("job_"):
 			hud.hint.text = jobs.hint(shop_action)
 		else:
 			hud.hint.text = estate.hint(shop_action, act_target)
 	elif shop_action in ["enter", "exit", "buy", "eat", "rob", "snack", "sleep", "tune"]:
-		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(shop_near.trim_prefix("v_"), "") + (" (Vila do Farol)" if shop_near.begins_with("v_") else "") + " · toque em " + hud.shop_label
+		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(stype(shop_near), "") + (" (Vila do Farol)" if shop_near.begins_with("v_") else "") + (" (Shopping)" if shop_near.begins_with("mall_") else "") + " · toque em " + hud.shop_label
 	else:
 		hud.hint.text = ""
 	if _tp_in: _ts("k_route_text")
@@ -7211,6 +7249,90 @@ func _test_views() -> void:
 			for u in police.units.duplicate():
 				var hit: bool = police.shoot_driver(u.car, 60.0)
 				print("L45 shot kind=", u.kind, " handled=", hit)
+		# Lote 46: dupla na viatura (motorista + carona visíveis) e tiro que atravessa a lataria
+		if sc == "pcar":
+			if frames == 6:
+				wanted = 1
+				police.knows = true
+				police._spawn_unit("car", 1, player.global_position)
+			if frames == 10 and police.units.size() > 0:
+				var c = police.units[0].car
+				var f: Vector3 = -cam.global_transform.basis.z
+				f.y = 0
+				f = f.normalized()
+				c.global_transform = Transform3D(Basis(Vector3.UP, atan2(f.x, f.z) + PI * float(OS.get_environment("PCROT") if OS.get_environment("PCROT") != "" else "0.5")), player.global_position + f * float(OS.get_environment("PCD") if OS.get_environment("PCD") != "" else "26") + Vector3(0, 0.6, 0))
+				c.linear_velocity = Vector3.ZERO
+				c.freeze = true
+				print("L46 pcar drv=", c.has_meta("drv_node"), " pas=", c.has_meta("pas_node"), " crew=", police.units[0].crew)
+				print("L46 seats drv=", c.get_meta("drv_node").position, " pas=", c.get_meta("pas_node").position, " seat=", c.seat)
+			if frames == 40 and police.units.size() > 0:
+				var c = police.units[0].car
+				print("L46 car ", c.global_position, " frz=", c.freeze, " out=", police.units[0].out)
+				for key in ["pas_node", "drv_node"]:
+					if not c.has_meta(key):
+						continue
+					var tgt: Vector3 = c.get_meta(key).global_transform * Vector3(0, 0.9, 0)
+					var from: Vector3 = player.global_position + Vector3(0, 1.4, 0)
+					if OS.get_environment("PCFRONT") == "1":
+						from = c.global_position + c.global_transform.basis.z * float(OS.get_environment("PCZ") if OS.get_environment("PCZ") != "" else "9") + Vector3(0, 1.0, 0)
+					print("L46 dist ", key, " ", snappedf(from.distance_to(tgt), 0.01))
+					var dir: Vector3 = (tgt - from).normalized()
+					var h: Dictionary = combat._ray_hit(from, dir, 80.0)
+					var vh: Dictionary = combat._vehicle_parts(from, dir, from.distance_to(h.pos) + 0.3, h.get("car"))
+					print("L46 shot ", key, " ray_car=", h.get("car") == c, " part=", vh.get("kind", "-"), " hd=", snappedf(from.distance_to(h.pos), 0.01), " col=", h.get("col"), " who=", h.get("who"))
+					if not vh.is_empty():
+						combat._hit_vehicle_part(vh, 30.0)
+			if frames > 10 and frames < 80 and police.units.size() > 0:
+				police.units[0].car.freeze = true
+			if frames == 70:
+				print("L46 after units=", police.units.size(), " crew=", police.units[0].crew if police.units.size() > 0 else -1, " cops=", police.cops.size(), " wanted=", wanted, " kills=", cop_kills)
+		if sc == "mall":
+			var js: Dictionary = city.mall.jewel
+			var cpj: Vector3 = js.counter + (js.counter - js.clerk).normalized() * 1.3
+			if frames == 6:
+				combat.owned["pistol"] = true
+				combat.weapon = "pistol"
+				player.global_position = cpj + Vector3(0, 0.3, 0)
+			if frames == 12:
+				print("L46 mall act=", shop_action, " near=", shop_near, " lbl=", hud.shop_label)
+				if shop_action == "jewel_rob":
+					_shop_action()
+			if frames == 14:
+				print("L46 mall rob=", not mall.rob.is_empty(), " wanted=", wanted, " heat=", heat, " money=", money)
+			if frames >= 16 and frames < 16 + mall.VITRINES.size() * 3 and (frames - 16) % 3 == 0:
+				var vi: int = (frames - 16) / 3
+				player.global_position = mall.vits[vi].pos + Vector3(0, 0.3, 1.0)
+			if frames >= 17 and frames < 17 + mall.VITRINES.size() * 3 and (frames - 17) % 3 == 0:
+				print("L46 mall grab act=", shop_action, " money=", money)
+				if shop_action == "jewel_grab":
+					_shop_action()
+			if frames == 40:
+				print("L46 mall done money=", money, " wanted=", wanted, " left=", mall.vits.filter(func(x): return not x.taken).size())
+				var sh: Dictionary = shop_of("mall_clothes")
+				player.global_position = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3 + Vector3(0, 0.3, 0)
+			if frames == 44:
+				print("L46 mall clothes act=", shop_action, " near=", shop_near)
+				var sf: Dictionary = shop_of("mall_food")
+				player.global_position = sf.counter + (sf.counter - sf.clerk).normalized() * 1.3 + Vector3(0, 0.3, 0)
+			if frames == 48:
+				print("L46 mall food act=", shop_action, " near=", shop_near)
+				wanted = 0
+				player.global_position = mall.ELEV + Vector3(0, 0.5, 0)
+			if frames == 52:
+				print("L46 mall elev act=", shop_action)
+				if shop_action in PLACE_ACTS:
+					_shop_action()
+			if frames == 120 or frames == 200:
+				print("L46 mall elev ", frames, " player_y=", snappedf(player.global_position.y, 0.01), " act=", shop_action)
+		if sc == "ign":
+			if frames == 6:
+				_raise_wanted(8)
+				police.knows = true
+				police._spawn_unit("car", 3, player.global_position + Vector3(20, 0, 0))
+				ai_ignore = true
+				_raise_wanted(8)
+			if frames % 60 == 0:
+				print("L46 ign ", frames, " wanted=", wanted, " hp=", hp, " cops=", police.cops.size())
 		if frames == 6 and sc == "fly":
 			flyover.spawn(true)
 			flyover.spawn(false)
@@ -8247,6 +8369,18 @@ func _spawn_places() -> void:
 			_static_ped(rl.people[k][0], rl.people[k][1], [shirts[k % shirts.size()], Color(0.15, 0.17, 0.25), skin[k % 3], hair[k % 3]])
 		_static_ped(rl.giver + Vector3(0, 0, 1.6), PI, [Color(0.05, 0.05, 0.05), Color(0.05, 0.05, 0.05), skin[0], hair[0]])
 	_spawn_roof_party()
+	# Shopping (Lote 46): carros no estacionamento e clientes parados (vitrines, mesas, 1º andar)
+	var ml: Dictionary = city.mall
+	if not ml.is_empty():
+		var mk := ["sedan", "hatch", "suv", "sport", "pickup", "van", "super", "sedan"]
+		for k in ml.cars.size():
+			var sp: Array = ml.cars[k]
+			var c = _spawn_car(sp[0], sp[1], Color.from_hsv(rng.randf(), rng.randf_range(0.0, 0.7), rng.randf_range(0.15, 0.95)), false, mk[rng.randi() % mk.size()])
+			c.parked = true
+		var mshirts := [Color(0.95, 0.95, 0.95), Color(0.1, 0.1, 0.12), Color(0.75, 0.15, 0.25), Color(0.2, 0.35, 0.7), Color(0.85, 0.75, 0.55)]
+		for k in ml.people.size():
+			var pr: Array = ml.people[k]
+			_static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [mshirts[k % mshirts.size()], Color(0.15, 0.15, 0.2), skin[k % 3], hair[k % 3]])
 	# viela das gangues: 2 gangsters passando serviço
 	for g in city.gang_hq.keys():
 		var hq: Dictionary = city.gang_hq[g]
@@ -8433,6 +8567,8 @@ func _spawn_vehicles2() -> void:
 			pc.make_police()
 		pc.siren_on = false
 		pc.set_meta("patrol", true)
+		if pk == "":
+			police.add_partner(pc)
 		traffic_sys.add_agent(pc, pdirs[k][0], pdirs[k][1])
 	for k in 3:
 		var cp = Cop.new()
@@ -8488,6 +8624,8 @@ func reset_world() -> void:
 		minis.reset()
 	if jobs:
 		jobs.reset()
+	if mall:
+		mall.reset()
 	if places:
 		places.reset()
 		if vila:
@@ -8737,6 +8875,10 @@ func spawn_point() -> Vector3:
 	if estate and estate.spawn() != Vector3.INF:
 		return estate.spawn()
 	return city.safehouse.get("spawn", player.global_position)
+
+## tipo "de verdade" da loja: tira o prefixo da vila (v_) e do shopping (mall_) e o sufixo _b
+static func stype(t: String) -> String:
+	return t.trim_prefix("v_").trim_prefix("mall_").trim_suffix("_b")
 
 func shop_of(t: String) -> Dictionary:
 	for sh in city.shops:

@@ -482,6 +482,8 @@ var friendly_t := {}           # gangue -> segundos de trégua (depois de trabal
 ## algum membro da gangue enxerga o jogador? (até 30 m, raio sem parede no meio)
 func _seen_by(g: String, pp: Vector3) -> bool:
 	_seen_by_cached = false
+	if main.ai_ignore:
+		return false
 	var ss = main.get_world_3d().direct_space_state
 	for q in members[g]:
 		if not is_instance_valid(q) or q.down:

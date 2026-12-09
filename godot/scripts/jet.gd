@@ -112,7 +112,7 @@ func _physics_process(dt: float) -> void:
 	look_at(global_position + _dir, Vector3.UP)
 	rotation.z = -_turn * 0.9
 	_cool -= dt
-	if _cool <= 0.0 and d < 220.0 and d > 70.0 and to.normalized().dot(_dir) > 0.92:
+	if _cool <= 0.0 and d < 220.0 and get_tree().current_scene.get("ai_ignore") != true and d > 70.0 and to.normalized().dot(_dir) > 0.92:
 		_cool = rng.randf_range(6.0, 9.0)
 		for s in [-1.0, 1.0]:
 			_launch(global_transform * Vector3(2.8 * s, -0.4, 1.0), pp + Vector3(rng.randf_range(-5, 5), 0, rng.randf_range(-5, 5)))

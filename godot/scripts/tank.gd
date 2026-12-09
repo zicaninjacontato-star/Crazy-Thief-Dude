@@ -162,7 +162,7 @@ func _physics_process(dt: float) -> void:
 	turret.rotation.y += clampf(atan2(lt.x, lt.z), -dt * 1.4, dt * 1.4)
 	barrel.rotation.x = clampf(-atan2(tgt.y + 1.0 - barrel.global_position.y, Vector2(tgt.x - barrel.global_position.x, tgt.z - barrel.global_position.z).length()), -0.35, 0.15)
 	_cool -= dt
-	if _cool <= 0.0 and d < 70.0 and absf(atan2(lt.x, lt.z)) < 0.12:
+	if _cool <= 0.0 and d < 70.0 and get_tree().current_scene.get("ai_ignore") != true and absf(atan2(lt.x, lt.z)) < 0.12:
 		_cool = rng.randf_range(3.5, 5.0)
 		_fire(tgt)
 

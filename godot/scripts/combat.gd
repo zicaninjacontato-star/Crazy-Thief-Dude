@@ -400,7 +400,7 @@ func shoot() -> void:
 				W.tracer(main, tip, end)
 				continue
 		var h := _ray_hit(muzzle, sd, d.range)
-		var vh := _vehicle_parts(muzzle, sd, muzzle.distance_to(h.pos) + 0.3)
+		var vh := _vehicle_parts(muzzle, sd, muzzle.distance_to(h.pos) + 0.3, h.get("car"))
 		if not vh.is_empty():
 			end = vh.pos
 			_hit_vehicle_part(vh, d.dmg)
@@ -489,7 +489,7 @@ func _los(a: Vector3, b: Vector3) -> bool:
 	return r.is_empty() or a.distance_to(r.position) > a.distance_to(b) - 0.35
 
 ## pneus e motoristas na linha do tiro (antes do primeiro obstáculo)
-func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float) -> Dictionary:
+func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float, hit_car = null) -> Dictionary:
 	var best := {}
 	var bt := maxd
 	for c in main.cars:
@@ -497,6 +497,9 @@ func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float) -> Dictionary:
 			continue
 		if c.global_position.distance_to(from) > maxd + 6.0:
 			continue
+		# Lote 46: o raio para na lataria (caixa de colisão do carro), mas quem está sentado lá
+		# dentro fica atrás dela: para o próprio carro atingido, olha até o outro lado da cabine
+		var lim: float = bt + (3.2 if c == hit_car else 0.0)
 		for w in c.wheels:
 			var cpos: Vector3 = w.global_position
 			var t := (cpos - from).dot(dir)
@@ -508,12 +511,21 @@ func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float) -> Dictionary:
 		var drv = main.traffic_sys.driver_of(c)
 		if drv == null and c.has_meta("drv_node"):
 			drv = c.get_meta("drv_node")       # Lote 45: motorista/piloto da polícia também leva tiro
-		if drv and is_instance_valid(drv) and drv is Node3D:
-			var dc: Vector3 = drv.global_transform * Vector3(0, 1.15, 0)
-			var t2 := (dc - from).dot(dir)
-			if t2 > 0.3 and t2 < bt and (from + dir * t2).distance_to(dc) < 0.38:
-				bt = t2
-				best = {"kind": "driver", "car": c, "pos": from + dir * t2}
+		var occ: Array = []
+		if drv and is_instance_valid(drv) and drv is Node3D and not drv.slumped:
+			occ.append(["driver", drv])
+		var pas = c.get_meta("pas_node") if c.has_meta("pas_node") else null
+		if pas and is_instance_valid(pas) and not pas.slumped:
+			occ.append(["pas", pas])
+		for o in occ:
+			# cabeça e peito (sentado): antes só a cabeça, com raio pequeno
+			for hy in [[1.15, 0.36], [0.72, 0.42]]:
+				var dc: Vector3 = o[1].global_transform * Vector3(0, hy[0], 0)
+				var t2 := (dc - from).dot(dir)
+				if t2 > 0.3 and t2 < minf(lim, bt + (3.2 if c == hit_car else 0.0)) and (from + dir * t2).distance_to(dc) < hy[1]:
+					bt = t2
+					lim = bt
+					best = {"kind": o[0], "car": c, "pos": from + dir * t2}
 	return best
 
 func _hit_vehicle_part(vh: Dictionary, dmg: float) -> void:
@@ -521,12 +533,20 @@ func _hit_vehicle_part(vh: Dictionary, dmg: float) -> void:
 	if vh.kind == "wheel":
 		c.burst_tire(vh.w)
 		main.audio.play("hit", vh.pos, 2.0)
+	elif vh.kind == "pas":
+		FX.blood_burst(main, vh.pos, Vector3.UP, 14)
+		if c.has_method("break_glass"):
+			c.break_glass()
+		main.police.shoot_passenger(c, dmg)
+		main.audio.play("scream", vh.pos, -4.0)
 	else:
 		FX.blood_burst(main, vh.pos, Vector3.UP, 14)
 		if main.police.shoot_driver(c, dmg):
 			main.audio.play("scream", vh.pos, -4.0)
 			return
 		main.traffic_sys.kill_driver(c)
+		if c.has_meta("pas_node"):
+			main.get_tree().create_timer(2.2).timeout.connect(func(): main.police.partner_out(c))
 		if c.get("police") == true:
 			main.police.cop_attacked(c.global_position)      # atirou no policial: +2 estrelas na hora
 		else:
@@ -1081,6 +1101,8 @@ func _cash_tick() -> void:
 			cash.erase(c)
 
 func _on_cop_shot(dmg: float, _from: Vector3) -> void:
+	if main.ai_ignore:
+		return
 	main.audio.play("shot_rifle" if main.wanted >= 3 else "shot_pistol", _from, -3.0)
 	if dead or dmg <= 0.0 or (main.director and main.director.active):
 		return

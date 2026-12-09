@@ -287,6 +287,13 @@ func _ready() -> void:
 	mlabel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mlabel.size = Vector2(700, 60)
 	mlabel.add_theme_color_override("font_color", Color(1, 0.9, 0.35))
+	mlabel.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	var msb := StyleBoxFlat.new()
+	msb.bg_color = Color(0.03, 0.03, 0.05, 0.55)
+	msb.set_corner_radius_all(8)
+	msb.content_margin_left = 10
+	msb.content_margin_right = 10
+	mlabel.add_theme_stylebox_override("normal", msb)
 	_alert = _label(Vector2(0, 0), 21)
 	_alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_alert.size = Vector2(760, 34)
@@ -1030,11 +1037,14 @@ func _process(_dt: float) -> void:
 	for nd in [money, stars, clock, speed, mm_group]:
 		nd.visible = not mgm
 	hint.position = Vector2(s.x * 0.5 - 350, 70)
-	mlabel.position = Vector2(s.x * 0.5 - 350, s.y - 70)
+	# Lote 46: informações da missão/racha ACIMA da fileira de botões de baixo (antes ficavam atrás deles)
+	var kk: float = s.y / 720.0
+	mlabel.position = Vector2(s.x * 0.5 - 350, s.y - (128.0 + 62.0) * kk)
 	var tt := ""
 	if mission_timer > 0.0:
 		tt = "   ⏱ %d:%02d" % [int(mission_timer) / 60, int(mission_timer) % 60]
 	mlabel.text = mission_text + tt
+	mlabel.visible = mlabel.text != "" and mode != "mg"
 	_banner.position = Vector2(s.x * 0.5 - 500, s.y * 0.26)
 	_alert_t -= _dt
 	_alert.visible = _alert_t > 0.0
@@ -1628,6 +1638,9 @@ func _blip(p: Vector2, bl: Dictionary, k: float) -> void:
 			root.draw_rect(Rect2(p + Vector2(-0.55, -0.65) * r, Vector2(1.1, 1.1) * r), w)
 			root.draw_line(p + Vector2(-0.4, 0.75) * r, p + Vector2(-0.6, 0.95) * r, w, lw)
 			root.draw_line(p + Vector2(0.4, 0.75) * r, p + Vector2(0.6, 0.95) * r, w, lw)
+		"mall":     # sacola de compras
+			root.draw_rect(Rect2(p + Vector2(-0.55, -0.25) * r, Vector2(1.1, 0.95) * r), w)
+			root.draw_arc(p + Vector2(0, -0.25) * r, r * 0.3, PI, TAU, 10, w, lw)
 		"club":
 			root.draw_circle(p + Vector2(-0.3, 0.45) * r, r * 0.28, w)
 			root.draw_line(p + Vector2(-0.05, 0.45) * r, p + Vector2(-0.05, -0.65) * r, w, lw * 1.3)

@@ -93,6 +93,9 @@ func _ready() -> void:
 	_pending.append(["jet_loop", _jet_loop])
 	_pending.append(["rotor_loop", _rotor_loop])
 	_pending.append(["horror", _horror])
+	sounds["drill"] = []
+	for k in 2:
+		_pending.append(["drill", _drill.bind(k)])
 	sounds["bark"] = []
 	for k in 3:
 		_pending.append(["bark", _bark.bind(k)])
@@ -292,6 +295,42 @@ func _bones() -> AudioStreamWAV:
 	for i in int(0.25 * RATE):
 		y += 0.04 * ((randf() * 2.0 - 1.0) - y)
 		out[i] += y * 3.0 * exp(-i / (0.07 * RATE))
+	return _wav(out)
+
+## Lote 46: parafusadeira/furadeira da oficina: motor que acelera (dente de serra + harmônicos),
+## chiado das engrenagens no ritmo do motor e o "tac-tac" do parafuso; 2 apertos seguidos
+func _drill(v: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7100 + v
+	var bursts: Array = [[0.0, 0.55 + 0.15 * v], [0.75 + 0.1 * v, 1.25 + 0.2 * v]]
+	var dur: float = bursts[1][1] + 0.25
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var ph := 0.0
+	var y := 0.0
+	var f_top: float = 360.0 + 60.0 * v
+	for b in bursts:
+		var t0: float = b[0]
+		var t1: float = b[1]
+		for i in range(int(t0 * RATE), mini(n, int((t1 + 0.22) * RATE))):
+			var t: float = i / RATE - t0
+			var on: bool = t < t1 - t0
+			# acelera em 0,12 s; ao soltar o gatilho desacelera em 0,2 s
+			var f: float = f_top * (minf(1.0, 0.25 + t / 0.12) if on else maxf(0.0, 1.0 - (t - (t1 - t0)) / 0.2))
+			f *= 1.0 + 0.02 * sin(TAU * 7.0 * t)
+			ph = fmod(ph + f / RATE, 1.0)
+			var saw: float = ph * 2.0 - 1.0
+			var mot: float = saw * 0.35 + sin(TAU * ph * 2.0) * 0.2 + sin(TAU * ph * 3.0) * 0.1
+			y += 0.35 * ((rng.randf() * 2.0 - 1.0) - y)
+			var grit: float = y * (0.5 + 0.5 * sin(TAU * ph * 4.0)) * 0.5
+			# carga: o parafuso aperta no fim de cada burst (motor "segura" e engasga)
+			var load: float = clampf((t - (t1 - t0) * 0.6) / ((t1 - t0) * 0.4), 0.0, 1.0) if on else 0.0
+			var tac: float = 0.0
+			if load > 0.0 and fmod(t, 0.05) < 0.006:
+				tac = (rng.randf() * 2.0 - 1.0) * 0.6
+			var env: float = minf(1.0, t / 0.01) * (1.0 if on else maxf(0.0, 1.0 - (t - (t1 - t0)) / 0.2))
+			out[i] += tanh((mot * (1.0 - 0.3 * load) + grit + tac) * 1.6) * env * 0.55
 	return _wav(out)
 
 func _noise_burst(dur: float, attack: float, lp_hz: float, gain: float) -> AudioStreamWAV:
