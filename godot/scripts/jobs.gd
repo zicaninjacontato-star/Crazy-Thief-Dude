@@ -327,11 +327,12 @@ func _spot(rmin: float, rmax: float) -> Vector3:
 func _mk_ped(pos: Vector3, cols := []) -> Ped:
 	var p := Ped.new()
 	main.add_child(p)
-	p.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng, false)
+	p.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng)
 	if not cols.is_empty():
 		for k in mini(cols.size(), 4):
 			p._cols[k] = cols[k]
-	p.rebody()
+		p.body.queue_free()
+		p._make_body()
 	p.global_position = pos
 	p.nav_safe = true          # Lote 40: não atravessa parede/prédio/coluna
 	p.died.connect(main._on_ped_died)

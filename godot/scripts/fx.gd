@@ -2,7 +2,6 @@ extends RefCounted
 ## Efeitos: sangue (jato de partículas, poça no chão, rastro de membro arrancado), faíscas de batida.
 
 const M := preload("res://scripts/mats.gd")
-const MCPU := preload("res://scripts/meshcpu.gd")
 
 static var blood_on := true   # configuração "Sangue"
 static var _blood_mat: StandardMaterial3D
@@ -268,7 +267,7 @@ static func _body_meshes(n: Node, inv: Transform3D, car: Node3D, out: Array) -> 
 		if ch is MeshInstance3D:
 			var mi: MeshInstance3D = ch
 			if mi.mesh != null and mi.is_visible_in_tree() and not (mi.material_override in _clamp_mats) and not (mi.material_override in _splat_mats):
-				var f: PackedVector3Array = MCPU.faces(mi.mesh)
+				var f: PackedVector3Array = mi.mesh.get_faces()
 				if f.size() > 0 and f.size() <= 60000:
 					var xf: Transform3D = inv * mi.global_transform
 					var fc := PackedVector3Array()

@@ -104,32 +104,7 @@ var cine_cam := false      # câmera controlada por uma cena (lula gigante)
 var _snd_t := {}
 var shark_t := 0.0
 
-var perf: Node            # Lote 41: medidor de desempenho verdadeiro (perfmon.gd)
-var diag: Node            # Lote 41: teste automático de desempenho (diag.gd)
-## renascer/prisão: o reset do mundo é espalhado por vários quadros atrás da tela de carregamento
-## (no celular eram ~2,5 s num quadro só). Fora disso tudo roda síncrono como antes.
-var resetting := false
-var _rstep := false
-func _ry() -> void:
-	if _rstep:
-		await get_tree().process_frame
-
-var diag_hold := false    # durante o teste: sem reposição/acordar pedestres (cenas controladas)
-
 func _ready() -> void:
-	perf = load("res://scripts/perfmon.gd").new()
-	perf.main = self
-	if FileAccess.file_exists("user://settings.json"):
-		var sd0 = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
-		if sd0 is Dictionary:
-			perf.mode = clampi(int(sd0.get("fps", 1)), 0, 2)
-	else:
-		perf.mode = 1
-	add_child(perf)
-	perf.mark("abertura do jogo")
-	diag = load("res://scripts/diag2.gd").new()
-	diag.main = self
-	add_child(diag)
 	FX.prewarm()          # texturas de sangue numa thread enquanto a cidade monta
 	if OS.get_environment("SPIKEGDB") != "":
 		add_child(load("res://scripts/spkwatch.gd").new())
@@ -149,7 +124,6 @@ func _ready() -> void:
 	rng.seed = 7
 	if FileAccess.file_exists("res://build.txt"):
 		build_id = FileAccess.get_file_as_string("res://build.txt").strip_edges()
-	perf.build_id = build_id
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="): shot = a.substr(7)
 		if a.begins_with("--view="): shot_view = a.substr(7)
@@ -171,7 +145,6 @@ func _ready() -> void:
 		# o mundo só começa a ser montado quando o jogador toca INICIAR (ou CONFIGURAÇÕES)
 		if shot_view != "title":
 			start_mode = await title.go
-			perf.mark("INICIAR tocado (começa a montar o mundo)")
 		else:
 			title._begin("start")
 		await _lstep(0.02, "Preparando")
@@ -286,15 +259,11 @@ func _ready() -> void:
 	ui.main = self
 	add_child(ui)
 	ui.apply_now()
-	perf.mark("esperando sons gerados em segundo plano")
 	while not audio.collect():
 		await get_tree().process_frame
 	if FX._splats.is_empty():
 		FX._make_splats()
 	_lprof("espera dos sons")
-	perf.mark("mundo carregado")
-	if OS.get_environment("LOADPROF") != "":
-		print("LDP leituras de volta da GPU (meshcpu): ", preload("res://scripts/meshcpu.gd").readbacks, " de ", preload("res://scripts/meshcpu.gd").avoided, " pedidas")
 	if async_load:
 		title.done()
 		if shot_view != "title":
@@ -573,12 +542,13 @@ func _visit_arrive(vs: Dictionary) -> void:
 		else:
 			cr = Ped.new()
 			add_child(cr)
-			cr.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng, false)
+			cr.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng)
 			cr._cols = [Color(0.95, 0.95, 0.95), Color(0.95, 0.95, 0.95), Color(0.78, 0.56, 0.38), Color(0.08, 0.06, 0.05)]
 			if car.has_meta("medic_v"):
 				cr._cols[0] = Color(0.9, 0.92, 0.88)       # agente de saúde: camisa clara, calça verde
 				cr._cols[1] = Color(0.2, 0.45, 0.3)
-			cr.rebody()
+			cr.body.queue_free()
+			cr._make_body()
 			cr.global_position = pos
 			cr.speed = 0.0
 			cr.mode = "clerk"
@@ -697,8 +667,6 @@ func _horror_tick(dt: float) -> void:
 var _lt := 0
 ## tempo gasto desde a última marca (só nos testes com LOADPROF=1)
 func _lprof(what: String) -> void:
-	if perf:
-		perf.mark("pronto: " + what.strip_edges())
 	if OS.get_environment("LOADPROF") == "":
 		return
 	var now := Time.get_ticks_msec()
@@ -708,8 +676,6 @@ func _lprof(what: String) -> void:
 
 ## passo do carregamento: atualiza a barra e deixa a tela desenhar (2 quadros)
 func _lstep(p: float, what: String) -> void:
-	if perf:
-		perf.mark("carregando: " + what)
 	if title:
 		title.progress(p, what)
 	await get_tree().process_frame
@@ -879,9 +845,7 @@ func apply_settings(s: Dictionary) -> void:
 		world_env.glow_enabled = q > 0
 		world_env.fog_aerial_perspective = 0.4 if q > 0 else 0.0
 	if hud:
-		hud.info.visible = false     # o contador antigo (delta limitado = mentia 20 FPS) deu lugar ao perfmon
-	if perf:
-		perf.set_mode(clampi(int(s.get("fps", 1)), 0, 2))
+		hud.info.visible = s.fps
 	if weather:
 		weather.set_mode(clampi(int(s.get("weather", 0)), 0, 3))
 		weather.set_quality(q)
@@ -969,55 +933,41 @@ func _spawn_extras() -> void:
 	traffic_sys = Traffic.new()
 	add_child(traffic_sys)
 	traffic_sys.setup(self)
-	_lprof("  extras: trânsito")
 	sea = Sea.new()
 	add_child(sea)
 	sea.setup(self)
-	_lprof("  extras: mar")
 	incidents = Incidents.new()
 	add_child(incidents)
 	incidents.setup(self)
-	_lprof("  extras: incidentes")
 	airport.build(self)
-	_lprof("  extras: aeroporto")
 	islets.setup(self)
-	_lprof("  extras: ilhotas")
 	armybase = preload("res://scripts/armybase.gd").new()
 	add_child(armybase)
 	armybase.setup(self)
-	_lprof("  extras: base do exército")
 	estate = preload("res://scripts/estate.gd").new()
 	add_child(estate)
 	estate.setup(self)
-	_lprof("  extras: imóveis")
 	club_sys = preload("res://scripts/club.gd").new()
 	add_child(club_sys)
 	club_sys.setup(self)
-	_lprof("  extras: boate")
 	collect = preload("res://scripts/collect.gd").new()
 	add_child(collect)
 	collect.setup(self)
-	_lprof("  extras: coleções")
 	places = preload("res://scripts/places.gd").new()
 	add_child(places)
 	places.setup(self)
-	_lprof("  extras: lugares/trem")
 	minis = preload("res://scripts/minigames.gd").new()
 	add_child(minis)
 	minis.setup(self)
-	_lprof("  extras: minijogos")
 	jobs = preload("res://scripts/jobs.gd").new()
 	add_child(jobs)
 	jobs.setup(self)
-	_lprof("  extras: serviços")
 	vila = preload("res://scripts/vila.gd").new()
 	add_child(vila)
 	vila.setup(self)
-	_lprof("  extras: vila")
 	fire = preload("res://scripts/fire.gd").new()
 	add_child(fire)
 	fire.setup(self)
-	_lprof("  extras: fogo")
 
 ## batida de qualquer veículo
 func _on_crash(c, dv: float) -> void:
@@ -1079,9 +1029,10 @@ func _windshield_npc(c) -> void:
 	c.break_glass()
 	var q = Ped.new()
 	add_child(q)
-	q.setup(city.walk_loops[0], 0, rng, false)
+	q.setup(city.walk_loops[0], 0, rng)
 	q._cols = info.cols.duplicate()
-	q.rebody()
+	q.body.queue_free()
+	q._make_body()
 	q.global_position = _windshield_point(c) + c.global_transform.basis.z * 0.8
 	q.died.connect(_on_ped_died)
 	peds.append(q)
@@ -1210,10 +1161,11 @@ func _on_vehicle_destroyed(c) -> void:
 				c.remove_meta("drv_node")
 			var q := Ped.new()
 			add_child(q)
-			q.setup([hp0, hp0, hp0, hp0], 0, rng, false)
+			q.setup([hp0, hp0, hp0, hp0], 0, rng)
 			var burnt := Color(0.07, 0.06, 0.055)
 			q._cols = [burnt, burnt, Color(0.12, 0.09, 0.07), burnt]
-			q.rebody()
+			q.body.queue_free()
+			q._make_body()
 			q.global_position = hp0
 			q.died.connect(_on_ped_died)
 			peds.append(q)
@@ -2302,7 +2254,7 @@ func _physics_process(dt: float) -> void:
 		player.sprint = (hud.sprint or Input.is_action_pressed("sprint")) and (player.swimming or not _stam_out)
 	elif passenger_ride:
 		pass       # passageiro do Uber: quem dirige é o motorista
-	elif not diag_hold and not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"]:
+	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"]:
 		var c = player.vehicle
 		var g := 1.0 if hud.gas else 0.0
 		var b := 1.0 if hud.brk else 0.0
@@ -3190,7 +3142,7 @@ func _process(dt: float) -> void:
 	hud.passenger = passenger_ride or not bus_ride.is_empty() or (places != null and places.riding)
 	hud.reload_avail = combat.MAG.has(combat.weapon) and not combat.dead
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
-	hud.info.visible = false   # Lote 41: o contador antigo (delta limitado, travava em 20) deu lugar ao perfmon
+	hud.info.text = "%d FPS · %s · b%s · Fatia de teste Godot" % [round(fps_show), RenderingServer.get_video_adapter_name(), build_id]
 	hud.stars.text = "★".repeat(wanted) + "☆".repeat(5 - wanted)
 	hud.money.text = "$%d,00" % money
 	hud.weapon_text = combat.label()
@@ -3409,7 +3361,7 @@ func _route_tail(dt: float, est_lbl: String) -> void:
 		hud.map_route = route_path(player.global_position, rtgt) if rtgt != Vector3.INF and interior == "" else PackedVector3Array()
 	hud.clock.text = "%02d:%02d" % [int(tod), int(fmod(tod, 1.0) * 60.0)]
 	autosave_t += dt
-	if autosave_t > 60.0 and shot == "" and not diag_hold:
+	if autosave_t > 60.0 and shot == "":
 		autosave_t = 0.0
 		ui.save_game()
 	hud.map_player = player.global_position
@@ -3797,7 +3749,7 @@ func _test9(v: String) -> void:
 				var top := ""
 				while o != null and o.get_parent() != self:
 					o = o.get_parent()
-				top = (str(o.name) + "(" + (o.get_script().resource_path.get_file() if o and o.get_script() else "") + ")") if o else "?"
+				top = str(o.name) if o else "?"
 				if o is Car or (o and o.get_script() == Arcade):
 					top = "VEHICLES"
 				elif o and (o.get_script() == Ped or o.get_script() == Cop or o is Humanoid):
@@ -3863,23 +3815,6 @@ func _test9(v: String) -> void:
 			if k != "n":
 				print("PHY2 ", k, " us=", pr2[k] / pr2.n)
 		print("PHY2 ticks=", pr2.n, " physics_ms=", snappedf(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, 0.01))
-	if v == "perfhud" and frames == 20:
-		perf.set_mode(int(OS.get_environment("PMODE")) if OS.get_environment("PMODE") != "" else 2)
-	if v == "diagconf" and frames == 30:
-		ui.show_diag_confirm(ui.show_main_menu)
-		process_mode = Node.PROCESS_MODE_ALWAYS
-	if v == "diag" and frames == 30:
-		diag.run(OS.get_environment("DIAGLONG") != "")
-	if v == "diaggpu" and frames == 30:
-		diag.run_gpu(OS.get_environment("DIAGLONG") != "")
-	if v == "bench5" and frames == 30:
-		diag.run_bench5()
-	if v == "diagresp" and frames == 30:
-		diag.run_respawn()
-	if v == "diagload" and frames == 30:
-		diag.run_loadbench()
-	if v == "diagcpu" and frames == 30:
-		diag.run_cpu(OS.get_environment("DIAGLONG") != "")
 	if v == "prof2":
 		# perfil de CPU dirigindo: a cada 120 quadros desliga mais um sistema (rodar com --headless --fixed-fps 40)
 		if frames == 4:
@@ -5694,24 +5629,7 @@ func _test9(v: String) -> void:
 			player.jump()
 		if frames % 4 == 0 and frames < 90:
 			print("PKR ", frames, " kind=", player.pk_kind, " t=", snappedf(player.pk_t, 0.01), " pos=", player.global_position.snapped(Vector3.ONE * 0.1))
-	if v == "respawnprof":
-		if frames == 5:
-			perf.set_mode(1)
-		if frames >= 40 and frames <= 120 and frames % 4 == 0:
-			var r: Dictionary = perf.summarize(perf.recent(0.4))
-			if int(r.get("n", 0)) > 0:
-				print("RSPF f=", frames, " quadro=", snappedf(r.avg, 0.1), " fisica=", snappedf(r.phys, 0.1), " motor=", snappedf(r.phys_eng, 0.1), " scripts=", snappedf(r.phys_sc, 0.1), " ativos=", Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), " pares=", Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS))
-	if v == "respawnprof" and frames in [20, 60, 61, 100, 140, 141, 180, 220, 221, 260]:
-		# Lote 42: corpos de física antes/depois de reiniciar o mundo (renascer) duas vezes
-		if frames in [60, 140, 220]:
-			reset_world()
-		var cnt := {}
-		for n in find_children("*", "", true, false):
-			if n is PhysicsBody3D:
-				var k: String = n.get_class() + ("/" + (n.get_script().resource_path.get_file() if n.get_script() else ""))
-				cnt[k] = cnt.get(k, 0) + 1
-		print("RSP f=", frames, " ativos=", Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), " pares=", Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS), " ilhas=", Performance.get_monitor(Performance.PHYSICS_3D_ISLAND_COUNT), " nos=", Performance.get_monitor(Performance.OBJECT_NODE_COUNT), " ", cnt)
-	if v == "loadprof" and frames >= 30 and frames < 30 + int(OS.get_environment("LPN") if OS.get_environment("LPN") != "" else "1") * 4 and (frames - 30) % 4 == 0:
+	if v == "loadprof" and frames == 30:
 		var t0 := Time.get_ticks_msec()
 		reset_world()
 		print("LDP reset_world total ", Time.get_ticks_msec() - t0, " ms")
@@ -5767,13 +5685,7 @@ func _test9(v: String) -> void:
 				var pd = get_meta("rag%d" % i)
 				pd.set_process(true)
 				pd.set_physics_process(true)
-				pd.hit(null, Vector3(0, 0, 4.0 if OS.get_environment("RAGT") != "2" else 22.0), i == 1)
-		if frames == 40 and OS.get_environment("RAGT") != "":
-			var vis := 0
-			for n in get_tree().current_scene.find_children("*", "MeshInstance3D", true, false):
-				if n.has_meta("classic") and n.is_visible_in_tree():
-					vis += 1
-			print("GORE pecas classicas visiveis=", vis)
+				pd.hit(null, Vector3(0, 0, 4.0), i == 1)
 		if frames > 4:
 			cam_yaw = 0.0
 			cam_pitch = -0.08
@@ -7699,7 +7611,6 @@ func _spawn_population(first := true) -> void:
 		var pc = _spawn_car(pos, yaw, palette[k % palette.size()])
 		pc.parked = true
 	_lprof("  pop: carros parados")
-	await _ry()
 	# pedestres
 	# muito baixo: os poucos pedestres nascem perto do jogador
 	var near_loops: Array = []
@@ -7725,13 +7636,10 @@ func _spawn_population(first := true) -> void:
 		p.position = loopw[p.idx].lerp(loopw[(p.idx + 1) % 4], rng.randf())
 		peds.append(p)
 	for p in peds:
-		if not p.died.is_connected(_on_ped_died):
-			p.died.connect(_on_ped_died)
+		p.died.connect(_on_ped_died)
 	_lprof("  pop: pedestres")
-	await _ry()
-	await _spawn_places()
+	_spawn_places()
 	_lprof("  pop: lugares (hospital, festas, racha)")
-	await _ry()
 	if dogs == null:
 		dogs = preload("res://scripts/dogs.gd").new()
 		add_child(dogs)
@@ -7739,10 +7647,8 @@ func _spawn_population(first := true) -> void:
 	if dogs:
 		dogs.spawn(peds, city.walk_loops, 6, 7, 0 if first else randi())
 	_lprof("  pop: cachorros")
-	await _ry()
-	await _spawn_vehicles2()
+	_spawn_vehicles2()
 	_lprof("  pop: veiculos/transito")
-	await _ry()
 	_spawn_bridge_traffic()
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
@@ -7901,19 +7807,18 @@ func _route_traffic_tick() -> void:
 			c.brake_in = 1.0
 
 ## pessoa parada (atendente/conversa/doente): Ped em modo "clerk" (olha para o jogador de perto)
-func _static_ped(pos: Vector3, yaw: float, cols: Array, work := "", beach := false) -> Ped:
+func _static_ped(pos: Vector3, yaw: float, cols: Array, work := "") -> Ped:
 	var q := Ped.new()
 	add_child(q)
-	q.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng, false)
-	if beach:
-		q.beach = true
+	q.setup([pos, pos + Vector3(0.01, 0, 0), pos, pos], 0, rng)
 	for k in mini(cols.size(), 4):
 		q._cols[k] = cols[k]
 	if work != "":
 		q.vex["work"] = work
 		q.vex.erase("old")
 		q.vex.erase("prop")
-	q.rebody()
+	q.body.queue_free()
+	q._make_body()
 	q.global_position = pos
 	q.speed = 0.0
 	q.mode = "clerk"
@@ -8005,7 +7910,6 @@ func _spawn_places() -> void:
 			v.parked = true
 			v.set_meta("amb", true)
 			v._light_bar()          # giroflex + sirene (o jogador liga ao dirigir)
-	await _ry()
 	# trabalhadores: operários/segurança na obra, seguranças na porta das lojas (sorteio próprio: o mapa não muda)
 	var wr := RandomNumberGenerator.new()
 	wr.seed = 913
@@ -8026,7 +7930,6 @@ func _spawn_places() -> void:
 		for k in rl.people.size():
 			_static_ped(rl.people[k][0], rl.people[k][1], [shirts[k % shirts.size()], Color(0.15, 0.17, 0.25), skin[k % 3], hair[k % 3]])
 		_static_ped(rl.giver + Vector3(0, 0, 1.6), PI, [Color(0.05, 0.05, 0.05), Color(0.05, 0.05, 0.05), skin[0], hair[0]])
-	await _ry()
 	_spawn_roof_party()
 	# viela das gangues: 2 gangsters passando serviço
 	for g in city.gang_hq.keys():
@@ -8047,8 +7950,10 @@ func _spawn_roof_party() -> void:
 	for rt in city.rooftops:
 		for k in rt.people.size():
 			var pr: Array = rt.people[k]
-			var q := _static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [party_shirts[(k + rt.people.size()) % party_shirts.size()], Color.from_hsv(rng.randf(), 0.5, 0.6), skin[k % 3], hair[k % 3]], "", true)
-			randf()     # antes o corpo era montado 3 vezes (cada um sorteava a fase): mesma sequência de sorteios
+			var q := _static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [party_shirts[(k + rt.people.size()) % party_shirts.size()], Color.from_hsv(rng.randf(), 0.5, 0.6), skin[k % 3], hair[k % 3]])
+			q.beach = true
+			q.body.queue_free()
+			q._make_body()
 			q.body.rotation.y = pr[1]
 			q.start_party(rt.rect)
 			q.set_meta("party", true)
@@ -8061,10 +7966,11 @@ func _spawn_roof_party() -> void:
 			var sl := [pc + Vector3(-ps.x * 0.3, 0, -ps.y * 0.2 + k * ps.y * 0.4), pc + Vector3(ps.x * 0.3, 0, -ps.y * 0.2 + k * ps.y * 0.4)]
 			var sw := Ped.new()
 			add_child(sw)
-			sw.setup(sl, k, rng, false)
+			sw.setup(sl, k, rng)
 			sw.beach = true
 			sw._cols[1] = Color.from_hsv(rng.randf(), 0.65, 0.75)
-			sw.rebody()
+			sw.body.queue_free()
+			sw._make_body()
 			sw.mode = "swim"
 			sw.speed = rng.randf_range(0.5, 0.8)
 			sw.swim_y = pc.y - 0.75
@@ -8107,7 +8013,6 @@ func _spawn_vehicles2() -> void:
 	for k in 2:
 		var b = _spawn_car(Vector3(0, 0.9, 0), 0.0, [Color(0.1, 0.45, 0.2), Color(0.7, 0.12, 0.1)][k], false, "bus")
 		traffic_sys.add_agent(b, Vector2i(1, 3) if k == 0 else Vector2i(4, 2), Vector2i(0, 1) if k == 0 else Vector2i(0, -1), true)
-	await _ry()
 	var bcols := [Color(0.1, 0.3, 0.7), Color(0.75, 0.1, 0.1), Color(0.1, 0.5, 0.3)]
 	for i in world2.boat_spots.size():
 		var bs: Array = world2.boat_spots[i]
@@ -8128,7 +8033,6 @@ func _spawn_vehicles2() -> void:
 		mc.set_meta("military", true)
 		mc.parked = true
 		mc.unlocked = true
-	await _ry()
 	# jet-ski no píer e embarcações com piloto dando a volta na ilha (dá para roubar)
 	var js = world2.boat_spots[0]
 	_spawn_arcade("jetski", js[0] + Vector3(0, 0, -11.0), js[1], Color(0.9, 0.85, 0.1))
@@ -8178,7 +8082,6 @@ func _spawn_vehicles2() -> void:
 	for sc in city.station_cars:
 		var pc = _spawn_car(sc[0], sc[1], Color.WHITE, true)
 		pc.parked = true
-	await _ry()
 	# banhistas nadando no mar, perto da praia
 	for k in 7:
 		var sx: float = world2.SHORE_X + rng.randf_range(10.0, 48.0)
@@ -8186,10 +8089,11 @@ func _spawn_vehicles2() -> void:
 		var sl := [Vector3(sx, 0, sz), Vector3(sx + rng.randf_range(-6, 6), 0, sz + rng.randf_range(18, 40))]
 		var sw := Ped.new()
 		add_child(sw)
-		sw.setup(sl, 0, rng, false)
+		sw.setup(sl, 0, rng)
 		sw.beach = true
 		sw._cols[1] = Color.from_hsv(rng.randf(), 0.65, 0.75)
-		sw.rebody()
+		sw.body.queue_free()
+		sw._make_body()
 		sw.mode = "swim"
 		sw.speed = rng.randf_range(0.7, 1.1)
 		sw.swim_y = world2.WATER_Y - 1.15
@@ -8222,7 +8126,6 @@ func _spawn_vehicles2() -> void:
 		cp.global_position = loopw[0] + Vector3(0, 0.1, 0)
 		cp.patrol = loopw
 		police.patrol_cops.append(cp)
-	await _ry()
 	_spawn_clerks()
 	_spawn_fishers()
 	gangs.populate()
@@ -8243,13 +8146,11 @@ func race_reset_world(pos: Vector3) -> void:
 	if player.vehicle != null:
 		eject_player(Vector3.ZERO)
 	combat.reset_player_state(pos + Vector3(0, 0.3, 3.0))
-	await reset_world(true)
+	reset_world()
 	await get_tree().process_frame
 	ui.loading(false)
 
-func reset_world(step := false) -> void:
-	_rstep = step
-	resetting = true
+func reset_world() -> void:
 	_lt = Time.get_ticks_msec()
 	vehanim.cancel()
 	combat.release_hostage()
@@ -8304,19 +8205,14 @@ func reset_world(step := false) -> void:
 	cop_kills = 0
 	breath = 100.0
 	_lprof("reset: limpeza")
-	await _ry()
-	await _spawn_population(false)
+	_spawn_population(false)
 	_lprof("reset: populacao")
 	if airport and airport.main:
 		airport.reset()          # cerca de pé, portão fechado, seguranças novos
-	await _ry()
 	if islets and islets.main:
 		islets.spawn_animals()
 	if armybase and armybase.main:
 		armybase.spawn_soldiers()
-	_lprof("reset: aeroporto/ilhotas/base")
-	_rstep = false
-	resetting = false
 
 ## manutenção (a cada 2 s): tira referências mortas, apaga o fogo e depois a carcaça dos veículos
 ## destruídos (longe e fora da tela) e repõe trânsito e pedestres que sumiram, sempre fora da vista
@@ -8391,8 +8287,6 @@ func _sleep_tick(dt: float) -> void:
 			q.visible = true
 
 func _upkeep(dt: float) -> void:
-	if diag_hold or resetting:
-		return
 	_sleep_tick(dt)
 	_upkeep_t -= dt
 	if _upkeep_t > 0.0:
@@ -8538,9 +8432,10 @@ func _spawn_clerks() -> void:
 		var q := Ped.new()
 		add_child(q)
 		var c: Vector3 = sh.clerk
-		q.setup([c, c, c, c], 0, rng, false)
+		q.setup([c, c, c, c], 0, rng)
 		q._cols[0] = cols[rng.randi() % cols.size()]
-		q.rebody()
+		q.body.queue_free()
+		q._make_body()
 		q.global_position = c
 		q.mode = "clerk"
 		q.body.rotation.y = atan2(sh.counter.x - c.x, sh.counter.z - c.z)
@@ -8559,10 +8454,11 @@ func _spawn_fishers() -> void:
 		var sd2 := Vector3(o2.z, 0, -o2.x)
 		var land: Vector3 = c - o2 * 37.0
 		land.y = 0.3
-		q.setup([land, land + sd2 * 12.0, land - o2 * 8.0 + sd2 * 12.0, land - o2 * 8.0], 3, rng, false)
+		q.setup([land, land + sd2 * 12.0, land - o2 * 8.0 + sd2 * 12.0, land - o2 * 8.0], 3, rng)
 		q._cols[0] = Color.from_hsv(rng.randf(), 0.4, 0.6)
 		q._cols[1] = Color(0.25, 0.3, 0.2)
-		q.rebody()
+		q.body.queue_free()
+		q._make_body()
 		q.global_position = c
 		q.mode = "fish"
 		q.body.rotation.y = fs[1]

@@ -1,8 +1,5 @@
 name: Build APK
-on:
-  push:
-    branches-ignore: ['claude/diagnostico-desempenho']   # a branch do diagnóstico não publica estes APKs
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 permissions:
   contents: write
 jobs:

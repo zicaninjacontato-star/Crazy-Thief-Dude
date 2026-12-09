@@ -6,7 +6,6 @@ const M := preload("res://scripts/mats.gd")
 const CarModel := preload("res://scripts/carmodel.gd")
 const VehModel := preload("res://scripts/vehmodel.gd")
 const FX := preload("res://scripts/fx.gd")
-const MCPU := preload("res://scripts/meshcpu.gd")
 
 var throttle := 0.0     # -1..1 (negativo = ré)
 var brake_in := 0.0     # 0..1
@@ -122,7 +121,7 @@ static func _clone_val(v, root: Node, nroot: Node):
 		if v == root:
 			return nroot
 		var pth := _idx_path(root, v)
-		return _follow(nroot, pth) if not pth.is_empty() else fast_dup(v)
+		return _follow(nroot, pth) if not pth.is_empty() else (v as Node).duplicate()
 	if v is Array:
 		var a := []
 		for x in v:
@@ -135,66 +134,10 @@ static func _clone_val(v, root: Node, nroot: Node):
 		return d
 	return v
 
-## cópia rápida de um modelo pronto (Lote 43): Node.duplicate() copia TODAS as propriedades de cada nó
-## por reflexão (~30 µs por nó; ~0,8 ms por carro no PC, bem mais no celular). Aqui a "receita" de cada
-## modelo guarda só as propriedades gravadas que diferem do padrão da classe (calculada 1 vez) e a cópia
-## cria os nós e aplica essas propriedades — resultado igual ao duplicate() (malhas/materiais
-## compartilhados, como antes). Nó com script ou metadados usa o duplicate() normal.
-static var _recipes := {}
-static var _cls_def := {}
-static func _recipe(n: Node):
-	if n.get_script() != null or not n.get_meta_list().is_empty():
-		return null
-	var cls := n.get_class()
-	if not _cls_def.has(cls):
-		var fresh: Object = ClassDB.instantiate(cls)
-		var d := {}
-		for p in fresh.get_property_list():
-			if p.usage & PROPERTY_USAGE_STORAGE:
-				d[p.name] = fresh.get(p.name)
-		_cls_def[cls] = d
-		if fresh is Node:
-			(fresh as Node).free()
-	var defs: Dictionary = _cls_def[cls]
-	var props := []
-	for p in n.get_property_list():
-		if not (p.usage & PROPERTY_USAGE_STORAGE) or p.name == "script":
-			continue
-		var v = n.get(p.name)
-		if not defs.has(p.name) or typeof(v) != typeof(defs[p.name]) or v != defs[p.name]:
-			props.append([p.name, v])
-	var kids := []
-	for c in n.get_children():
-		var r = _recipe(c)
-		if r == null:
-			return null
-		kids.append(r)
-	return [cls, String(n.name), props, kids, (n as Node3D).transform if n is Node3D else null]
-static func _build_recipe(r: Array) -> Node:
-	var o: Node = ClassDB.instantiate(r[0])
-	if r[1] != "":
-		o.name = r[1]
-	for p in r[2]:
-		o.set(p[0], p[1])
-	if r[4] != null:
-		(o as Node3D).transform = r[4]
-	for c in r[3]:
-		o.add_child(_build_recipe(c))
-	return o
-static func fast_dup(n: Node) -> Node:
-	var id := n.get_instance_id()
-	if not _recipes.has(id):
-		if _recipes.size() > 400:
-			_recipes.clear()
-		_recipes[id] = _recipe(n)
-	var r = _recipes[id]
-	return n.duplicate() if r == null else _build_recipe(r)
-
 static func _clone_built(b: Dictionary) -> Dictionary:
 	var root: Node = b.root
-	var nroot: Node = fast_dup(root)
-	var r = _clone_val(b, root, nroot)
-	return r
+	var nroot: Node = root.duplicate()
+	return _clone_val(b, root, nroot)
 
 func setup(kind: String, paint: Color) -> void:
 	police = kind == "police"
@@ -326,24 +269,6 @@ func _make_lod() -> void:
 	var col: Color = paint_c if not police else Color(0.05, 0.05, 0.06)
 	var dark := Color(0.06, 0.06, 0.07)
 	var glass := Color(0.1, 0.13, 0.17)
-	# malha de longe em cache (Lote 43): carros do mesmo tipo/cor/rodas têm a mesma (ninguém a altera)
-	var wps := []
-	for w in wheels:
-		wps.append(w.position)
-	var lkey := [kind, s, col, wheel_r, wps]
-	var lmesh: Mesh = _lod_cache.get(lkey)
-	if lmesh == null:
-		lmesh = _lod_mesh(s, col, dark, glass)
-		if _lod_cache.size() > 300:
-			_lod_cache.clear()
-		_lod_cache[lkey] = lmesh
-	lod_proxy = MeshInstance3D.new()
-	lod_proxy.name = "lod"
-	lod_proxy.mesh = lmesh
-	_lod_finish(d)
-
-static var _lod_cache := {}
-func _lod_mesh(s: Vector3, col: Color, dark: Color, glass: Color) -> Mesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if kind == "moto":
@@ -362,9 +287,9 @@ func _lod_mesh(s: Vector3, col: Color, dark: Color, glass: Color) -> Mesh:
 	if kind != "moto":
 		for w in wheels:
 			CarModel._box(st, Vector3(0.28, wheel_r * 2.0, wheel_r * 2.0), Vector3(w.position.x, wheel_r, w.position.z), dark)
-	return st.commit()
-
-func _lod_finish(d: float) -> void:
+	lod_proxy = MeshInstance3D.new()
+	lod_proxy.name = "lod"
+	lod_proxy.mesh = st.commit()
 	lod_proxy.material_override = CarModel.vc_mat()
 	lod_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lod_proxy.visibility_range_begin = d
@@ -456,7 +381,6 @@ func _mid_build(parts: Array, sig: int) -> void:
 	if am == null:
 		var sts := {}
 		var mats := []
-		var cnt := {}
 		for mi in parts:
 			if not mi.is_visible_in_tree():
 				continue
@@ -469,23 +393,16 @@ func _mid_build(parts: Array, sig: int) -> void:
 					m = mi.mesh.surface_get_material(si)
 				# mesma superfície só com mesmo material E mesmo formato de vértice (misturar peça com e sem
 				# cor/tangente/UV estragava as normais: para-choque branco, traseira escura)
-				# (Lote 44) formato pelos arrays de verdade: a malha amassada (MCPU.remember) pode não ter tangente
-				# mesmo com o formato dizendo que tem, e misturar com/sem tangente dava erro no SurfaceTool
-				var arr: Array = MCPU.surf(mi.mesh, si)
-				var nv: int = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
-				var fm := 0
-				for c in [[Mesh.ARRAY_NORMAL, 1], [Mesh.ARRAY_TANGENT, 4], [Mesh.ARRAY_COLOR, 1], [Mesh.ARRAY_TEX_UV, 1], [Mesh.ARRAY_TEX_UV2, 1]]:
-					if arr[c[0]] != null and arr[c[0]].size() >= nv * c[1]:
-						fm |= 1 << c[0]
+				var fm: int = mi.mesh.surface_get_format(si) & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
 				# com e sem índice também não podem se misturar (o SurfaceTool perde os triângulos sem índice)
-				var ix: bool = arr[Mesh.ARRAY_INDEX] != null and (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() > 0
+				var ix: bool = (mi.mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_INDEX) != 0
 				var key := [m, fm, ix]
 				if not sts.has(key):
 					var st := SurfaceTool.new()
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
 					sts[key] = st
 					mats.append(key)
-				MCPU.append(sts[key], arr, xf, cnt)      # sem ler de volta da GPU (Lote 42)
+				sts[key].append_from(mi.mesh, si, xf)
 		am = ArrayMesh.new()
 		if OS.get_environment("MIDORD") == "1":
 			mats.reverse()
@@ -1078,15 +995,13 @@ func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: fl
 		var changed := false
 		var out_vc: Array = []
 		for si in mesh.get_surface_count():
-			var arr: Array = MCPU.surf(mesh, si)
+			var arr := mesh.surface_get_arrays(si)
 			if not hit_s.has(si):
 				out_vc.append(vc[si])
 				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-				MCPU.remember(out, si, arr)
 				out.surface_set_material(si, mesh.surface_get_material(si))
 				continue
-			arr = arr.duplicate()           # os arrays guardados são compartilhados: amassar numa cópia
-			var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var v0s: PackedVector3Array = v0c[si] if si < v0c.size() and (v0c[si] as PackedVector3Array).size() == vs.size() else vs.duplicate()
 			var any := false
 			for vi in vs.size():
@@ -1112,7 +1027,6 @@ func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: fl
 					arr[Mesh.ARRAY_TANGENT] = null
 			out_vc.append(vs)
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-			MCPU.remember(out, si, arr)
 			out.surface_set_material(si, mesh.surface_get_material(si))
 		if false:
 			print("DEF porta mesh=", mi.material_override.resource_name if mi.material_override else "-", " col=", mi.material_override.albedo_color if mi.material_override is StandardMaterial3D else "", " changed=", changed, " lp=", lp.snapped(Vector3.ONE * 0.01), " aabb=", mesh.get_aabb())
@@ -1129,7 +1043,7 @@ static func _vcache(m: ArrayMesh) -> Array:
 		return m.get_meta("vc")
 	var vc: Array = []
 	for si in m.get_surface_count():
-		vc.append(MCPU.surf(m, si)[Mesh.ARRAY_VERTEX])
+		vc.append(m.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
 	m.set_meta("vc", vc)
 	return vc
 

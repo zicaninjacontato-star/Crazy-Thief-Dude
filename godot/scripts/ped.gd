@@ -37,9 +37,7 @@ var blocking := false
 var _atk_cd := 0.8
 var _atk_hit := -1.0
 
-## make_body = false: quem vai trocar cores/roupa logo depois monta o corpo uma vez só com rebody()
-## (antes o corpo era montado no setup, apagado e montado de novo = o dobro do custo)
-func setup(path: Array, start: int, rng: RandomNumberGenerator, make_body := true) -> void:
+func setup(path: Array, start: int, rng: RandomNumberGenerator) -> void:
 	add_to_group("tmp")
 	loop = path
 	idx = start % path.size()
@@ -59,14 +57,6 @@ func setup(path: Array, start: int, rng: RandomNumberGenerator, make_body := tru
 	_variety()
 	if vila:
 		_simple()
-	if make_body:
-		_make_body()
-	else:
-		randf()     # o corpo que não foi montado sorteava a fase da animação: mesma sequência de sorteios
-
-func rebody() -> void:
-	if body:
-		body.queue_free()
 	_make_body()
 
 ## Vila do Farol: gente simples — regata/camiseta gasta, bermuda, chinelo, roupa desbotada
