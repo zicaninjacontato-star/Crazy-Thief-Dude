@@ -322,6 +322,7 @@ const MALL_ACTS := ["jewel_rob", "jewel_grab", "jewel_look"]
 var flyover = null
 var events = null      # Lote 45: eventos aleatórios (events.gd)
 var director = null    # Lote 45: Modo Diretor e menu de spawn (códigos)
+var autobench = null   # Lote 51: teste automático com relatório (códigos)
 var ai_ignore := false  # Lote 45: inimigos/animais não atacam o jogador (brigam entre si)     # Lote 45: aviões/helicópteros passando no céu
 var vila = null        # Vila do Farol: luz do farol e fantasma das 03:33 (Lote 34)
 var fire = null        # molotov, gente e carros pegando fogo (Lote 32)
@@ -918,7 +919,7 @@ func _pk_set_on(on: bool) -> void:
 	_pk.clear()
 	_pk_win.clear()
 ## junta os tempos do quadro que acabou (d = duração dele em us)
-func _pk_fold(d: int, render_us: int) -> void:
+func _pk_fold(d: int, render_us: int) -> Dictionary:
 	var fr := _pk.duplicate()
 	_pk.clear()
 	for k in PROF_SCRIPTS:
@@ -932,6 +933,7 @@ func _pk_fold(d: int, render_us: int) -> void:
 	if d > 90000:
 		_pk_spike = "PICO %d ms: %s" % [d / 1000, _pk_fmt(fr, 1.0)]
 		_pk_spike_until = Time.get_ticks_msec() + 5000
+	return fr
 static func _pk_fmt(t: Dictionary, n: float) -> String:
 	var ks: Array = t.keys()
 	ks.sort_custom(func(a, b): return t[a] > t[b])
@@ -964,10 +966,13 @@ func _fps_tick() -> void:
 	var cpu: float = (Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
 	var rcpu: float = RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
 	cpu += rcpu
+	var gms := RenderingServer.viewport_get_measured_render_time_gpu(vp)
 	if _pk_on:
-		_pk_fold(d, int(rcpu * 1000.0))
+		var frd := _pk_fold(d, int(rcpu * 1000.0))
+		if autobench and autobench.rec:
+			autobench.frame(d, cpu, rcpu, gms, frd)
 	_fps_cpu += cpu
-	_fps_gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+	_fps_gpu += gms
 	if _fps_us >= 500000:
 		var n := float(_fps_frames)
 		fps_show = n / (_fps_us / 1000000.0)
@@ -977,7 +982,7 @@ func _fps_tick() -> void:
 		var need := maxf(c, g)
 		var pode := 1000.0 / maxf(need, 1.0)
 		var vs := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
-		_pk_set_on(hud != null and hud.info.visible)
+		_pk_set_on((hud != null and hud.info.visible) or (autobench != null and autobench.running))
 		_pk_top = ""
 		if _pk_on and not _pk_win.is_empty():
 			_pk_top = " (" + _pk_fmt(_pk_win, n) + ")"
@@ -1205,6 +1210,9 @@ func _spawn_extras() -> void:
 	events.setup(self)
 	director = preload("res://scripts/director.gd").new()
 	add_child(director)
+	autobench = preload("res://scripts/autobench.gd").new()
+	autobench.main = self
+	add_child(autobench)
 	director.setup(self)
 	flyover = preload("res://scripts/flyover.gd").new()
 	add_child(flyover)
@@ -2694,7 +2702,7 @@ func _phys_main(dt: float) -> void:
 		dc.brake_in = clampf(combat.dead_t * 0.25, 0.0, 1.0)
 		dc.steer_in = move_toward(dc.steer_in, 0.0, dt)
 		dc.handbrake = false
-	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"]:
+	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"] and not (autobench and autobench.drive_on):
 		var c = player.vehicle
 		var g := 1.0 if hud.gas else 0.0
 		var b := 1.0 if hud.brk else 0.0
@@ -4006,7 +4014,7 @@ func _route_tail(dt: float, est_lbl: String) -> void:
 		hud.map_route = route_path(player.global_position, rtgt) if rtgt != Vector3.INF and interior == "" else PackedVector3Array()
 	hud.clock.text = "%02d:%02d" % [int(tod), int(fmod(tod, 1.0) * 60.0)]
 	autosave_t += dt
-	if autosave_t > 60.0 and shot == "":
+	if autosave_t > 60.0 and shot == "" and not (autobench and autobench.running):
 		autosave_t = 0.0
 		ui.save_game()
 	hud.map_player = player.global_position
@@ -7224,6 +7232,8 @@ func _test_views() -> void:
 			cam_pitch = -0.5
 		if frames % 6 == 0 and frames < 90:
 			print("FALL ", frames, " y=", snappedf(player.global_position.y, 0.1), " rag=", player.body.ragdolled, " down=", snappedf(combat.down_t, 0.1), " hp=", snappedf(hp, 0.1), " pose=", player.body.pose, " wounds=", player.body.wounds)
+	if v == "autobench" and frames == 10:
+		autobench.start()
 	if v == "deathui":
 		if frames == 6:
 			hp = 0.0

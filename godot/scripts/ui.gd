@@ -1041,6 +1041,8 @@ func show_cheats() -> void:
 	_pinfo(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4), 24)
 	# (Lote 48) perfil de CPU na tela: desligado → leve (só o main) → por script (cada .gd) → desligado
 	_pb(box, "Perfil de CPU: %s" % ["DESLIGADO", "LEVE (main)", "POR SCRIPT"][main.prof_mode], func(): main.set_prof((main.prof_mode + 1) % 3); show_cheats(), true, "pin", Color(0.4, 1.0, 0.6))
+	_pb(box, "TESTE AUTOMÁTICO + RELATÓRIO (~4 min)", func(): _close(); get_tree().paused = false; main.autobench.start(), true, "pin", Color(1.0, 0.6, 0.2))
+	_pinfo(box, "O jogo joga sozinho (parado, a pé, dirigindo, noite, chuva, vila, perseguição, explosões, renascer) e mostra um relatório para COPIAR e colar na conversa. Salva antes e recarrega no fim.", Color(0.8, 0.8, 0.85), 17)
 	_pinfo(box, "Mostra no canto esquerdo os ms por quadro de MAIN_phys, MAIN_proc, dos trechos do main e (POR SCRIPT) de cada script. Atualiza a cada 1 s.", Color(0.8, 0.8, 0.85), 17)
 	var dr = main.director
 	if dr:
