@@ -6,6 +6,8 @@
 ## `build(city)` é estático e não usa o sorteio da cidade (o mapa não muda); o nó cuida da escada
 ## rolante (degraus animados e empurrão no jogador), das luzes perto e do assalto à joalheria.
 extends Node
+static var prof_on := false
+static var prof_us := 0
 
 const M := preload("res://scripts/mats.gd")
 const X0 := -60.0
@@ -391,6 +393,8 @@ func setup(m) -> void:
 		l.shadow_enabled = false
 		l.position = lp
 		l.visible = false
+		l.set_meta("want", false)
+		l.add_to_group("lim_light")
 		add_child(l)
 		_lights.append(l)
 	_build_vitrines()
@@ -437,7 +441,16 @@ func reset() -> void:
 	_rob_cd = 0.0
 	_build_vitrines()
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if main == null or _steps == null:
 		return
 	var pp: Vector3 = main.cam.global_position
@@ -446,7 +459,7 @@ func _process(dt: float) -> void:
 		_near = near
 		_steps.visible = near
 		for l in _lights:
-			l.visible = near
+			l.set_meta("want", near)   # o limitador de luzes (daynight) decide quais acendem
 	if near:
 		_t += dt
 		_update_steps()
@@ -464,7 +477,16 @@ func _update_steps() -> void:
 				xf = xf.scaled_local(Vector3.ZERO)
 			mm.set_instance_transform(i * n + k, xf)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	if main == null or _steps == null:
 		return
 	if _rob_cd > 0.0:

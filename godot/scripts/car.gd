@@ -1,4 +1,6 @@
 extends VehicleBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Carro com física real do Godot (suspensão por roda, atrito, transferência de peso).
 ## Modelo gerado por código (carmodel.gd).
 
@@ -1178,12 +1180,30 @@ func forward_speed() -> float:
 var _idle_chk := 0.0
 var _mainn: Node = null
 var hold_far := false       # OTIMIZAÇÃO: trânsito longe e fora da vista fica congelado (sem física) até chegar perto
+var hold_pol := false       # Lote 49: viatura na fila da perseguição (só as 4 mais perto têm física; ver police._phys_cap)
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	_t += dt
 	if not _dq.is_empty():
 		_deform_queue()
 	if _mainn == null:
 		_mainn = get_tree().current_scene
+	if hold_pol:
+		if dead or (_mainn.player != null and _mainn.player.vehicle == self):
+			hold_pol = false
+			freeze = false
+		else:
+			if not freeze:
+				freeze = true
+			return
 	if hold_far:
 		if dead or hp < 100.0 or (_mainn.player != null and _mainn.player.vehicle == self):
 			hold_far = false

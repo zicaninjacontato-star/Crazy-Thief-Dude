@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 ## Corpo humano (provisório até termos um modelo com esqueleto): 10 ossos, cada um uma malha só
 ## (todas as partes do osso fundidas, 1 material com cor por vértice → poucas draw calls).
 ## Animação procedural de andar/correr/sentar e ragdoll físico de verdade (RigidBody3D + juntas).
@@ -666,7 +668,16 @@ func _arr_sk(st: SurfaceTool, arr: Array, xf: Transform3D, bone: String, col: Co
 ## copia a pose dos 11 ossos (Node3D) para o Skeleton3D; no ragdoll, a pose vem dos corpos rígidos
 var _far_chk_t := 0.0
 var _hid_now := false
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(_dt: float) -> void:
+	if not prof_on:
+		_process_body(_dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(_dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(_dt: float) -> void:
 	if _skel == null or not is_instance_valid(_skel):
 		set_process(false)
 		return

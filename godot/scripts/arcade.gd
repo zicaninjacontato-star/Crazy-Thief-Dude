@@ -1,4 +1,6 @@
 extends CharacterBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Veículos "arcade" (sem rodas físicas): barco, avião e helicóptero.
 ## Mesma interface do car.gd (throttle, brake_in, steer_in, seat, body_size, take_damage, explode...),
 ## então entrar/sair, dano, explosão e câmera funcionam igual. 'stick' recebe o joystick (x = lado, y = frente).
@@ -372,7 +374,16 @@ func explode() -> void:
 var _inited := false
 var _fdt := 0.0
 var _fk := 0
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	if not _inited:
 		_inited = true
 		yaw = rotation.y

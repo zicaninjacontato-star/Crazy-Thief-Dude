@@ -472,6 +472,7 @@ func _roof_party(c: Vector2, w: float, d: float, fy: float) -> void:
 	li.light_energy = 0.8
 	li.light_color = Color(1.0, 0.8, 0.6)
 	li.position = Vector3(c.x, fy + 3.5, c.y)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# gente: rodinhas de conversa no deque, churrasqueiro, gente na beira da piscina
 	var grill_man := gp + Vector3(-sd.x * 1.0, 0, -sd.y * 1.0)
@@ -554,6 +555,7 @@ func _penthouse(c: Vector2, w: float, d: float, fy: float) -> void:
 	li.light_energy = 0.6
 	li.light_color = Color(1.0, 0.85, 0.7)
 	li.position = base * Vector3(0, H - 0.4, (sz0 + sz1) * 0.5)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# jacuzzi e espreguiçadeiras no deque, vasos na borda
 	var jz := Vector3(-W * 0.22, 0, sz1 + 3.0)
@@ -632,6 +634,7 @@ func _beach_house(base: Transform3D) -> void:
 	li.light_energy = 0.5
 	li.light_color = Color(1.0, 0.85, 0.7)
 	li.position = base * Vector3(-2.0, H - 0.3, -2.0)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# garagem coberta ao lado (2 vagas em fila)
 	var gx := 6.6
@@ -671,6 +674,7 @@ func _garage_lot(cx: float, cz: float, inner: float) -> void:
 	li.omni_range = 22.0
 	li.light_energy = 0.7
 	li.position = Vector3(cx + 4.0, H - 1.0, (bz + bz1) * 0.5)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# 6 vagas (linhas amarelas), carros de frente para a porta
 	var gar: Array = []
@@ -697,6 +701,7 @@ func _garage_lot(cx: float, cz: float, inner: float) -> void:
 	li2.omni_range = 6.0
 	li2.light_energy = 0.5
 	li2.position = Vector3(ox0 + 4.0, 2.8, bz + 3.0)
+	li2.add_to_group("lim_light")
 	add_child(li2)
 	# bancada de ferramentas no fundo
 	_box(Vector3(3.0, 0.95, 0.8), Vector3(cx + W * 0.5 - 2.0, 0.68, bz1 - 0.7), M.wood(), true)
@@ -829,6 +834,7 @@ func _club(cx: float, cz: float, inner: float) -> void:
 		li.light_energy = 1.4
 		li.light_color = Color.from_hsv(k * 0.5, 0.8, 1.0)
 		li.position = Vector3(dcx + (k * 2 - 1) * 4.0, H - 1.5, dcz)
+		li.add_to_group("lim_light")
 		add_child(li)
 		lights.append(li)
 	var li2 := OmniLight3D.new()
@@ -836,6 +842,7 @@ func _club(cx: float, cz: float, inner: float) -> void:
 	li2.light_energy = 0.7
 	li2.light_color = Color(1.0, 0.7, 0.4)
 	li2.position = Vector3(bx + 1.0, 3.0, z0 + 12.0)
+	li2.add_to_group("lim_light")
 	add_child(li2)
 	club = {"entry": Vector3(cx, 0.3, z0 - 3.4), "in": Vector3(cx, 0.35, z0 + 2.2), "exit": Vector3(cx, 0.35, z0 + 1.0),
 		"floor": Rect2(dcx - 6.0, dcz - 5.0, 12.0, 10.0), "rect": Rect2(x0 + 0.5, z0 + 0.5, W - 1.0, D - 1.0), "lights": lights, "ball": ball,
@@ -980,6 +987,7 @@ func _sports(cx: float, cz: float, inner: float) -> void:
 	li.omni_range = 16.0
 	li.light_energy = 1.3
 	li.position = Vector3((x0 + x1) * 0.5, H - 0.6, (z0 + z1) * 0.5)
+	li.add_to_group("lim_light")
 	add_child(li)
 	var stations: Array = []
 	var dark := M.plain(Color(0.08, 0.08, 0.09), 0.5, 0.4)
@@ -1539,6 +1547,7 @@ func _store(r: Rect2, type: String) -> void:
 	l.omni_range = 12.0
 	l.light_energy = 1.6
 	l.position = Vector3(cx, H - 0.6, (z0 + z1) * 0.5)
+	l.add_to_group("lim_light")
 	add_child(l)
 
 var _store_cars: Array = []
@@ -2109,6 +2118,7 @@ func _police_station(cx: float, cz: float) -> void:
 	li.omni_range = 14.0
 	li.light_energy = 1.0
 	li.position = Vector3(cx, H - 0.5, fz + 5.0)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# pátio (asfalto) entre o prédio e a garagem
 	_box(Vector3(2.0 * h, 0.05, 5.0), Vector3(cx, 0.18, cz), M.asphalt(), false)
@@ -2538,6 +2548,7 @@ func _hospital(cx: float, cz: float) -> void:
 	li.omni_range = 16.0
 	li.light_energy = 0.9
 	li.position = Vector3(cx, H - 0.6, fz + 6.0)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# área de ambulâncias (atrás) e estacionamento
 	_box(Vector3(W + 8.0, 0.05, cz + h - bz), Vector3(cx, 0.18, (bz + cz + h) * 0.5), M.asphalt(), false)
@@ -3005,6 +3016,7 @@ func _safehouse(cx: float, cz: float, inner: float, downtown: float) -> void:
 	li.omni_range = 10.0
 	li.light_energy = 0.9
 	li.position = Vector3((x0 + x1) * 0.5, H - 0.4, (fz + bz) * 0.5)
+	li.add_to_group("lim_light")
 	add_child(li)
 	safehouse = {"spawn": Vector3(x0 + 2.4, 0.3, mz - 1.6), "bed": bed + Vector3(-1.4, 0.1, 0.6), "door": Vector3(cx - 3.0, 0.3, fz - 1.5), "garage": [Vector3(x1 + 3.0, 0.7, fz + 4.5), PI], "door_hinge": Vector3(dx0, 0.15, fz), "rect": [x0, x1, fz, bz, H]}
 

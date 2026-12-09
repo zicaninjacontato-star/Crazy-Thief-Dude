@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Sons sintetizados no próprio jogo (sem arquivos de áudio): motor contínuo, sirene da polícia,
 ## batida, impacto em pedestre, grito, passos e buzina.
 
@@ -130,7 +132,16 @@ func set_siren(on: bool, dist: float) -> void:
 	var k := 1.0 / (1.0 + pow(maxf(0.0, dist) / 14.0, 1.5))
 	sir_target = (k * 0.35 if dist < 280.0 else 0.0) if on else 0.0
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(_dt: float) -> void:
+	if not prof_on:
+		_process_body(_dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(_dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(_dt: float) -> void:
 	_fill_engine()
 	_fill_siren()
 	# sons pesados (vozes, baleia, turbina...) são gerados numa thread de fundo, um de cada vez:

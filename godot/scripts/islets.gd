@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 ## Ilhas pequenas no mar (Lote 23): coqueiros, uma caverna de pedra com baú de tesouro dentro,
 ## um baú afundado no leito ao lado de cada ilha (precisa mergulhar), animais na ilha (javali hostil,
 ## caranguejos e tartarugas amigáveis) e no fundo (moreias e barracudas hostis — só o arpão as atinge).
@@ -275,6 +277,7 @@ func _cave(st: SurfaceTool, cc: Vector3, yaw: float, top: float) -> void:
 	lt.light_color = Color(0.45, 1.0, 0.75)
 	lt.light_energy = 0.9
 	lt.omni_range = 7.0
+	lt.add_to_group("lim_light")
 	add_child(lt)
 	lt.global_position = cc + Vector3(0, 1.2, 0)
 	_chest(cc + b * Vector3(0, 0.0, 2.6), yaw + PI, false, rng.randi_range(900, 2600))
@@ -542,7 +545,16 @@ func _add_animal(kind: String, hostile: bool, hp: float, spd: float, area: Rect2
 func alive_animals() -> Array:
 	return animals.filter(func(a): return is_instance_valid(a) and not a.down)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	if main == null or main.combat == null:
 		return
 	var pl: Node3D = main.player

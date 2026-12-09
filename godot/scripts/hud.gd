@@ -1,4 +1,6 @@
 extends CanvasLayer
+static var prof_on := false
+static var prof_us := 0
 ## HUD e controles de toque (multitoque): joystick à esquerda, botões à direita, arrastar no meio gira a câmera.
 
 signal enter_pressed
@@ -1003,7 +1005,16 @@ func _draw_rating() -> void:
 	root.draw_string(ThemeDB.fallback_font, c + Vector2(-60, r + 26), {"star": "Excelente!", "smile": "Boa corrida", "confused": "Corrida ruim", "angry": "Péssima!"}.get(rating_icon, ""), HORIZONTAL_ALIGNMENT_CENTER, 120, 20, Color(1, 1, 1, a))
 
 var _root_t := 0.0
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(_dt: float) -> void:
+	if not prof_on:
+		_process_body(_dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(_dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(_dt: float) -> void:
 	_apply_alpha()
 	rating_t = maxf(0.0, rating_t - _dt)
 	_mm_t -= _dt

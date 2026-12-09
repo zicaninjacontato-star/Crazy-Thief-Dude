@@ -766,6 +766,7 @@ func _build_elevators() -> void:
 		lamp.omni_range = 3.0
 		lamp.position = Vector3(0, 2.2, 0)
 		lamp.shadow_enabled = false
+		lamp.add_to_group("lim_light")
 		cab.add_child(lamp)
 		var y0: float = s.ground.y
 		var y1: float = rl.y
@@ -824,6 +825,7 @@ func add_elevator(base: Transform3D, y0: float, y1: float, glass := false) -> vo
 	lamp.omni_range = 3.0
 	lamp.position = Vector3(0, 2.2, 0)
 	lamp.shadow_enabled = false
+	lamp.add_to_group("lim_light")
 	cab.add_child(lamp)
 	cab.global_transform = base * Transform3D(Basis(), Vector3(0, y0, 0))
 	var doors := []

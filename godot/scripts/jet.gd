@@ -1,4 +1,6 @@
 extends CharacterBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Caça do exército (5 estrelas): passa rasante sobre o jogador e dispara pares de mísseis.
 ## Dá para derrubar (bazuca ou muito tiro).
 
@@ -81,7 +83,16 @@ func take_damage(d: float) -> void:
 		_fall_v = _dir * 55.0
 		FX.smoke_emitter(self, Vector3.ZERO)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	_sound_tick(dt)
 	_missile_tick(dt)
 	if main == null:

@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Trânsito com regras: grade de cruzamentos, mão dupla (faixa a 2,6 m do eixo), semáforos sincronizados
 ## (eixo N-S / L-O), linha de parada antes da faixa de pedestres, distância do carro da frente, freia para
 ## pedestres e para o jogador, curvas nos cruzamentos, recuo quando trava, motoristas visíveis.
@@ -453,7 +455,16 @@ func _near(g: Dictionary, pos: Vector3) -> Array:
 				out.append_array(a)
 	return out
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	clock += dt
 	# (Lote 36) grade refeita a cada 2 passos (os motoristas decidem a cada 2 passos ou mais)
 	if _tick % 2 == 0 or _g_cars.is_empty():

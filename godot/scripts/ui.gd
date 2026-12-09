@@ -1531,6 +1531,11 @@ func _load_settings() -> void:
 				settings[k] = d[k]
 	settings.quality = int(settings.quality)
 	settings.volume = int(settings.volume)
+	# Lote 49: vsync volta a DESLIGADO uma vez para quem já tinha configuração salva
+	# (com vsync o celular trava em 60/30/20/15 FPS). Depois a escolha do jogador vale.
+	if not settings.has("vsync49"):
+		settings.vsync = false
+		settings.vsync49 = true
 
 func apply_now() -> void:
 	_apply()

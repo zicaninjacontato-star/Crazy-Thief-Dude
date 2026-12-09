@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 ## Áreas fora da grade da cidade: praia + mar + píer (leste), aeroporto com heliponto (oeste),
 ## delegacia, interiores das lojas (salas afastadas do mapa, entradas por teleporte) e marcadores.
 
@@ -43,7 +45,16 @@ func build(m: Node3D) -> void:
 var wave_k := 0.0
 var _wo := Vector2.ZERO
 var _wq := -1.0
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	_wt += dt
 	if water:
 		var wm: StandardMaterial3D = water.material_override
@@ -404,6 +415,7 @@ func _interior(type: String, o: Vector3) -> void:
 	light.light_energy = 2.2
 	light.light_color = Color(1.0, 0.96, 0.9)
 	light.position = o + Vector3(0, H - 0.6, 0)
+	light.add_to_group("lim_light")
 	add_child(light)
 	# balcão + atendente
 	var counter := o + Vector3(0, 0, D * 0.5 - 3.2)

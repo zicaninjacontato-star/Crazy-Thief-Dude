@@ -528,12 +528,63 @@ func _spawn_heli(pp: Vector3) -> void:
 	main.seat_npc(h)          # piloto visível na cabine
 	heli = h
 
+## Lote 49: no máximo PHYS_MAX viaturas com física completa (VehicleBody3D acordado) na perseguição.
+## As outras, se estiverem longe (>PHYS_FAR m) e fora da vista, ficam congeladas na "fila" (sem física
+## nem IA). Quando uma entra entre as PHYS_MAX mais perto ela acorda; se a fila a deixou muito longe
+## (>170 m), reaparece numa rua fora da vista a ~90 m (como um reforço chegando). Viatura que o jogador
+## vê nunca congela. Recalculado 2×/s.
+const PHYS_MAX := 4
+const PHYS_FAR := 110.0
+var _cap_t := 0.0
+func _phys_cap(dt: float, pp: Vector3) -> void:
+	_cap_t -= dt
+	if _cap_t > 0.0:
+		return
+	_cap_t = 0.5
+	var land: Array = []
+	for u in units:
+		var c = u.car
+		if u.out or u.kind == "boat" or not is_instance_valid(c) or c.dead or c == main.player.vehicle or not (c is VehicleBody3D):
+			if is_instance_valid(c) and c.get("hold_pol") == true:
+				c.hold_pol = false
+				c.freeze = false
+			u.hold = false
+			continue
+		land.append([c.global_position.distance_squared_to(pp), u])
+	land.sort_custom(func(a, b): return a[0] < b[0])
+	for i in land.size():
+		var u: Dictionary = land[i][1]
+		var c = u.car
+		var d: float = sqrt(land[i][0])
+		var want: bool = i >= PHYS_MAX and d > PHYS_FAR and hidden_from_player(c.global_position)
+		if want and not u.get("hold", false):
+			u.hold = true
+			c.hold_pol = true
+			c.throttle = 0.0
+		elif not want and u.get("hold", false):
+			u.hold = false
+			c.hold_pol = false
+			c.freeze = false
+			u.pg_t = 0.0
+			u.stk = 0.0
+			if d > 170.0:
+				var sp: Array = _spawn_point(pp, 90.0)
+				if not sp.is_empty():
+					c.global_position = sp[0]
+					c.rotation = Vector3(0, sp[1], 0)
+					c.linear_velocity = Vector3.ZERO
+					c.angular_velocity = Vector3.ZERO
+					u.nav = {}
+
 func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 	var pv: Vector3 = main.player.vehicle.linear_velocity if main.player.vehicle else main.player.velocity
+	_phys_cap(dt, pp)
 	for u in units:
 		var c = u.car
 		if c == main.player.vehicle:
 			continue
+		if u.get("hold", false):
+			continue          # na fila (congelada, longe e fora da vista)
 		# moto da polícia: batida forte, tiro ou moto tombada → o policial voa (ragdoll)
 		if u.kind == "moto" and not u.out and not u.get("fell", false) and is_instance_valid(c):
 			var hit_hard: bool = c.get_meta("last_crash", 0.0) > 7.0

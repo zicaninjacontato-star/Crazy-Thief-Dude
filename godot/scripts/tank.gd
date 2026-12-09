@@ -1,4 +1,6 @@
 extends CharacterBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Tanque do exército (5 estrelas): segue as ruas até o jogador, gira a torre e dispara obuses
 ## que explodem no impacto. Aguenta muito (só cai com bazuca/granadas ou muito tiro de fuzil).
 
@@ -86,7 +88,16 @@ var _last_p := Vector3.ZERO
 var _stuck := 0
 var _rev_t := 0.0
 var _rev_side := 1.0
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	_shell_tick(dt)
 	if dead or main == null:
 		return

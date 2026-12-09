@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 const M := preload("res://scripts/mats.gd")
 ## Pedestre: caminha pela calçada em volta da quadra e às vezes atravessa na faixa (só quando o
 ## semáforo fecha para os carros daquela rua). Colisão estilo "Euphoria": encostar andando empurra
@@ -742,7 +744,16 @@ func _mode_tick(dt: float) -> void:
 var _acc := 0.0
 var _far_t := 0.0
 var _is_far := false
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	_far_t -= dt
 	if _far_t <= 0.0:
 		_far_t = 0.4 + _rng.randf() * 0.2

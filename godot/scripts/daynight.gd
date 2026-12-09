@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Ciclo de dia e noite: sol/lua, cores do céu e da neblina, luz ambiente, janelas acesas,
 ## postes que acendem (pool de luzes reais perto do jogador) e faróis dos carros próximos.
 ## 1 dia do jogo = DAY_LEN segundos reais.
@@ -48,7 +50,16 @@ func setup(m: Node3D) -> void:
 		_warm = -1
 	apply(0.0, true)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if _warm >= 0:
 		_warmup()
 		return
@@ -176,24 +187,65 @@ func headlights_on(c) -> bool:
 	if hm == 2: return false
 	return night > 0.25
 
-## liga as luzes reais só nos postes e carros mais próximos do jogador
+## liga as luzes reais só nos postes e carros mais próximos da CÂMERA (Lote 49: no celular cada
+## luz pontual/spot ligada custa caro na GPU à noite). Postes e luzes fixas de interiores (grupo
+## "lim_light": lojas, hospital, delegacia, boate, shopping, elevadores...) dividem o mesmo orçamento
+## de OMNI_MAX luzes; os faróis têm SPOT_MAX (o do jogador primeiro). Quem tem a meta "want" = false
+## (ex.: boate/shopping longe) nunca acende. Ordem = distância/alcance (a luz do cômodo onde a câmera
+## está ganha do poste lá fora).
+const OMNI_MAX := [2, 3, 3]
+const SPOT_MAX := [1, 2, 2]
+var _fixed: Array = []
+var _fixed_t := 0.0
 func _assign() -> void:
 	var lit := night > 0.25
-	var q: int = main.quality if "quality" in main else 1
-	var n_lamp: int = [3, 6, 8][q]
-	var n_car: int = [1, 3, 4][q]
+	var q: int = clampi(main.quality if "quality" in main else 1, 0, 2)
+	var n_lamp: int = OMNI_MAX[q]
+	var n_car: int = SPOT_MAX[q]
 	var pp: Vector3 = main.player.global_position
-	var lamps: Array = main.city._lamps.duplicate()
-	lamps.sort_custom(func(a, b): return a.distance_squared_to(pp) < b.distance_squared_to(pp))
-	for i in lamp_lights.size():
-		var l: OmniLight3D = lamp_lights[i]
-		l.visible = lit and i < n_lamp and i < lamps.size()
-		if l.visible:
-			l.global_position = lamps[i] + Vector3(0, 6.6, 0)
+	var cp: Vector3 = main.cam.global_position if main.get("cam") != null else pp
+	_fixed_t -= 0.4
+	if _fixed_t <= 0.0:
+		_fixed_t = 3.0
+		_fixed = get_tree().get_nodes_in_group("lim_light")
+	# candidatos: [pontuação, tipo (0 poste, 1 fixa), posição ou nó]
+	var cand: Array = []
+	if lit:
+		for p in main.city._lamps:
+			var d: float = p.distance_to(cp)
+			if d < 60.0:
+				cand.append([d / 16.0, 0, p])
+	for l in _fixed:
+		if not is_instance_valid(l) or not l.is_inside_tree():
+			continue
+		if not l.get_meta("want", true):
+			continue
+		var r: float = maxf(l.omni_range if l is OmniLight3D else l.spot_range, 2.0)
+		var d2: float = l.global_position.distance_to(cp)
+		if d2 < r + 25.0:
+			cand.append([d2 / r, 1, l])
+	cand.sort_custom(func(a, b): return a[0] < b[0])
+	var on_fixed := {}
+	var li := 0
+	for k in mini(n_lamp, cand.size()):
+		var c = cand[k]
+		if c[1] == 1:
+			on_fixed[c[2]] = true
+		elif li < lamp_lights.size():
+			lamp_lights[li].global_position = c[2] + Vector3(0, 6.6, 0)
+			lamp_lights[li].visible = true
+			li += 1
+	for i in range(li, lamp_lights.size()):
+		lamp_lights[i].visible = false
+	for l in _fixed:
+		if is_instance_valid(l):
+			var v: bool = on_fixed.has(l)
+			if l.visible != v:
+				l.visible = v
 	# só carro com alguém dirigindo acende o farol (estacionado/abandonado fica apagado)
-	var cars: Array = main.cars.filter(func(c): return is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(pp) < 70.0 \
+	var cars: Array = main.cars.filter(func(c): return is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(cp) < 70.0 \
 		and (c == main.player.vehicle or c.has_meta("drv_node") or c.get("npc_drv") != null or c.get("ai_target") != null))
-	cars.sort_custom(func(a, b): return a.global_position.distance_squared_to(pp) < b.global_position.distance_squared_to(pp))
+	cars.sort_custom(func(a, b): return a.global_position.distance_squared_to(cp) < b.global_position.distance_squared_to(cp))
 	if main.player.vehicle and main.player.vehicle in cars:
 		cars.erase(main.player.vehicle)
 		cars.push_front(main.player.vehicle)

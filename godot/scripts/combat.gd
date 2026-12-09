@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Combate do jogador:
 ## - armas (soco em combo, pistola, submetralhadora, espingarda, fuzil, sniper, bazuca, granada);
 ## - tiro "do quadril" com mira automática, ou MIRA manual (raio pela câmera, retícula no centro);
@@ -228,7 +230,16 @@ func label() -> String:
 		return "%s  %d/%d%s" % [d.name, c, maxi(0, ammo.get(weapon, 0) - c), "  ⟳" if reload_t > 0.0 else ""]
 	return "%s  %d" % [d.name, ammo.get(weapon, 0)]
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if main.god and not force_dead:
 		main.hp = 100.0
 	if reload_t > 0.0:
@@ -1308,10 +1319,9 @@ func request_respawn() -> void:
 	await main.get_tree().process_frame
 	var vl = main.city.village
 	if vl.has("clinic") and preload("res://scripts/village.gd").in_village(main.player.global_position):
-		_respawn(vl.clinic.pos, "Você acordou no Posto de Saúde da Vila (-$100)")
+		await _respawn(vl.clinic.pos, "Você acordou no Posto de Saúde da Vila (-$100)")
 	else:
-		_respawn(main.city.hospital_pos, "Você acordou no hospital (-$100)")
-	await main.get_tree().process_frame
+		await _respawn(main.city.hospital_pos, "Você acordou no hospital (-$100)")
 	main.ui.loading(false)
 	_respawning = false
 
@@ -1363,8 +1373,7 @@ func busted() -> void:
 		main.ui.loading(true, "Levando para a delegacia...")
 		await main.get_tree().process_frame
 		await main.get_tree().process_frame
-		_busted_end()
-		await main.get_tree().process_frame
+		await _busted_end()
 		main.ui.loading(false))
 
 func _busted_end() -> void:
@@ -1374,7 +1383,7 @@ func _busted_end() -> void:
 	ammo = {}
 	weapon = "fist"
 	main.money += 100 - lost      # _respawn tira mais 100
-	_respawn(main.city.station.cell, "PRESO! Você está na cela da delegacia (perdeu as armas e $%d). Saia pela porta da frente." % lost)
+	await _respawn(main.city.station.cell, "PRESO! Você está na cela da delegacia (perdeu as armas e $%d). Saia pela porta da frente." % lost)
 	main.hud.wasted = ""
 
 ## mordida do tubarão etc.: morre mesmo com vida infinita
@@ -1517,7 +1526,7 @@ func _respawn(pos: Vector3, text: String) -> void:
 	main.tod = rng.randf_range(0.0, 24.0)
 	if main.estate:
 		main.estate.sync_time()
-	main.reset_world()
+	await main.reset_world_staged()
 	main._msg(text)
 
 # ---------------------------------------------------------------- arma apontada: reações, assalto e refém

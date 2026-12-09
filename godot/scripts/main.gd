@@ -882,6 +882,63 @@ func _place_owned(kind: String, col: Color, i: int) -> void:
 ## aparecem na tela, quanto o aparelho gasta por quadro: CPU (scripts + física + montar o desenho)
 ## e GPU (desenhar). Com vsync de 60 Hz o celular só mostra 60/30/20/15 FPS — "20 cravado" quer dizer
 ## que o quadro leva entre 33 e 50 ms; "pode ~N" é quantos FPS daria sem essa trava.
+## Lote 49: top 3 de CPU no contador. Cada script pesado mede o próprio _process/_physics_process
+## (static prof_on/prof_us no script, só com o contador ligado); o main mede a si mesmo (main_phys,
+## main_proc), a polícia e as gangues (que ele chama) e o renascer (reset). "render" = montar o desenho
+## na CPU. Média por quadro na janela de 0,5 s; quadro >90 ms guarda os 3 maiores daquele quadro (PICO)
+## por 5 s.
+const PROF_SCRIPTS := {"carros": preload("res://scripts/car.gd"), "transito": preload("res://scripts/traffic.gd"),
+	"policiais": preload("res://scripts/cop.gd"), "pedestres": preload("res://scripts/ped.gd"),
+	"bonecos": preload("res://scripts/humanoid.gd"), "aero/barco": preload("res://scripts/arcade.gd"),
+	"caes": preload("res://scripts/dogs.gd"), "jogador": preload("res://scripts/player.gd"),
+	"ragdoll": preload("res://scripts/ragmuscle.gd"), "hud": preload("res://scripts/hud.gd"),
+	"combate": preload("res://scripts/combat.gd"), "clima": preload("res://scripts/weather.gd"),
+	"audio": preload("res://scripts/audio.gd"), "luzes": preload("res://scripts/daynight.gd"),
+	"mar": preload("res://scripts/sea.gd"), "vozes": preload("res://scripts/voices.gd"),
+	"musica": preload("res://scripts/music.gd"), "tanque": preload("res://scripts/tank.gd"),
+	"caca": preload("res://scripts/jet.gd"), "shopping": preload("res://scripts/mall.gd"),
+	"praia": preload("res://scripts/world2.gd"), "ilhotas": preload("res://scripts/islets.gd")}
+var _pk := {}            # tempos medidos pelo próprio main neste quadro (us)
+var _pk_on := false
+var _pk_win := {}        # soma da janela (us)
+var _pk_top := ""
+var _pk_spike := ""
+var _pk_spike_until := 0
+var _pk_in := false
+func _pk_add(k: String, us: int) -> void:
+	if _pk_on:
+		_pk[k] = _pk.get(k, 0) + us
+func _pk_set_on(on: bool) -> void:
+	if on == _pk_on:
+		return
+	_pk_on = on
+	for k in PROF_SCRIPTS:
+		PROF_SCRIPTS[k].prof_on = on
+		PROF_SCRIPTS[k].prof_us = 0
+	_pk.clear()
+	_pk_win.clear()
+## junta os tempos do quadro que acabou (d = duração dele em us)
+func _pk_fold(d: int, render_us: int) -> void:
+	var fr := _pk.duplicate()
+	_pk.clear()
+	for k in PROF_SCRIPTS:
+		var sc = PROF_SCRIPTS[k]
+		if sc.prof_us > 0:
+			fr[k] = fr.get(k, 0) + sc.prof_us
+			sc.prof_us = 0
+	fr["render"] = render_us
+	for k in fr:
+		_pk_win[k] = _pk_win.get(k, 0) + fr[k]
+	if d > 90000:
+		_pk_spike = "PICO %d ms: %s" % [d / 1000, _pk_fmt(fr, 1.0)]
+		_pk_spike_until = Time.get_ticks_msec() + 5000
+static func _pk_fmt(t: Dictionary, n: float) -> String:
+	var ks: Array = t.keys()
+	ks.sort_custom(func(a, b): return t[a] > t[b])
+	var out: Array = []
+	for i in mini(3, ks.size()):
+		out.append("%s %.1f" % [ks[i], t[ks[i]] / 1000.0 / n])
+	return " · ".join(out)
 var fps_text := ""
 var _fps_last_us := 0
 var _fps_us := 0
@@ -905,7 +962,10 @@ func _fps_tick() -> void:
 	_fps_frames += 1
 	_fps_worst = maxi(_fps_worst, d)
 	var cpu: float = (Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
-	cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+	var rcpu: float = RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+	cpu += rcpu
+	if _pk_on:
+		_pk_fold(d, int(rcpu * 1000.0))
 	_fps_cpu += cpu
 	_fps_gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
 	if _fps_us >= 500000:
@@ -917,8 +977,15 @@ func _fps_tick() -> void:
 		var need := maxf(c, g)
 		var pode := 1000.0 / maxf(need, 1.0)
 		var vs := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
-		fps_text = "%d FPS · %.0f ms (pior %.0f) · CPU %.1f · GPU %.1f · pode ~%d%s · b%s" % [
-			roundi(fps_show), fm, _fps_worst / 1000.0, c, g, mini(roundi(pode), 999), " · vsync" if vs else "", build_id]
+		_pk_set_on(hud != null and hud.info.visible)
+		_pk_top = ""
+		if _pk_on and not _pk_win.is_empty():
+			_pk_top = " (" + _pk_fmt(_pk_win, n) + ")"
+		_pk_win.clear()
+		fps_text = "%d FPS · %.0f ms (pior %.0f) · CPU %.1f%s · GPU %.1f · pode ~%d%s · b%s" % [
+			roundi(fps_show), fm, _fps_worst / 1000.0, c, _pk_top, g, mini(roundi(pode), 999), " · vsync" if vs else "", build_id]
+		if _pk_on and _pk_spike != "" and Time.get_ticks_msec() < _pk_spike_until:
+			fps_text += "\n" + _pk_spike
 		_fps_us = 0
 		_fps_frames = 0
 		_fps_worst = 0
@@ -2553,6 +2620,15 @@ func _physics_process(dt: float) -> void:
 			_tp_in = false
 			return
 	var _tpp0 := Time.get_ticks_usec()
+	_phys_main(dt)
+	if _pk_on:
+		var tot := Time.get_ticks_usec() - _tpp0 - _pk_pg
+		_pk_add("main_phys", maxi(tot, 0))
+	_pk_pg = 0
+
+var _pk_pg := 0          # polícia + gangues deste passo (descontado do main_phys)
+func _phys_main(dt: float) -> void:
+	var _tpp0 := Time.get_ticks_usec()
 	var k := Vector2(Input.get_axis("move_l", "move_r"), Input.get_axis("move_b", "move_f"))
 	var stick: Vector2 = hud.joy
 	if phone and phone.is_open():
@@ -2626,6 +2702,10 @@ func _physics_process(dt: float) -> void:
 	var _t6 := Time.get_ticks_usec()
 	_water_tick(dt)
 	var _t7 := Time.get_ticks_usec()
+	if _pk_on:
+		_pk_add("policia", _t4 - _t3)
+		_pk_add("gangues", _t5 - _t4)
+		_pk_pg += (_t4 - _t3) + (_t5 - _t4)
 	if _spk_on and _t7 - _tpp0 > 25000:
 		print("SPKP ", frames, " ", [["crimes+door", _t1 - _t0], ["props", _t2 - _t1], ["car_vs_player", _t3 - _t2], ["police", _t4 - _t3], ["gangs", _t5 - _t4], ["zones+missions", _t6 - _t5], ["water", _t7 - _t6], ["pre", _t0 - _tpp0]])
 	if _tp_in:
@@ -3523,6 +3603,13 @@ func _process(dt: float) -> void:
 			_tp_acc["MAIN_proc"] = e1
 			_tp_in = false
 			return
+	if _pk_on and not _pk_in:
+		_pk_in = true
+		var tq := Time.get_ticks_usec()
+		_process(dt)
+		_pk_add("main_proc", Time.get_ticks_usec() - tq)
+		_pk_in = false
+		return
 	# trava de segurança: câmera de cena só existe com a oficina ou o tubarão gigante ativos
 	if cine_cam and tune.is_empty() and (sea == null or sea.squid_t < 0.0) and _horror_t < 0.0 and not (places and places.riding) and not (director and director.active):
 		cine_cam = false
@@ -7105,6 +7192,13 @@ func _test_views() -> void:
 			print("DTH ", frames, " ms=", Time.get_ticks_msec() - combat._dead_ms, " dead=", combat.dead, " ts=", snappedf(Engine.time_scale, 0.01), " btn=", ui._resp != null, " load=", ui._load != null)
 		if frames == 40 and ui._resp:
 			ui._resp.pressed.emit()
+		# Lote 49: tempo de cada quadro depois de renascer (com a tela de carregamento ou não)
+		if frames >= 38 and frames < 260:
+			var nowu := Time.get_ticks_usec()
+			var dq: int = nowu - int(get_meta("dfr", nowu))
+			set_meta("dfr", nowu)
+			if dq > 30000:
+				print("DFR ", frames, " ms=", dq / 1000, " load=", ui._load != null, " cars=", cars.size(), " peds=", peds.size(), " nodes=", get_tree().get_node_count())
 	if v == "safedoor":
 		var hg: Vector3 = city.safehouse.door_hinge
 		var outd := -signf(city.safehouse.spawn.z - hg.z)
@@ -8455,6 +8549,7 @@ func _spawn_population(first := true) -> void:
 		var pc = _spawn_car(pos, yaw, palette[k % palette.size()])
 		pc.parked = true
 	_lprof("  pop: carros parados")
+	await _pop_step()
 	# pedestres
 	# muito baixo: os poucos pedestres nascem perto do jogador
 	var near_loops: Array = []
@@ -8482,8 +8577,10 @@ func _spawn_population(first := true) -> void:
 	for p in peds:
 		p.died.connect(_on_ped_died)
 	_lprof("  pop: pedestres")
-	_spawn_places()
+	await _pop_step()
+	await _spawn_places()
 	_lprof("  pop: lugares (hospital, festas, racha)")
+	await _pop_step()
 	if dogs == null:
 		dogs = preload("res://scripts/dogs.gd").new()
 		add_child(dogs)
@@ -8491,8 +8588,10 @@ func _spawn_population(first := true) -> void:
 	if dogs:
 		dogs.spawn(peds, city.walk_loops, 6, 7, 0 if first else randi())
 	_lprof("  pop: cachorros")
+	await _pop_step()
 	_spawn_vehicles2()
 	_lprof("  pop: veiculos/transito")
+	await _pop_step()
 	_spawn_bridge_traffic()
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
@@ -8754,6 +8853,7 @@ func _spawn_places() -> void:
 			v.parked = true
 			v.set_meta("amb", true)
 			v._light_bar()          # giroflex + sirene (o jogador liga ao dirigir)
+	await _pop_step()
 	# trabalhadores: operários/segurança na obra, seguranças na porta das lojas (sorteio próprio: o mapa não muda)
 	var wr := RandomNumberGenerator.new()
 	wr.seed = 913
@@ -8761,6 +8861,7 @@ func _spawn_places() -> void:
 		var g := _static_ped(ws[0], ws[1], [Color.WHITE, Color.WHITE, skin[wr.randi() % 3], hair[wr.randi() % 3]], ws[2])
 		g.set_meta("work", ws[2])
 	# (seguranças na porta das lojas removidos a pedido do usuário; só a boate tem segurança)
+	await _pop_step()
 	# racha: carros modificados e rodinhas de conversa
 	var rl: Dictionary = city.race_lot
 	if not rl.is_empty():
@@ -8775,6 +8876,7 @@ func _spawn_places() -> void:
 			_static_ped(rl.people[k][0], rl.people[k][1], [shirts[k % shirts.size()], Color(0.15, 0.17, 0.25), skin[k % 3], hair[k % 3]])
 		_static_ped(rl.giver + Vector3(0, 0, 1.6), PI, [Color(0.05, 0.05, 0.05), Color(0.05, 0.05, 0.05), skin[0], hair[0]])
 	_spawn_roof_party()
+	await _pop_step()
 	# Shopping (Lote 46): carros no estacionamento e clientes parados (vitrines, mesas, 1º andar)
 	var ml: Dictionary = city.mall
 	if not ml.is_empty():
@@ -8788,6 +8890,7 @@ func _spawn_places() -> void:
 			var pr: Array = ml.people[k]
 			var sq := _static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [mshirts[k % mshirts.size()], Color(0.15, 0.15, 0.2), skin[k % 3], hair[k % 3]])
 			sq.set_meta("shopper", Rect2(-57.0, -270.5, 22.0, 12.0))     # Lote 47: reage a briga/tiro
+	await _pop_step()
 	# viela das gangues: 2 gangsters passando serviço
 	for g in city.gang_hq.keys():
 		var hq: Dictionary = city.gang_hq[g]
@@ -9005,9 +9108,27 @@ func race_reset_world(pos: Vector3) -> void:
 	if player.vehicle != null:
 		eject_player(Vector3.ZERO)
 	combat.reset_player_state(pos + Vector3(0, 0.3, 3.0))
-	reset_world()
-	await get_tree().process_frame
+	await reset_world_staged()
 	ui.loading(false)
+
+## Lote 49: renascer/preso/fim do racha sem travar. O mundo é refeito em ETAPAS, um pedaço por quadro
+## (limpeza → carros parados → pedestres → lugares → cachorros → trânsito → pontes/aeroporto/base),
+## sempre atrás da tela de carregamento, e a tela só sai depois de alguns quadros de "aquecimento"
+## (o 1º desenho dos carros/pessoas novos, as malhas do LOD médio e a física assentando acontecem
+## ainda com a tela). Antes tudo acontecia num quadro só e o 1º quadro depois da tela pagava o resto.
+var _pop_async := false
+func _pop_step() -> void:
+	if _pop_async:
+		await get_tree().process_frame
+func reset_world_staged() -> void:
+	_pop_async = true
+	await reset_world()
+	_pop_async = false
+	var t0 := Time.get_ticks_msec()
+	for i in 30:
+		await get_tree().process_frame
+		if i >= 6 and Time.get_ticks_msec() - t0 > 450:
+			break
 
 func reset_world() -> void:
 	_lt = Time.get_ticks_msec()
@@ -9072,7 +9193,8 @@ func reset_world() -> void:
 	cop_kills = 0
 	breath = 100.0
 	_lprof("reset: limpeza")
-	_spawn_population(false)
+	await _pop_step()
+	await _spawn_population(false)
 	_lprof("reset: populacao")
 	if airport and airport.main:
 		airport.reset()          # cerca de pé, portão fechado, seguranças novos
@@ -9139,6 +9261,7 @@ func _sleep_tick(dt: float) -> void:
 		return
 	_sleep_t = 0.4
 	var cp: Vector3 = cam.global_position if cam else player.global_position
+	var woke := 0
 	for q in peds:
 		if not is_instance_valid(q):
 			continue
@@ -9150,6 +9273,11 @@ func _sleep_tick(dt: float) -> void:
 			q.process_mode = Node.PROCESS_MODE_DISABLED
 			q.visible = q.mode in ["clerk", "party"] and d2 < SLEEP_D * SLEEP_D     # parado e meio perto: continua à vista
 		elif asleep and (d2 < (lim - 12.0) * (lim - 12.0) or not calm):
+			# Lote 49: chegando numa área cheia (entrar na cidade) acordavam dezenas no mesmo quadro;
+			# agora no máximo 6 por checagem (0,4 s), menos quem foi assustado ou está perto (<45 m)
+			if woke >= 6 and calm and d2 > 45.0 * 45.0:
+				continue
+			woke += 1
 			q.process_mode = Node.PROCESS_MODE_INHERIT
 			q.visible = true
 

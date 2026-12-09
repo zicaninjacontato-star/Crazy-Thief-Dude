@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 ## Clima (item 1, etapa 1e): limpo, nublado, chuva, tempestade e neblina da manhã.
 ## - Os parâmetros (`cloud`, `rain`, `fog_add`, `wave`, `storm`) andam devagar até o alvo do estado atual.
 ## - `daynight.apply` lê `cloud` (céu acinzentado, sol fraco) e `fog_add`; a rua molha (`wet`) com a chuva
@@ -138,7 +140,16 @@ func _pick_next() -> void:
 		state = "storm"
 	_t_left = _rng.randf_range(240.0, 600.0) * (0.6 if state in ["rain", "storm"] else 1.0)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if main == null or get_tree().paused:
 		return
 	if mode == 0 and OS.get_environment("WEATHER") == "":

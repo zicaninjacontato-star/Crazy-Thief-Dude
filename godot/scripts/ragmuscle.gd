@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Ragdoll "ativo" (inspirado no Euphoria): em vez de juntas soltas, cada parte tem "músculos"
 ## (torque de mola amortecida) que tentam manter o ângulo em relação ao pai como estava na pose do
 ## momento do impacto. A força cai com o tempo: quem só foi derrubado tenta se proteger e continua
@@ -16,7 +18,16 @@ var screamed := false   # Lote 45: grito ao cair de altura (só quem está vivo)
 
 const W0 := 11.0         # frequência natural da "mola" (rad/s)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	t += dt
 	var any := false
 	for n in parts:

@@ -1,4 +1,6 @@
 extends CharacterBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Jogador a pé: movimento relativo à câmera com aceleração progressiva, pulo e gravidade.
 
 const Humanoid := preload("res://scripts/humanoid.gd")
@@ -89,7 +91,16 @@ func jump() -> void:
 			return
 		velocity.y = jump_v
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	if vehicle != null or body.ragdolled:
 		return
 	if pk_t >= 0.0:

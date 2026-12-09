@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Item 2a — rádio nos carros e música dinâmica. Tudo sintetizado no próprio jogo (sem arquivos):
 ## - `render(spec)` monta uma faixa em loop (bateria, baixo, acordes, melodia) por estilo e semente;
 ##   roda numa thread de fundo (WorkerThreadPool), uma faixa de cada vez, depois do carregamento.
@@ -79,7 +81,16 @@ func _player() -> AudioStreamPlayer:
 	add_child(p)
 	return p
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if main == null:
 		return
 	_panel_tick(dt)
