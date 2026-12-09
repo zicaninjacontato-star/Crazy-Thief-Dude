@@ -3015,6 +3015,106 @@ func _gang_hq(cx: float, cz: float, inner: float, g: String, yaw: float) -> void
 		"alley_yaw": yaw,
 	}
 
+## Lote 54: esconderijo compacto (cabe num quarteirão da Vila do Farol). Mesmo contrato de `_gang_hq`
+## (cofre, drogas, armas, postos dentro/pátio/telhado, bilhetes, carros, "viela" = esquina do portão).
+## Sem sorteio: não muda o mapa. Frente (portão) virada para local +z.
+func _gang_den(cx: float, cz: float, g: String, yaw: float, spots: Array) -> void:
+	var base := Transform3D(Basis(Vector3.UP, yaw), Vector3(cx, 0.15, cz))
+	var h := 14.0
+	var gcol: Color = Color(0.15, 0.75, 0.3) if g == "g" else Color(0.95, 0.35, 0.7)
+	var wallm := M.plaster(Color(0.62, 0.6, 0.55))
+	var dark := M.brick()
+	var stripe := M.plain(gcol.darkened(0.15), 0.8)
+	var steel := M.plain(Color(0.3, 0.31, 0.33), 0.45, 0.7)
+	var zinc := M.zinc(Color(0.55, 0.56, 0.58))
+	_lb(base, Vector3(h * 2.0, 0.06, h * 2.0), Vector3(0, 0.03, 0), M.plain(Color(0.4, 0.37, 0.32), 0.95), false)
+	# muro de tijolo de 2,8 m com portão de 6 m na frente, faixa na cor da gangue
+	var WH := 2.8
+	_lb(base, Vector3(h * 2.0, WH, 0.3), Vector3(0, WH * 0.5, -h), wallm, true)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(0.3, WH, h * 2.0), Vector3(sx * h, WH * 0.5, 0), wallm, true)
+		_lb(base, Vector3(h - 3.0, WH, 0.3), Vector3(sx * (h + 3.0) * 0.5, WH * 0.5, h), wallm, true)
+		_lb(base, Vector3(0.6, WH + 0.5, 0.6), Vector3(sx * 3.2, (WH + 0.5) * 0.5, h), dark, true)
+	for side in [[Vector3(h * 2.0, 0.35, 0.34), Vector3(0, 1.5, -h)], [Vector3(0.34, 0.35, h * 2.0), Vector3(-h, 1.5, 0)], [Vector3(0.34, 0.35, h * 2.0), Vector3(h, 1.5, 0)]]:
+		_lb(base, side[0], side[1], stripe, false)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(h - 3.0, 0.35, 0.34), Vector3(sx * (h + 3.0) * 0.5, 1.5, h), stripe, false)
+	# grafite na frente do muro (na rua)
+	_lb(base, Vector3(4.0, 1.4, 0.05), Vector3(-8.5, 1.3, h + 0.17), M.emissive(gcol, 0.45), false)
+	_lb(base, Vector3(3.0, 1.0, 0.05), Vector3(8.0, 1.5, h + 0.17), M.emissive(gcol.lightened(0.3), 0.35), false)
+	# barracão de tijolo (bunker): sala da frente (drogas) e sala do cofre no fundo
+	var bw := 11.0
+	var bd := 8.0
+	var bz := -9.0
+	var H := 3.2
+	var t := 0.3
+	var fz := bz + bd * 0.5
+	var kz := bz - bd * 0.5
+	var dx := -2.5
+	_lb(base, Vector3(bw, H, t), Vector3(0, H * 0.5, kz), dark, true)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(t, H, bd), Vector3(sx * bw * 0.5, H * 0.5, bz), dark, true)
+	_lb(base, Vector3(dx - 0.9 + bw * 0.5, H, t), Vector3((-bw * 0.5 + dx - 0.9) * 0.5, H * 0.5, fz), dark, true)
+	_lb(base, Vector3(bw * 0.5 - dx - 0.9, H, t), Vector3((bw * 0.5 + dx + 0.9) * 0.5, H * 0.5, fz), dark, true)
+	_lb(base, Vector3(1.8, H - 2.3, t), Vector3(dx, H - (H - 2.3) * 0.5, fz), dark, true)
+	_lb(base, Vector3(bw + 0.8, 0.12, bd + 0.8), Vector3(0, H + 0.06, bz), zinc, true)
+	_lb(base, Vector3(bw - 0.2, 0.05, bd - 0.2), Vector3(0, 0.08, bz), M.plain(Color(0.3, 0.28, 0.26), 0.9), false)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(0.12, 2.3, 0.4), Vector3(dx + sx * 0.95, 1.15, fz), steel, false)
+	for wx in [-4.2, 1.5, 4.0]:
+		_lb(base, Vector3(1.2, 0.35, 0.36), Vector3(wx, 2.3, fz), M.plain(Color(0.05, 0.05, 0.06), 0.4), false)
+	_lb(base, Vector3(bw + 0.05, 0.35, bd + 0.05), Vector3(0, H - 0.35, bz), stripe, false)
+	# divisória com passagem (x = +3)
+	_lb(base, Vector3(7.6, H, 0.25), Vector3(-1.7, H * 0.5, bz), dark, true)
+	_lb(base, Vector3(1.6, H, 0.25), Vector3(4.7, H * 0.5, bz), dark, true)
+	_lb(base, Vector3(1.6, H - 2.3, 0.25), Vector3(3.1, H - (H - 2.3) * 0.5, bz), dark, true)
+	# sala da frente: mesa com drogas, sofá velho, TV; fundo: prateleiras
+	_lb(base, Vector3(2.2, 0.08, 1.0), Vector3(-3.0, 0.9, -6.6), M.wood(), true)
+	for lx in [-3.9, -2.1]:
+		for lz in [-7.0, -6.2]:
+			_lb(base, Vector3(0.08, 0.86, 0.08), Vector3(lx, 0.43, lz), steel, false)
+	_lb(base, Vector3(2.6, 0.5, 0.8), Vector3(1.5, 0.3, -7.8), M.plain(Color(0.3, 0.12, 0.1), 0.9), true)
+	_lb(base, Vector3(1.2, 0.7, 0.08), Vector3(1.5, 1.4, -5.3), M.plain(Color(0.02, 0.02, 0.03), 0.2, 0.5), false)
+	for lp in [Vector3(-2.0, H - 0.1, -7.0), Vector3(0.0, H - 0.1, -11.0)]:
+		_lb(base, Vector3(0.4, 0.06, 0.4), lp, M.emissive(Color(1.0, 0.85, 0.6), 1.5), false)
+	for k in 3:
+		_lb(base, Vector3(0.5, 0.06, 2.4), Vector3(-5.0, 0.6 + k * 0.7, -11.0), steel, false)
+		_lb(base, Vector3(0.4, 0.2, 2.0), Vector3(-5.0, 0.73 + k * 0.7, -11.0), M.plain(Color(0.35, 0.55, 0.3), 0.8), false)
+	# pátio: sacos de areia no portão, barris, contêiner, caixas (sobem no telhado do barracão)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(2.6, 1.0, 0.8), Vector3(sx * 5.5, 0.5, h - 3.5), M.plain(Color(0.6, 0.53, 0.38), 0.95), true)
+	for bp in [Vector3(-11.5, 0, 4.0), Vector3(-10.8, 0, 4.6), Vector3(11.5, 0, -12.0), Vector3(10.8, 0, -12.6)]:
+		_lb(base, Vector3(0.7, 1.0, 0.7), bp + Vector3(0, 0.5, 0), M.plain(Color(0.2, 0.3, 0.5), 0.6, 0.3), true)
+	_lb(base, Vector3(5.5, 2.6, 2.4), Vector3(-9.5, 1.3, 9.5), M.plain(gcol.darkened(0.45), 0.6, 0.3), true)
+	_lb(base, Vector3(1.3, 1.1, 1.3), Vector3(7.0, 0.55, -6.0), M.wood(), true)
+	_lb(base, Vector3(1.3, 2.2, 1.3), Vector3(6.4, 1.1, -7.3), M.wood(), true)
+	# planta para o minimapa
+	var corners := PackedVector2Array()
+	for cc in [Vector3(-bw * 0.5, 0, kz), Vector3(bw * 0.5, 0, kz), Vector3(bw * 0.5, 0, fz), Vector3(-bw * 0.5, 0, fz)]:
+		var wp: Vector3 = base * cc
+		corners.append(Vector2(wp.x, wp.z))
+	map_houses.append(corners)
+	var fwd: Vector3 = base.basis * Vector3(0, 0, 1)
+	gang_hq[g] = {
+		"c": Vector3(cx, 0, cz),
+		"yaw": yaw,
+		"safe": base * Vector3(0, 0.0, kz + 0.95),
+		"drugs": base * Vector3(-3.0, 0.94, -6.6),
+		"guns": base * Vector3(3.6, 0.0, -6.4),
+		"door": base * Vector3(dx, 0.0, fz + 1.2),
+		"inside": [base * Vector3(-1.0, 0, -6.5), base * Vector3(3.5, 0, -6.8), base * Vector3(-3.0, 0, -11.0), base * Vector3(2.5, 0, -11.2)],
+		"yard": [base * Vector3(-4.5, 0, h - 5.0), base * Vector3(4.5, 0, h - 5.0), base * Vector3(-10.5, 0, 1.0), base * Vector3(10.5, 0, 1.0), base * Vector3(-10.5, 0, -11.0), base * Vector3(10.5, 0, -9.0), base * Vector3(0.0, 0, 3.0)],
+		"roof": base * Vector3(2.0, H + 0.3, -10.0),
+		"gate_out": base * Vector3(0, 0, h + 6.0),
+		"fwd": fwd,
+		"notes": [base * Vector3(-9.5, 2.62, 9.5), base * Vector3(3.5, H + 0.2, -11.0), base * Vector3(0.0, 0.0, kz - 1.0), base * Vector3(12.6, 0.0, 12.6), base * Vector3(-12.6, 0.0, -12.6)],
+		"cars": [[base * Vector3(8.5, 0.7, 6.5), yaw], [base * Vector3(-9.5, 0.7, -3.0), yaw]],
+		"alley": base * Vector3(7.5, 0.0, h + 1.6),
+		"alley_men": [base * Vector3(6.5, 0.0, h + 1.2), base * Vector3(8.6, 0.0, h + 1.3)],
+		"alley_yaw": yaw + PI,
+		"spots": spots,
+	}
+
 # ---------------------------------------------------------------- casa segura (casa de verdade)
 ## Casa térrea com porta que abre, sala (sofá, TV, rack), cozinha (geladeira, fogão, pia, mesa),
 ## banheiro (vaso, pia, box), quarto (cama, guarda-roupa, criado-mudo) e garagem ao lado.

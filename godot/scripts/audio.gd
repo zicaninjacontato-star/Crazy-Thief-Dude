@@ -95,6 +95,7 @@ func _ready() -> void:
 	_pending.append(["jet_loop", _jet_loop])
 	_pending.append(["rotor_loop", _rotor_loop])
 	_pending.append(["horror", _horror])
+	_pending.append(["train_loop", _train_loop])
 	sounds["drill"] = []
 	for k in 2:
 		_pending.append(["drill", _drill.bind(k)])
@@ -841,6 +842,45 @@ func _skid_loop() -> AudioStreamWAV:
 			grit = rs.randf_range(0.7, 1.0)
 		out[i] = (o * 1.9 + hp * 0.12) * grit
 	var fade := int(0.1 * RATE)
+	for i in fade:
+		var k := float(i) / fade
+		out[n - fade + i] = out[n - fade + i] * (1.0 - k) + out[i] * k
+	var wv := _wav(out)
+	wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wv.loop_begin = fade
+	wv.loop_end = n
+	return wv
+
+## Lote 54: trem andando (laço de 2 s): ronco grave de motor elétrico + chiado de trilho e o
+## "tá-tum tá-tum" das rodas passando nas emendas (2 batidas por segundo)
+func _train_loop() -> AudioStreamWAV:
+	var dur := 2.0
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rs := RandomNumberGenerator.new()
+	rs.seed = 9191
+	var lp := 0.0
+	var lp2 := 0.0
+	var hp := 0.0
+	var px := 0.0
+	var clacks := [0.0, 0.16, 1.0, 1.16]
+	for i in n:
+		var t := i / RATE
+		var x := rs.randf() * 2.0 - 1.0
+		lp += (x - lp) * 0.02          # ronco grave
+		lp2 += (lp - lp2) * 0.05
+		hp = 0.85 * (hp + x - px)
+		px = x
+		var hum := sin(TAU * 62.0 * t) * 0.10 + sin(TAU * 124.0 * t) * 0.05 + sin(TAU * 310.0 * t) * 0.02
+		var o := lp2 * 2.6 + hum + hp * 0.025
+		for ct in clacks:
+			var dt: float = t - float(ct)
+			if dt >= 0.0 and dt < 0.09:
+				var e := exp(-dt * 55.0)
+				o += (sin(TAU * 95.0 * dt) * 0.55 + (rs.randf() - 0.5) * 0.5) * e
+		out[i] = o * 0.75
+	var fade := int(0.08 * RATE)
 	for i in fade:
 		var k := float(i) / fade
 		out[n - fade + i] = out[n - fade + i] * (1.0 - k) + out[i] * k

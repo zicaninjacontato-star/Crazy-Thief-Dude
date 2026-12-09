@@ -368,6 +368,16 @@ func _spawn_point(pp: Vector3, min_d := 90.0) -> Array:
 		if score > best_score:
 			best_score = score
 			best = [pos, atan2(pp.x - pos.x, pp.z - pos.z)]
+	return _on_ground(best)
+
+## Lote 54: a viatura nasce apoiada no chão de verdade (antes y fixo 0,8: em rua mais baixa/alta ou
+## congelada logo ao nascer ela ficava parada no ar)
+func _on_ground(best: Array) -> Array:
+	if best.is_empty():
+		return best
+	var p: Vector3 = best[0]
+	p.y = main.ground_at(Vector3(p.x, 0.8, p.z), [], 3.0) + 0.75
+	best[0] = p
 	return best
 
 ## ponto de rua dentro da vila, fora da vista e o mais longe possível do jogador
@@ -391,7 +401,7 @@ func _village_point(pp: Vector3, min_d: float) -> Array:
 		if score > best_score:
 			best_score = score
 			best = [pos, atan2(pp.x - pos.x, pp.z - pos.z)]
-	return best
+	return _on_ground(best)
 
 ## de onde sai o reforço: a garagem da delegacia (o normal); se a delegacia está muito longe, uma
 ## viatura "que já estava na rua" aparece longe e fora da vista
@@ -557,6 +567,9 @@ func _phys_cap(dt: float, pp: Vector3) -> void:
 		var c = u.car
 		var d: float = sqrt(land[i][0])
 		var want: bool = i >= PHYS_MAX and d > PHYS_FAR and hidden_from_player(c.global_position)
+		# só congela parada no chão (congelar no ar = viatura "pendurada" até alguém chegar perto)
+		if want and not u.get("hold", false) and not (c.has_method("resting") and c.resting()):
+			want = false
 		if want and not u.get("hold", false):
 			u.hold = true
 			c.hold_pol = true

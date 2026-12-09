@@ -284,22 +284,37 @@ func _process_body(dt: float) -> void:
 			var in_water: bool = main.world2.is_water(hp0.x, hp0.z) and hp0.y < main.world2.WATER_Y + 0.5
 			if hv.y < fall_peak:
 				fall_peak = hv.y
+			# Lote 54: dano em CADA batida forte (rolando morro abaixo, quicando): a batida é a perda
+			# brusca de velocidade do quadril/tronco entre um quadro e outro (antes só contava a maior
+			# velocidade de queda, uma vez, quando o corpo parava)
+			_rag_imp_cd -= dt
+			var vmax_dv := 0.0
+			for k in mini(2, p.body.parts.size()):
+				var pr = p.body.parts[k]
+				if is_instance_valid(pr):
+					var vnow: Vector3 = pr.linear_velocity
+					var vprev: Vector3 = _rag_prev[k] if k < _rag_prev.size() else vnow
+					vmax_dv = maxf(vmax_dv, (vnow - vprev).length())
+					if k < _rag_prev.size():
+						_rag_prev[k] = vnow
+					else:
+						_rag_prev.append(vnow)
+			if not in_water and vmax_dv > 11.0 and _rag_imp_cd <= 0.0 and _down_total > 0.05:
+				_rag_imp_cd = 0.22
+				var dmg_i := (vmax_dv - 11.0) * 7.5
+				main.hp -= dmg_i
+				main.audio.play("hit", hp0, 4.0)
+				FX.blood_burst(main, hp0, Vector3.UP, 8 + int(minf(dmg_i, 40.0) * 0.3))
+				if vmax_dv > 17.0:
+					main.audio.play("bones", hp0, 6.0)
+					p.body.add_wound("any", Vector3.DOWN, true)
+				fall_peak = 0.0
 			# na água o corpo boia e balança: não espera parar (antes ficava subindo e descendo sem fim)
 			if in_water:
 				fall_peak = 0.0
 				down_t = minf(down_t, 0.6)
 			elif hv.length() > 3.0 and _down_total < 9.0:
 				down_t = maxf(down_t, 0.8)
-			elif fall_peak < -13.0:
-				main.hp -= (-fall_peak - 13.0) * 8.0
-				main.audio.play("hit", p.body.parts[0].global_position, 4.0)
-				FX.blood_burst(main, p.body.parts[0].global_position, Vector3.UP, 12)
-				if fall_peak < -16.5:
-					# impacto forte: ossos quebrando + ferimentos
-					main.audio.play("bones", p.body.parts[0].global_position, 6.0)
-					for k in 3:
-						p.body.add_wound("any", Vector3.DOWN, true)
-				fall_peak = 0.0
 		if down_t <= 0.0:
 			_get_up()
 		return
@@ -610,8 +625,21 @@ func _ray_hit(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	var who = null
 	var head := false
 	var zone := "torso"
+	var rag_part = null
 	for c in main.peds + cops + main.missions.hostiles() + (main.islets.alive_animals().filter(func(a): return not a.water) if main.islets else []):
 		if not is_instance_valid(c) or c.down:
+			continue
+		# Lote 54: caído (ragdoll, ainda vivo): o tiro acerta as peças do corpo deitado (antes testava
+		# o eixo em pé no lugar onde ele estava = a bala passava por dentro até ele levantar)
+		var cb = c.get("body")
+		if cb != null and is_instance_valid(cb) and cb.get("ragdolled") == true and cb.parts.size() > 0:
+			var hr: Array = _rag_ray(cb, from, dir, best_t)
+			if not hr.is_empty():
+				best_t = hr[0]
+				who = c
+				zone = hr[1]
+				head = zone == "head"
+				rag_part = hr[2]
 			continue
 		var base: Vector3 = c.global_position
 		# ponto do raio mais próximo do eixo vertical do corpo
@@ -661,7 +689,52 @@ func _ray_hit(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 		main.shootables.erase(shot_x)
 		shot_x.cb.call(dir)
 		return {"pos": from + dir * best_t, "who": null, "car": null, "hit": true, "head": false, "zone": "torso"}
+	if rag_part != null and who != null and is_instance_valid(rag_part):
+		rag_part.apply_impulse(dir * 9.0, (from + dir * best_t) - rag_part.global_position)
 	return {"pos": from + dir * best_t, "who": who, "car": null, "hit": who != null, "head": head, "zone": zone}
+
+## raio × peças do ragdoll (cápsulas): [distância, zona, peça] ou []
+func _rag_ray(cb, from: Vector3, dir: Vector3, max_t: float) -> Array:
+	var best: Array = []
+	var bt := max_t
+	var order: Array = cb.RAG_ORDER
+	for k in mini(order.size(), cb.parts.size()):
+		var rb = cb.parts[k]
+		if not is_instance_valid(rb) or rb.has_meta("torn"):
+			continue
+		var n: String = order[k]
+		var sp: Dictionary = cb.spec.get(n, {"len": 0.4, "rad": 0.1})
+		var down := 1.0 if n in ["chest", "head", "hips"] else -1.0
+		var a0: Vector3 = rb.global_position
+		var a1: Vector3 = a0 + rb.global_transform.basis.y.normalized() * (down * float(sp.len))
+		# menor distância entre o raio (from + dir·t) e o segmento a0..a1
+		var u := a1 - a0
+		var w0 := from - a0
+		var aa := dir.dot(dir)
+		var bb := dir.dot(u)
+		var cc := u.dot(u)
+		var dd := dir.dot(w0)
+		var ee := u.dot(w0)
+		var den := aa * cc - bb * bb
+		var tr := 0.0
+		var sr := 0.0
+		if den > 1e-6:
+			sr = clampf((aa * ee - bb * dd) / den, 0.0, 1.0)
+		tr = (bb * sr - dd) / aa
+		if tr < 0.3 or tr > bt:
+			continue
+		var dist := (from + dir * tr).distance_to(a0 + u * sr)
+		if dist < float(sp.rad) + 0.07:
+			bt = tr
+			var zn := "torso"
+			if n == "head":
+				zn = "head"
+			elif n.begins_with("thigh") or n.begins_with("shin"):
+				zn = "leg"
+			elif n.begins_with("upper") or n.begins_with("fore"):
+				zn = "arm"
+			best = [tr, zn, rb]
+	return best
 
 # ---------------------------------------------------------------- soco em combo
 func _punch(fwd: Vector3) -> void:
@@ -1238,6 +1311,8 @@ func clear_police() -> void:
 # ---------------------------------------------------------------- derrubada, morte, prisão
 ## joga o jogador no chão (ragdoll) e ele levanta depois de 'dur' segundos
 var fall_peak := 0.0
+var _rag_prev: Array = []      # velocidade anterior do quadril/tronco do jogador em ragdoll (batidas)
+var _rag_imp_cd := 0.0
 var _down_total := 0.0
 var force_dead := false
 var carrying: Node3D = null     # corpo no ombro
@@ -1250,6 +1325,8 @@ func knockdown(impulse: Vector3, dur := 2.4) -> void:
 	if dead or down_t > 0.0 or p.body.ragdolled:
 		return
 	fall_peak = minf(0.0, impulse.y)
+	_rag_prev = []
+	_rag_imp_cd = 0.15
 	p.ride = null
 	drop_body()
 	# entrando/saindo de um veículo: a explosão interrompe a animação (antes o jogador voava e depois
@@ -1350,7 +1427,6 @@ func _die() -> void:
 	if not inside:
 		FX.blood_burst(main, p.global_position + Vector3(0, 1.2, 0), Vector3.UP, 20)
 	main.hud.wasted = "CPF CANCELADO"
-	main.audio.play("scream", p.global_position)
 	main.missions.fail("Você morreu")
 	_dead_ms = Time.get_ticks_msec()
 	_respawn_btn = false
@@ -1398,6 +1474,8 @@ func pick_body(ped) -> void:
 	carry_cols = ped._cols.duplicate()
 	# mesmo corpo de antes: roupa de praia e ferimentos (antes virava "outra pessoa" ao pegar/soltar)
 	carry_ex = {"beach": ped.beach}
+	if ped.has_meta("charred"):
+		carry_ex["charred"] = true
 	carry_wounds = ped.body.wound_data.duplicate() if ped.body else []
 	for part in ped.body.parts:
 		if is_instance_valid(part):
@@ -1412,6 +1490,8 @@ func _make_carried() -> void:
 	h.build(carry_cols[0], carry_cols[1], carry_cols[2], carry_cols[3], carry_ex)
 	h.pose = "carried"
 	p.body.bones.chest.add_child(h)
+	if carry_ex.get("charred", false):
+		_burnt(h)
 	h.scale = Vector3.ONE * 0.95
 	h.position = Vector3(0.05, 0.45, -0.1)
 	h.rotation = Vector3(0, PI * 0.5, PI * 0.5)
@@ -1451,6 +1531,20 @@ func drop_body(throw := false) -> void:
 		main.audio.play("hit", pos, -4.0)
 	d.body.ragdoll(fwd * 7.5 + Vector3(0, 3.2, 0) if throw else Vector3(0, -1, 0), main.player, false)
 	d._rag = d.body.parts
+	if carry_ex.get("charred", false):
+		d.set_meta("charred", true)
+		_burnt(d.body)
+		for part in d.body.parts:
+			if is_instance_valid(part):
+				_burnt(part)
+
+## Lote 54: corpo carbonizado (todo preto) — o mesmo visual do fogo, também no corpo carregado
+static var _burnt_mat: Material
+func _burnt(root: Node) -> void:
+	if _burnt_mat == null:
+		_burnt_mat = preload("res://scripts/mats.gd").plain(Color(0.07, 0.06, 0.055), 0.95)
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		mi.material_override = _burnt_mat
 
 ## põe o corpo carregado no porta-malas (ou tira de lá)
 func trunk_action(car) -> void:
@@ -1505,6 +1599,15 @@ func reset_player_state(pos: Vector3) -> void:
 			if is_instance_valid(part):
 				part.queue_free()
 	p.rebuild_body(false)      # acorda curado: sem ferimentos
+	# Lote 54: renasce SEMPRE de mãos vazias e sem tiro "preso" (o dedo no ATIRAR na hora da morte
+	# deixava o botão apertado e ele atirava sozinho ao voltar)
+	weapon = "fist"
+	fire_held = false
+	pending_shot = 0.0
+	if main.hud:
+		main.hud._release_all()
+		main.hud.fire = false
+		main.hud.fire_tap = false
 	_equip()
 	main.leave_interior()
 	p.swimming = false

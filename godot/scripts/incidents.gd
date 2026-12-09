@@ -313,7 +313,7 @@ func _new_case(c) -> void:
 	for cs in cases:
 		if cs.car == c:
 			return
-	main.traffic_sys.crash_mode(c, "flee", 40.0)
+	main.traffic_sys.crash_mode(c, "run", 40.0)      # Lote 54: foge pelas ruas
 	var u = _spawn_unit(c.global_position)
 	cases.append({"car": c, "unit": u, "nav": {}, "state": "chase", "t": 0.0, "cops": [], "suspect": null, "tow": null, "tnav": {}, "arrest_t": 0.0, "snav": {}})
 	if main.shot != "":

@@ -82,7 +82,10 @@ func ignite(n, t := -1.0) -> void:
 		var _vo = main.get("voices")
 		if _vo:
 			_vo.say(n, "scared", 1.0)
-	main.audio.play("scream", n.global_position, 2.0)
+	if kind != "player":
+		main.audio.play("scream", n.global_position, 2.0)
+	elif main.get("pvoice") != null:
+		main.pvoice.say("hurt")
 
 func is_burning(n) -> bool:
 	for b in burning:
@@ -227,6 +230,7 @@ func _char(n) -> void:
 	var b = n.get("body")
 	if b == null or not is_instance_valid(b):
 		return
+	n.set_meta("charred", true)          # Lote 54: continua carbonizado ao carregar/soltar
 	var burnt := preload("res://scripts/mats.gd").plain(Color(0.07, 0.06, 0.055), 0.95)
 	var roots: Array = [b]
 	for p in b.parts:

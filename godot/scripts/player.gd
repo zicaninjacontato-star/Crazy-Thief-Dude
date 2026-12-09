@@ -39,6 +39,7 @@ func _ready() -> void:
 	add_child(cs)
 	rebuild_body()
 	floor_snap_length = 0.3
+	floor_max_angle = deg_to_rad(52.0)   # encostas dos morros
 	collision_layer = 2
 	collision_mask = 1
 
@@ -85,10 +86,23 @@ func jump() -> void:
 			return
 	if is_on_floor() and not swimming:
 		# de frente para um muro/obstáculo (até 3,1 m): pula por cima ou escala; senão pulo normal
+		# Lote 54: direção = para onde o analógico manda (encostado no muro, a velocidade "escorrega"
+		# ao longo da parede e o raio nunca batia no muro: só funcionava parado). Tenta o analógico,
+		# depois a frente do corpo e por último a velocidade.
+		var dirs: Array = []
+		if move_input.length() > 0.2:
+			var f := Vector3(sin(cam_yaw), 0, cos(cam_yaw))
+			var r := Vector3(-f.z, 0, f.x)
+			var want := (f * move_input.y + r * move_input.x)
+			if want.length() > 0.05:
+				dirs.append(want.normalized())
+		dirs.append(Vector3(sin(body.rotation.y), 0, cos(body.rotation.y)))
 		var hv := Vector3(velocity.x, 0, velocity.z)
-		var fwd := hv.normalized() if hv.length() > 0.5 else Vector3(sin(body.rotation.y), 0, cos(body.rotation.y))
-		if _try_parkour(fwd):
-			return
+		if hv.length() > 0.5:
+			dirs.append(hv.normalized())
+		for fwd in dirs:
+			if _try_parkour(fwd):
+				return
 		velocity.y = jump_v
 
 ## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)

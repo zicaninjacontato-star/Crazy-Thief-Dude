@@ -61,7 +61,7 @@ func _hill_raw(hl: Array, x: float, z: float) -> float:
 		return 0.0
 	var env := (cos(PI * d / R) + 1.0) * 0.5
 	var ph: float = hl[3]
-	var n := 1.0 + 0.22 * sin(x * 0.23 + ph) * cos(z * 0.19 - ph) + 0.12 * sin(x * 0.51 - z * 0.37 + ph * 2.0)
+	var n := 1.0 + 0.12 * sin(x * 0.23 + ph) * cos(z * 0.19 - ph) + 0.05 * sin(x * 0.51 - z * 0.37 + ph * 2.0)
 	return float(hl[2]) * env * n
 
 func _in_hole(hl: Array, x: float, z: float) -> bool:
@@ -113,8 +113,9 @@ func _islet(st: SurfaceTool, r: Rect2) -> void:
 	_solid(st, Vector3(6.0, 0.06, r.size.y), Vector3(r.end.x - 3.0, 0.01, c.z), sand, false)
 	# ---- morro no meio da ilha (relevo irregular) com a caverna escondida na encosta
 	var hc := Vector2(c.x + rng.randf_range(-6.0, 6.0), c.z + rng.randf_range(-5.0, 5.0))
-	var R: float = minf(r.size.x, r.size.y) * 0.38
-	var H := rng.randf_range(9.0, 12.5)
+	# morro mais largo e mais baixo (encosta ~17–30°: dá para subir a pé e de carro)
+	var R: float = minf(r.size.x, r.size.y) * 0.46
+	var H := rng.randf_range(9.0, 12.5) * 0.6
 	var hl := [hc, R, H, rng.randf() * TAU, [], []]
 	# caverna na encosta, boca virada para fora (para o mar aberto), longe do centro do mapa
 	var out := Vector2(c.x, c.z).normalized()
@@ -375,6 +376,7 @@ class Animal extends Node3D:
 	var mn: Node3D
 	var mdl: Node3D
 	var foe: Node3D = null      # Lote 45 (menu de spawn): outro bicho/inimigo para brigar
+	var _lph := 0.0
 
 	func damage(amount: float, dir: Vector3, _gore := false, _src = null, _zone := "torso") -> bool:
 		if down:
@@ -446,6 +448,15 @@ class Animal extends Node3D:
 			np.z = clampf(np.z, area.position.y, area.end.y)
 			np.y = get_meta("gy") if has_meta("gy") else (mn.islets.ground_h(np.x, np.z) if mn.get("islets") else 0.0) + 0.02
 			global_position = np
+		# Lote 54: pernas do javali balançam em pares diagonais conforme a velocidade
+		if mdl.has_meta("legs"):
+			var sp := want.length()
+			_lph += dt * (3.0 + sp * 3.2) if sp > 0.1 else 0.0
+			var amp := clampf(sp * 0.22, 0.0, 0.6)
+			var lgs: Array = mdl.get_meta("legs")
+			for i in lgs.size():
+				var ph := _lph + (PI if i == 1 or i == 2 else 0.0)
+				lgs[i].rotation.x = lerpf(lgs[i].rotation.x, sin(ph) * amp, minf(1.0, dt * 10.0))
 		if want.length() > 0.1:
 			rotation.y = lerp_angle(rotation.y, atan2(want.x, want.z), minf(1.0, dt * 6.0))
 			if water:
@@ -468,15 +479,7 @@ func _model(kind: String) -> Node3D:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	match kind:
 		"javali":
-			var br := Color(0.26, 0.18, 0.12)
-			CM._ell(st, Vector3(0, 0.55, 0), Vector3(0.38, 0.36, 0.7), br)
-			CM._box(st, Vector3(0.3, 0.3, 0.35), Vector3(0, 0.55, 0.7), br.darkened(0.1))
-			CM._box(st, Vector3(0.16, 0.12, 0.1), Vector3(0, 0.48, 0.9), Color(0.45, 0.3, 0.25))
-			for x in [-0.1, 0.1]:
-				CM._box(st, Vector3(0.03, 0.12, 0.03), Vector3(x, 0.45, 0.88), Color(0.95, 0.92, 0.85))
-				CM._box(st, Vector3(0.04, 0.04, 0.02), Vector3(x, 0.64, 0.87), Color(0.8, 0.1, 0.05))
-			for p in [Vector3(-0.2, 0.2, 0.4), Vector3(0.2, 0.2, 0.4), Vector3(-0.2, 0.2, -0.4), Vector3(0.2, 0.2, -0.4)]:
-				CM._box(st, Vector3(0.1, 0.4, 0.1), p, br.darkened(0.25))
+			return _boar()
 		"caranguejo":
 			var rd := Color(0.85, 0.25, 0.12)
 			CM._ell(st, Vector3(0, 0.12, 0), Vector3(0.22, 0.08, 0.16), rd)
@@ -505,6 +508,97 @@ func _model(kind: String) -> Node3D:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 90.0
 	n.add_child(mi)
+	return n
+
+## Lote 54: javali refeito — corpo pesado na frente (ombros altos), crina escura no lombo, focinho
+## comprido com disco rosado e narinas, presas curvas, orelhas pontudas, olhos pequenos, rabo com
+## tufo e 4 pernas articuladas (nós próprios, balançam ao andar). Malhas em cache (todos iguais).
+static var _boar_body: Mesh
+static var _boar_leg: Array = []
+static var _hsph: SphereMesh
+static func _ellr(st: SurfaceTool, pos: Vector3, size: Vector3, rot: Vector3, col: Color) -> void:
+	if _hsph == null:
+		_hsph = SphereMesh.new()
+		_hsph.radius = 0.5
+		_hsph.height = 1.0
+		_hsph.radial_segments = 14
+		_hsph.rings = 8
+	var b := Basis.from_euler(rot) * Basis().scaled(size)
+	CM._prim(st, _hsph, Transform3D(b, pos), col)
+
+static func _boar_meshes() -> void:
+	if _boar_body != null:
+		return
+	var fur := Color(0.23, 0.18, 0.14)
+	var fur2 := Color(0.3, 0.24, 0.19)
+	var mane := Color(0.1, 0.085, 0.07)
+	var snout := Color(0.45, 0.33, 0.3)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# tronco: traseira mais baixa, ombros altos e largos, barriga mais clara
+	_ellr(st, Vector3(0, 0.56, -0.28), Vector3(0.5, 0.5, 0.78), Vector3(0.08, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.63, 0.14), Vector3(0.58, 0.64, 0.72), Vector3(-0.06, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.46, -0.06), Vector3(0.46, 0.34, 0.95), Vector3.ZERO, fur2)
+	# crina eriçada no lombo (da nuca ao meio das costas)
+	for k in 7:
+		var z := 0.42 - k * 0.12
+		var y := 0.93 - k * 0.022 - (0.03 if k == 0 else 0.0)
+		_ellr(st, Vector3(0, y, z), Vector3(0.1, 0.16 - k * 0.012, 0.2), Vector3(-0.35, 0, 0), mane)
+	# pescoço grosso e cabeça em cunha (testa alta, focinho descendo)
+	_ellr(st, Vector3(0, 0.62, 0.46), Vector3(0.44, 0.5, 0.42), Vector3(0.2, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.56, 0.72), Vector3(0.32, 0.38, 0.52), Vector3(0.42, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.45, 0.94), Vector3(0.19, 0.19, 0.34), Vector3(0.38, 0, 0), snout.darkened(0.15))
+	# disco do focinho e narinas
+	_ellr(st, Vector3(0, 0.39, 1.09), Vector3(0.15, 0.13, 0.05), Vector3(0.3, 0, 0), snout)
+	for x in [-0.035, 0.035]:
+		_ellr(st, Vector3(x, 0.39, 1.115), Vector3(0.03, 0.035, 0.02), Vector3(0.3, 0, 0), Color(0.12, 0.08, 0.07))
+	# boca escura e presas curvas para cima
+	_ellr(st, Vector3(0, 0.34, 0.98), Vector3(0.14, 0.04, 0.16), Vector3(0.3, 0, 0), Color(0.15, 0.1, 0.09))
+	for x in [-1.0, 1.0]:
+		_ellr(st, Vector3(x * 0.085, 0.37, 1.0), Vector3(0.028, 0.05, 0.028), Vector3(0.2, 0, x * 0.3), Color(0.93, 0.9, 0.8))
+		_ellr(st, Vector3(x * 0.1, 0.42, 1.01), Vector3(0.024, 0.07, 0.024), Vector3(-0.35, 0, x * 0.55), Color(0.95, 0.92, 0.84))
+		# olhos pequenos e brilhantes
+		_ellr(st, Vector3(x * 0.12, 0.62, 0.8), Vector3(0.045, 0.04, 0.03), Vector3.ZERO, Color(0.05, 0.03, 0.02))
+		_ellr(st, Vector3(x * 0.125, 0.625, 0.812), Vector3(0.015, 0.015, 0.01), Vector3.ZERO, Color(0.75, 0.7, 0.6))
+		# orelhas pontudas e peludas
+		_ellr(st, Vector3(x * 0.14, 0.78, 0.6), Vector3(0.07, 0.19, 0.11), Vector3(-0.3, 0, -x * 0.45), mane)
+		_ellr(st, Vector3(x * 0.145, 0.77, 0.615), Vector3(0.04, 0.12, 0.05), Vector3(-0.3, 0, -x * 0.45), snout.darkened(0.3))
+		# bochecha/barba
+		_ellr(st, Vector3(x * 0.13, 0.5, 0.7), Vector3(0.12, 0.22, 0.22), Vector3(0.3, 0, 0), fur2.darkened(0.1))
+	# rabo fino com tufo
+	_ellr(st, Vector3(0, 0.62, -0.68), Vector3(0.04, 0.24, 0.04), Vector3(-0.5, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.5, -0.76), Vector3(0.07, 0.1, 0.07), Vector3(-0.5, 0, 0), mane)
+	_boar_body = st.commit()
+	# pernas: dianteira e traseira (coxa grossa, canela fina, casco escuro) — pivô no quadril/ombro
+	for back in [false, true]:
+		var ls := SurfaceTool.new()
+		ls.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var th := 0.17 if back else 0.15
+		_ellr(ls, Vector3(0, -0.12, 0.0), Vector3(th, 0.36, th * 1.25), Vector3(0.12 if back else -0.05, 0, 0), fur)
+		_ellr(ls, Vector3(0, -0.36, -0.02 if back else 0.02), Vector3(0.075, 0.3, 0.085), Vector3.ZERO, fur.darkened(0.15))
+		_ellr(ls, Vector3(0, -0.5, 0.03), Vector3(0.08, 0.07, 0.11), Vector3.ZERO, Color(0.07, 0.06, 0.05))
+		_boar_leg.append(ls.commit())
+
+func _boar() -> Node3D:
+	_boar_meshes()
+	var n := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _boar_body
+	mi.material_override = CM.vc_mat()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 90.0
+	n.add_child(mi)
+	var legs: Array = []
+	for lp in [[Vector3(-0.15, 0.54, 0.3), false], [Vector3(0.15, 0.54, 0.3), false], [Vector3(-0.15, 0.53, -0.42), true], [Vector3(0.15, 0.53, -0.42), true]]:
+		var lg := MeshInstance3D.new()
+		lg.mesh = _boar_leg[1 if lp[1] else 0]
+		lg.material_override = mi.material_override
+		lg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lg.visibility_range_end = 90.0
+		lg.position = lp[0]
+		n.add_child(lg)
+		legs.append(lg)
+	n.set_meta("legs", legs)
 	return n
 
 func spawn_animals() -> void:

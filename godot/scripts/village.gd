@@ -156,6 +156,11 @@ func build(city) -> Dictionary:
 	var lot := Rect2(171.0, -712.0, 34.0, 24.0)
 	occ.append(lot.grow(0.5))
 	_parking(lot)
+	# Lote 54: esconderijo da Gangue Verde na cidade velha (quarteirão x 120..165, z −680..−640;
+	# portão para a rua z = −640). Reservado antes dos barracos; sem sorteio próprio
+	var gden := Vector2(142.5, -660.0)
+	occ.append(Rect2(gden - Vector2(15.5, 15.5), Vector2(31.0, 31.0)))
+	c._gang_den(gden.x, gden.y, "g", 0.0, [Vector3(130, 0, -640), Vector3(155, 0, -640), Vector3(120, 0, -655), Vector3(120, 0, -670), Vector3(165, 0, -655), Vector3(165, 0, -672), Vector3(142, 0, -680), Vector3(100, 0, -640), Vector3(185, 0, -640)])
 	# ---- farol (reserva a casa do faroleiro)
 	_lighthouse(lh)
 	occ.append(Rect2(lh.x - 21.0, lh.z - 8.0, 12.0, 12.0))

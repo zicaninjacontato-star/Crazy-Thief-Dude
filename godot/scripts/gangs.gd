@@ -30,9 +30,9 @@ func setup(m: Node3D) -> void:
 	T = {
 		"p": {"name": "Gangue Rosa", "c": hq["p"].c if hq.has("p") else Vector3(city._center(5), 0, city._center(6)), "r": 52.0, "col": Color(1.0, 0.35, 0.72)},
 	}
-	# Lote 47: a Gangue Verde (ao lado do Shopping) foi removida; só volta se o esconderijo existir
+	# Lote 54: a Gangue Verde voltou, agora na cidade velha (Vila do Farol)
 	if hq.has("g"):
-		T["g"] = {"name": "Gangue Verde", "c": hq["g"].c, "r": 55.0, "col": Color(0.15, 0.85, 0.3)}
+		T["g"] = {"name": "Gangue Verde", "c": hq["g"].c, "r": 42.0, "col": Color(0.15, 0.85, 0.3)}
 	# os raios de "ponto livre" só enxergam as colisões depois de alguns passos de física
 	for k in 3:
 		await main.get_tree().physics_frame
@@ -696,6 +696,8 @@ func _street_spot(g: String) -> Vector3:
 	var bs := -1e9
 	for k in 8:
 		var cand: Vector3 = hq.gate_out + hq.fwd * rng.randf_range(10.0, 22.0) + side * rng.randf_range(-40.0, 40.0)
+		if hq.has("spots") and not hq.spots.is_empty():
+			cand = hq.spots[rng.randi() % hq.spots.size()]          # vila: pontos nas ruas em volta
 		var sc: float = cand.distance_to(main.player.global_position)
 		if cam and (cand - cam.global_position).normalized().dot(-cam.global_transform.basis.z) > 0.5:
 			sc -= 60.0          # na frente da câmera: evita surgir à vista

@@ -679,7 +679,6 @@ func _horror_tick(dt: float) -> void:
 		if t > 5.2 and t - dt <= 5.2:
 			# o ataque: puxa o jogador para baixo
 			_demon.global_position = player.global_position + Vector3(0, 0.2, 0) + (_demon.global_position - player.global_position).normalized() * 0.6
-			audio.play("scream", player.global_position, 6.0)
 			FX.blood_burst(self, player.global_position + Vector3(0, 1.2, 0), Vector3.UP, 40)
 			combat.kill_now()
 	if t > 6.5:
@@ -1095,7 +1094,7 @@ func _fps_tick() -> void:
 		var need := maxf(c, g)
 		var pode := 1000.0 / maxf(need, 1.0)
 		var vs := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
-		_pk_set_on((hud != null and hud.info.visible) or (autobench != null and autobench.running))
+		_pk_set_on(autobench != null and autobench.running)
 		_pk_top = ""
 		if _pk_on and not _pk_win.is_empty():
 			_pk_top = " (" + _pk_fmt(_pk_win, n) + ")"
@@ -1719,6 +1718,10 @@ func _water_tick(dt: float) -> void:
 			# boia alguns segundos e vai afundando devagar (quem fica dentro se afoga)
 			c.set_meta("sinking", true)
 			c.set_meta("sink_t", 0.0)
+			# Lote 54: caiu rápido (mergulhou fundo): continua afundando devagar de onde está, sem
+			# voltar à tona (antes subia de repente e depois afundava de novo)
+			if c.linear_velocity.length() > 7.0 or c.global_position.y < world2.WATER_Y - 1.4:
+				c.set_meta("sink_deep", true)
 			FX.extinguish(c)
 			FX.splash(self, c.global_position + Vector3(0, 0.8, 0), 1.6)
 			audio.play("splash", c.global_position, 4.0)
@@ -1731,15 +1734,17 @@ func _water_tick(dt: float) -> void:
 		elif c.has_meta("sink_t"):
 			var st: float = c.get_meta("sink_t") + dt
 			c.set_meta("sink_t", st)
-			if st < 5.0:
-				# flutuando, balançando
+			if st < 5.0 and not c.has_meta("sink_deep"):
+				# flutuando, balançando (sobe no máximo devagar)
 				var fy: float = world2.WATER_Y - 0.55 - st * 0.08
-				c.linear_velocity.y = (fy - c.global_position.y) * 2.0
+				c.linear_velocity.y = clampf((fy - c.global_position.y) * 2.0, -3.0, 0.45)
 				c.apply_torque(Vector3(sin(st * 2.0), 0, cos(st * 1.7)) * c.mass * 0.6)
 				if int(st * 4.0) != int((st - dt) * 4.0):
 					FX.splash(self, c.global_position + Vector3(0, 0.6, 0), 0.4)
 			else:
 				c.gravity_scale = 0.12
+				# afundando: nunca sobe e desce devagar (a água freia)
+				c.linear_velocity.y = clampf(c.linear_velocity.y, -2.2, 0.0)
 	# mergulho, fôlego e afogamento
 	player.diving = player.swimming and (hud.jump_held or Input.is_action_pressed("jump"))
 	player.rising = player.swimming and (hud.rise_held or Input.is_key_pressed(KEY_Q))
@@ -1833,7 +1838,6 @@ func _shark_bite(dmg: float) -> void:
 		return
 	var pp: Vector3 = player.global_position
 	FX.blood_burst(self, pp + Vector3(0, 0.9, 0), Vector3.UP, 40)
-	audio.play("scream", pp)
 	hud.flash = 0.35
 	if not god:
 		hp -= dmg
@@ -4007,7 +4011,7 @@ func _process(dt: float) -> void:
 		if player.ride != null:
 			hs = player.move_input.length() * 3.0       # em cima de um carro: passo só se andar de verdade
 		var ragd: bool = combat.down_t > 0.0 or (player.body != null and player.body.ragdolled) or combat.dead
-		if hs > 0.5 and player.is_on_floor() and bus_ride.is_empty() and not ragd:
+		if hs > 0.5 and player.is_on_floor() and bus_ride.is_empty() and not ragd and not (places != null and places.riding):
 			_step_ph += dt * (2.2 + hs * 1.65) / PI
 			if _step_ph >= 1.0:
 				_step_ph -= 1.0
@@ -4049,7 +4053,7 @@ func _process(dt: float) -> void:
 	hud.reload_avail = combat.MAG.has(combat.weapon) and not combat.dead
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
 	if hud.info.visible:
-		hud.info.text = fps_text
+		hud.info.text = "%d FPS" % roundi(fps_show)
 	_hud_texts()
 	hud.hp = hp
 	hud.armor = armor

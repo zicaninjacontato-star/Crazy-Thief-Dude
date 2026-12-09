@@ -628,6 +628,7 @@ func _train_move(dt: float) -> void:
 	var rl: Dictionary = main.city.rail
 	if rl.is_empty() or train_node == null:
 		return
+	_train_sound()
 	if tr_stop > 0.0:
 		tr_stop -= dt
 		if tr_stop <= 0.0:
@@ -652,6 +653,25 @@ func _train_move(dt: float) -> void:
 	else:
 		tr_x = fposmod(tr_x + step, L)
 	_place_train()
+
+## Lote 54: som do trem (laço 3D preso à composição; mais alto e "de dentro" quando você está nele)
+var _tsnd: AudioStreamPlayer3D
+func _train_sound() -> void:
+	if _tsnd == null:
+		if not main.audio.sounds.has("train_loop"):
+			return
+		_tsnd = main.audio.attach_loop(train_node, "train_loop", -60.0, 260.0)
+		if _tsnd == null:
+			return
+		_tsnd.unit_size = 18.0
+	var k := clampf(tr_v / 16.0, 0.0, 1.0)
+	var vol := linear_to_db(maxf(0.0008, 0.12 + k * 0.88)) - (2.0 if riding else 6.0)
+	_tsnd.volume_db = vol
+	_tsnd.pitch_scale = 0.7 + k * 0.45
+	if riding:
+		_tsnd.global_position = main.cam.global_position
+	else:
+		_tsnd.position = Vector3.ZERO
 
 func _get_on() -> void:
 	if main.money < 5:

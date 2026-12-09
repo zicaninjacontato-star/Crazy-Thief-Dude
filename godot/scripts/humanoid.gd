@@ -706,12 +706,19 @@ func _process_body(_dt: float) -> void:
 	var rb := {}
 	for k in RAG_ORDER.size():
 		rb[RAG_ORDER[k]] = parts[k]
+	# Lote 54: o osso fica no comprimento dele (posição da pose = a de antes de cair) e só gira com o
+	# corpo rígido — antes copiava a posição relativa dos corpos rígidos, e quando a junta abria
+	# (atropelamento, queda forte) ou o membro era arrancado e voava longe, a pele esticava até lá.
+	# Membro arrancado: o osso fica parado no lugar (escala ~0) = coto, sem "fio" de pele.
 	for n in SK_ORDER:
-		if n == "hips" or not is_instance_valid(rb[n]) or not is_instance_valid(rb[SK_PARENT[n]]):
+		if n == "hips":
+			continue
+		var i: int = _bidx[n]
+		_skel.set_bone_pose_position(i, (bones[n] as Node3D).position)
+		if _cut.has(n) or not is_instance_valid(rb[n]) or not is_instance_valid(rb[SK_PARENT[n]]):
+			_skel.set_bone_pose_rotation(i, (bones[n] as Node3D).quaternion)
 			continue
 		var lx: Transform3D = (rb[SK_PARENT[n]] as Node3D).global_transform.affine_inverse() * (rb[n] as Node3D).global_transform
-		var i: int = _bidx[n]
-		_skel.set_bone_pose_position(i, lx.origin)
 		_skel.set_bone_pose_rotation(i, lx.basis.get_rotation_quaternion())
 
 func _bone(name: String, parent, pos: Vector3) -> void:
@@ -1686,6 +1693,7 @@ func _impact_tick() -> void:
 var _rbs := {}
 var _mu: Node = null
 var _torn_list: Array = []
+var _cut := {}          # ossos arrancados (e os que vêm depois deles): a pele não segue o pedaço solto
 const LIMBS := ["upperL", "upperR", "thighL", "thighR", "foreL", "foreR", "shinL", "shinR", "head"]
 
 func _gore_on() -> bool:
@@ -1739,6 +1747,7 @@ func tear_limb(n: String) -> bool:
 				cut.append(n2)
 				grow = true
 	for n2 in cut:
+		_cut[n2] = true
 		if skinned and _skel and is_instance_valid(_skel) and _bidx.has(n2):
 			_skel.set_bone_pose_scale(_bidx[n2], Vector3.ONE * 0.001)
 		var r2 = _rbs.get(n2)
@@ -1859,6 +1868,7 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 						if SK_PARENT[n3] == n2:
 							cut.append(n3)
 			for n2 in cut:
+				_cut[n2] = true
 				_skel.set_bone_pose_scale(_bidx[n2], Vector3.ONE * 0.001)
 				for ch in rbs[n2].get_children():
 					if ch is MeshInstance3D and ch.has_meta("classic"):

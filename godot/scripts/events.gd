@@ -819,7 +819,7 @@ func _start_theft(ev: Dictionary) -> bool:
 	if owner != null and main.voices:
 		main.voices.say(owner, "carjack", 1.0)
 	main.audio.play("door", c.global_position, -2.0)
-	main.traffic_sys.crash_mode(c, "flee", 40.0)
+	main.traffic_sys.crash_mode(c, "run", 40.0)
 	c.set_meta("event", true)
 	c.unlocked = false
 	ev.instant = true

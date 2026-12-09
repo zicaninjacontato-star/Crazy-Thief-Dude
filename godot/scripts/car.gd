@@ -1250,6 +1250,15 @@ func forward_speed() -> float:
 var _idle_chk := 0.0
 var _mainn: Node = null
 var hold_far := false       # OTIMIZAÇÃO: trânsito longe e fora da vista fica congelado (sem física) até chegar perto
+## com roda no chão e sem cair/pular (Lote 54: só assim pode ser congelado)
+func resting() -> bool:
+	if absf(linear_velocity.y) > 1.2:
+		return false
+	for w in wheels:
+		if is_instance_valid(w) and w.is_in_contact():
+			return true
+	return false
+
 var hold_pol := false       # Lote 49: viatura na fila da perseguição (só as 4 mais perto têm física; ver police._phys_cap)
 ## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:

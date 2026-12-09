@@ -14,6 +14,7 @@ var inertia := {}
 var alive := false
 var t := 0.0
 var world2: Node = null
+var _water_in := -1      # Lote 54: −1 fora d'água; 0 entrou devagar (boia); 1 caiu forte morto (afunda)
 var screamed := false   # Lote 45: grito ao cair de altura (só quem está vivo)
 
 const W0 := 11.0         # frequência natural da "mola" (rad/s)
@@ -47,10 +48,13 @@ func _physics_process_body(dt: float) -> void:
 				var m = get_tree().current_scene
 				# Lote 47: o protagonista grita com a própria voz gravada (o grito sintetizado fica para os NPCs)
 				var me: bool = m != null and m.get("player") != null and m.player.body != null and is_instance_valid(m.player.body) and (get_parent() == m.player.body or m.player.body.is_ancestor_of(self))
-				if me and m.get("pvoice") != null and m.pvoice.say("fall"):
-					pass
+				# Lote 54: o protagonista só usa a voz gravada (sem o grito sintetizado por cima)
+				if me:
+					if m.get("pvoice") != null:
+						m.pvoice.say("fall")
 				elif m and m.get("audio"):
 					m.audio.play("scream", hp, 4.0)
+	_hill_clamp()
 	# rigidez: vivo (derrubado) segura bem e relaxa até 45%; morto relaxa em ~1,5 s até 18%
 	var stiff: float = lerpf(1.0, 0.45, clampf(t / 2.5, 0.0, 1.0)) if alive else lerpf(0.85, 0.18, clampf(t / 1.5, 0.0, 1.0))
 	var kp := W0 * W0 * stiff
@@ -88,9 +92,15 @@ func _physics_process_body(dt: float) -> void:
 			continue
 		c.apply_torque(tq)
 		p.apply_torque(-tq * 0.5)
-	# boiar no mar
+	# boiar no mar. Lote 54: corpo que caiu forte na água (>16 m/s) fica no fundo; o resto sobe
+	# DEVAGAR (antes o empuxo de até 2× o peso fazia o corpo afundar e voltar à tona de repente)
 	if world2 != null:
 		var wy: float = world2.WATER_Y
+		var hb = parts.get("hips")
+		if _water_in < 0 and hb != null and is_instance_valid(hb):
+			var hp0: Vector3 = hb.global_position
+			if hp0.y < wy + 0.2 and world2.is_water(hp0.x, hp0.z):
+				_water_in = 1 if hb.linear_velocity.y < -16.0 else 0
 		for n in parts:
 			var b = parts[n]
 			if not is_instance_valid(b):
@@ -98,6 +108,41 @@ func _physics_process_body(dt: float) -> void:
 			var bp: Vector3 = b.global_position
 			if bp.y < wy + 0.1 and world2.is_water(bp.x, bp.z):
 				var depth := clampf((wy + 0.1 - bp.y) * 2.5, 0.0, 1.5)
-				b.apply_central_force(Vector3.UP * b.mass * 9.8 * (0.6 + depth))
+				if _water_in == 1:
+					b.apply_central_force(Vector3.UP * b.mass * 9.8 * 0.85)      # pesado: desce devagar e fica no fundo
+				else:
+					b.apply_central_force(Vector3.UP * b.mass * 9.8 * (0.6 + depth))
 				b.linear_velocity *= 1.0 - minf(0.9, 2.5 * dt)
 				b.angular_velocity *= 1.0 - minf(0.9, 2.0 * dt)
+				if b.linear_velocity.y > 0.7:
+					b.linear_velocity.y = 0.7
+
+
+## Lote 54: nos morros (ilhotas e serra) a colisão é uma malha fina de triângulos e o ragdoll rápido
+## atravessava; cada peça abaixo do relevo volta para cima dele sem velocidade para baixo
+var _m_hill = null
+func _hill_clamp() -> void:
+	if _m_hill == null:
+		_m_hill = get_tree().current_scene
+		if _m_hill == null:
+			return
+	var isl = _m_hill.get("islets")
+	var cty = _m_hill.get("city")
+	for n in parts:
+		var b = parts[n]
+		if not is_instance_valid(b):
+			continue
+		var p: Vector3 = b.global_position
+		var g := 0.0
+		if isl != null:
+			g = isl.ground_h(p.x, p.z)
+		if cty != null and cty.has_method("hill_h"):
+			g = maxf(g, cty.hill_h(p.x, p.z))
+		if g < 0.4:
+			continue
+		# só quem afundou um pouco (atravessou a malha); muito abaixo = dentro da caverna, deixa
+		if p.y < g - 0.18 and p.y > g - 1.3:
+			b.global_position = Vector3(p.x, g + 0.06, p.z)
+			var v: Vector3 = b.linear_velocity
+			if v.y < 0.0:
+				b.linear_velocity = Vector3(v.x * 0.6, 0.0, v.z * 0.6)

@@ -366,7 +366,7 @@ func _t_carchase() -> void:
 		_t_footchase(false)
 		return
 	best.set_meta("suspect", true)
-	main.traffic_sys.crash_mode(best, "flee", 999.0)
+	main.traffic_sys.crash_mode(best, "run", 999.0)
 	task = {"kind": "carchase", "car": best, "t": 0.0, "pos": best.global_position, "state": "chase", "suspect": null, "slow_t": 0.0, "far_t": 0.0, "nodes": [],
 		"title": "PERSEGUIÇÃO", "desc": "Suspeito em fuga num %s · pare o carro e prenda" % main.voices.KIND_NAME.get(best.kind, "carro") if main.get("voices") and "KIND_NAME" in main.voices else "Suspeito em fuga de carro · pare o carro e prenda"}
 
@@ -384,7 +384,9 @@ func _carchase_tick(dt: float) -> void:
 		var a: Dictionary = main.traffic_sys._agent_of(c)
 		var d: float = c.global_position.distance_to(main.player.global_position)
 		if not a.is_empty() and d < 140.0 and a.mode != "stop":
-			a.mode = "flee"
+			if a.mode != "run":
+				a.vlim0 = a.get("vlim0", a.vlim)
+			a.mode = "run"          # Lote 54: foge pelas ruas
 			a.mode_t = 999.0
 		task.far_t = float(task.far_t) + dt if d > 200.0 else 0.0
 		if float(task.far_t) > 25.0:

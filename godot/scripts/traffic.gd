@@ -499,12 +499,12 @@ func _physics_process_body(dt: float) -> void:
 			continue
 		if c == main.player.vehicle:
 			continue
-		var fast: bool = a.get("mode", "") in ["ram", "chase", "flee"]
+		var fast: bool = a.get("mode", "") in ["ram", "chase", "flee", "run"]
 		# OTIMIZAÇÃO: longe (>220 m) e fora da vista o carro congela (sem física/IA); volta a andar a <200 m
 		var dh: float = c.global_position.distance_squared_to(_pp)
 		if (i + _tick) % 20 == 0:
 			# Lote 50: fora da vista congela já a >150 m (antes 220); volta a <135 m (ou se aparecer na tela a <200 m)
-			if not c.hold_far and not fast and dh > 150.0 * 150.0 and main.police.hidden_from_player(c.global_position):
+			if not c.hold_far and not fast and dh > 150.0 * 150.0 and c.resting() and main.police.hidden_from_player(c.global_position):
 				c.hold_far = true
 			elif c.hold_far and (dh < 135.0 * 135.0 or fast or (dh < 200.0 * 200.0 and main.cam.is_position_in_frustum(c.global_position))):
 				c.hold_far = false
@@ -544,6 +544,17 @@ func _drive(a: Dictionary, dt: float) -> void:
 		c.throttle = 0.0
 		c.brake_in = 1.0
 		return
+	elif md == "run":
+		# Lote 54: fuga da polícia PELAS RUAS (a IA normal de faixa e cruzamento, rápida, sem parar no
+		# vermelho e desviando dos carros) — antes "flee" ia em linha reta para longe e batia nos prédios
+		a.mode_t -= dt
+		if a.mode_t <= 0.0:
+			a.mode = ""
+			a.vlim = a.get("vlim0", 11.0)
+			c.max_engine = a.get("eng0", c.max_engine)
+		else:
+			a.vlim = 21.0
+			a.ghost = maxf(a.get("ghost", 0.0), 0.3) if a.get("blk_t", 0.0) > 0.6 else a.get("ghost", 0.0)
 	elif md == "chase" or md == "flee":
 		# batida: o motorista persegue (tenta bater de volta) ou foge a toda
 		a.mode_t -= dt
@@ -574,7 +585,7 @@ func _drive(a: Dictionary, dt: float) -> void:
 		a.wd_p = pos
 		if moved < 3.0:
 			a.wd_n = a.get("wd_n", 0) + 1
-			if a.wd_n >= 2 and (pos.distance_to(main.player.global_position) > 55.0 or not _in_view(pos)):
+			if a.wd_n >= 2 and a.get("mode", "") != "run" and (pos.distance_to(main.player.global_position) > 55.0 or not _in_view(pos)):
 				_respawn(a)
 				a.wd_n = 0
 				return
@@ -601,7 +612,7 @@ func _drive(a: Dictionary, dt: float) -> void:
 		var big: bool = c.body_size.z > 6.0
 		# semáforo: começa a frear com antecedência (distância de frenagem ~3,5 m/s²) e para na linha
 		var stop_d := along - 11.0
-		var red: bool = not green(axis, a.n) and stop_d > -0.5 and not (yellow(axis, a.n) and stop_d < 6.0) and _signal_ok(a.n)
+		var red: bool = a.get("mode", "") != "run" and not green(axis, a.n) and stop_d > -0.5 and not (yellow(axis, a.n) and stop_d < 6.0) and _signal_ok(a.n)
 		if red and along < 40.0:
 			vt = minf(vt, sqrt(2.0 * 3.5 * maxf(0.0, stop_d - 0.5)))
 			if stop_d < 1.0:
@@ -978,6 +989,8 @@ func crash_mode(car, md: String, t: float) -> bool:
 	var a := _agent_of(car)
 	if a.is_empty() or a.bus:
 		return false
+	if md == "run" and a.get("mode", "") != "run":
+		a.vlim0 = a.vlim
 	a.mode = md
 	a.mode_t = t
 	a.eng0 = car.max_engine
