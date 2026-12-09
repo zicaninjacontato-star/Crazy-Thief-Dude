@@ -897,9 +897,8 @@ func _fps_tick() -> void:
 		var need := maxf(c, g)
 		var pode := 1000.0 / maxf(need, 1.0)
 		var vs := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
-		fps_text = "%d FPS · quadro %.0f ms (pior %.0f) · CPU %.1f · GPU %.1f ms · pode ~%d FPS%s · %s · b%s" % [
-			roundi(fps_show), fm, _fps_worst / 1000.0, c, g, mini(roundi(pode), 999), " · vsync" if vs else "",
-			RenderingServer.get_video_adapter_name(), build_id]
+		fps_text = "%d FPS · %.0f ms (pior %.0f) · CPU %.1f · GPU %.1f · pode ~%d%s · b%s" % [
+			roundi(fps_show), fm, _fps_worst / 1000.0, c, g, mini(roundi(pode), 999), " · vsync" if vs else "", build_id]
 		_fps_us = 0
 		_fps_frames = 0
 		_fps_worst = 0
@@ -4416,7 +4415,11 @@ func _test9(v: String) -> void:
 					"nocity": world2.visible = false
 	if v == "bench":
 		var spots := [[Vector3(0, 0.3, -32), 0.0], [Vector3(-64, 0.3, 40), 1.6], [Vector3(120, 0.3, -96), 3.1], [Vector3(250, 1.3, 30), -1.57], [Vector3(-40, 0.3, 230), 0.8], [Vector3(60, 0.3, 140), 2.4]]
+		if OS.get_environment("BVILA") != "":
+			spots = [[Vector3(205, 0.3, -542), 0.0], [Vector3(205, 0.3, -542), 1.57], [Vector3(205, 0.3, -542), 3.14], [Vector3(160, 0.3, -600), -1.57], [Vector3(250, 0.3, -620), 0.8], [Vector3(210, 0.3, -500), 0.0]]
 		var si: int = (frames - 10) / 14
+		if frames >= 10 and si < spots.size() and (frames - 10) % 14 == 13:
+			print("BSPOT ", si, " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " objs=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
 		if frames >= 10 and si < spots.size():
 			var f: int = (frames - 10) % 14
 			if f == 0:

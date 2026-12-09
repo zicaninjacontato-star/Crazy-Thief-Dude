@@ -131,10 +131,11 @@ func _flush() -> void:
 			st[k] = st.get(k, 0) + 1
 		print("MATSTAT ", st, " total=", _batch.size())
 	for mat in _batch:
-		var mi := MeshInstance3D.new()
-		mi.mesh = _batch[mat].commit()
-		mi.material_override = mat
-		add_child(mi)
+		for ck in _batch[mat]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = _batch[mat][ck].commit()
+			mi.material_override = mat
+			add_child(mi)
 	_batch.clear()
 
 func _center(i: int) -> float:
@@ -175,20 +176,27 @@ func _vc_key(mat: Material):
 		_vc_mats[key] = vm
 	return key
 
+## Lote 45b: os lotes são separados também por pedaço do mapa (BATCH_CELL m). Antes cada material
+## era UMA malha cobrindo o mapa inteiro: a câmera e principalmente a SOMBRA desenhavam a cidade
+## toda (≈450 mil triângulos só na sombra). Mesmo material e mesma aparência; só dá para cortar.
+const BATCH_CELL := 256.0
+func _bst(mat: Material, at: Vector3) -> SurfaceTool:
+	var ck := Vector2i(floori(at.x / BATCH_CELL), floori(at.z / BATCH_CELL))
+	if not _batch.has(mat):
+		_batch[mat] = {}
+	var d: Dictionary = _batch[mat]
+	if not d.has(ck):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		d[ck] = st
+	return d[ck]
+
 func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 	var key = _vc_key(mat)
 	if key == null:
-		if not _batch.has(mat):
-			var st := SurfaceTool.new()
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-			_batch[mat] = st
-		_batch[mat].append_from(mesh, 0, xf)
+		_bst(mat, xf.origin).append_from(mesh, 0, xf)
 		return
 	var vm: StandardMaterial3D = _vc_mats[key]
-	if not _batch.has(vm):
-		var st2 := SurfaceTool.new()
-		st2.begin(Mesh.PRIMITIVE_TRIANGLES)
-		_batch[vm] = st2
 	var col: Color = (mat as StandardMaterial3D).albedo_color
 	if key == "emi":
 		var sm: StandardMaterial3D = mat
@@ -199,7 +207,7 @@ func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
 	var tg = arr[Mesh.ARRAY_TANGENT]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var stv: SurfaceTool = _batch[vm]
+	var stv: SurfaceTool = _bst(vm, xf.origin)
 	var has_tg: bool = tg != null and tg.size() >= vs.size() * 4
 	for i in ix:
 		stv.set_color(col)
