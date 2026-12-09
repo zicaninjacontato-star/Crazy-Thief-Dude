@@ -141,6 +141,7 @@ func _flush() -> void:
 			add_child(mi)
 	_batch.clear()
 	_bcount.clear()
+	_sh_flush()
 
 func _center(i: int) -> float:
 	return (i - (N - 1) * 0.5) * CELL
@@ -210,6 +211,71 @@ func _is_flat(arr: Array, xf: Transform3D) -> bool:
 		y1 = maxf(y1, y)
 	return y1 <= 0.22 and y1 - y0 <= 0.3
 
+## Lote 53: SOMBRA em pedaços menores. Os lotes da cidade têm 256 m: a sombra do sol (45–75 m) desenhava
+## o lote inteiro em cada divisão (no celular ~140 mil triângulos só de sombra). Agora a peça opaca vai
+## para o lote normal SEM projetar sombra e uma cópia só de posições vai para um lote "só sombra" de
+## SH_CELL m (mesma geometria = mesma sombra; material liso com o mesmo modo de face).
+const SH_CELL := 64.0
+static var SH_SPLIT := OS.get_environment("NOSHSPLIT") != "1"
+var _sh := {}
+var _sh_mats := {}
+func _sh_ok(mat: Material) -> bool:
+	return _sh_ok_s(mat)
+
+static func _sh_ok_s(mat: Material) -> bool:
+	if not (mat is BaseMaterial3D):
+		return false
+	var m: BaseMaterial3D = mat
+	return m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not m.grow and m.billboard_mode == BaseMaterial3D.BILLBOARD_DISABLED
+
+func _sh_add(arr: Array, xf: Transform3D, mat: BaseMaterial3D) -> void:
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var key := Vector3i(floori(xf.origin.x / SH_CELL), floori(xf.origin.z / SH_CELL), int(mat.cull_mode))
+	if not _sh.has(key):
+		_sh[key] = [PackedVector3Array(), PackedInt32Array()]
+	var e: Array = _sh[key]
+	var pv: PackedVector3Array = e[0]
+	var pi: PackedInt32Array = e[1]
+	var base := pv.size()
+	pv.append_array(xf * vs)
+	var ix = arr[Mesh.ARRAY_INDEX]
+	if ix != null and (ix as PackedInt32Array).size() > 0:
+		var o := pi.size()
+		pi.append_array(ix)
+		if base != 0:
+			for k in (ix as PackedInt32Array).size():
+				pi[o + k] += base
+	else:
+		var o2 := pi.size()
+		pi.resize(o2 + vs.size())
+		for k in vs.size():
+			pi[o2 + k] = base + k
+	e[0] = pv
+	e[1] = pi
+
+func _sh_flush() -> void:
+	for key in _sh:
+		var e: Array = _sh[key]
+		if (e[0] as PackedVector3Array).is_empty():
+			continue
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = e[0]
+		arr[Mesh.ARRAY_INDEX] = e[1]
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		if not _sh_mats.has(key.z):
+			var sm := StandardMaterial3D.new()
+			sm.cull_mode = key.z
+			_sh_mats[key.z] = sm
+		var mi := MeshInstance3D.new()
+		mi.name = "shadow"
+		mi.mesh = am
+		mi.material_override = _sh_mats[key.z]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		add_child(mi)
+	_sh.clear()
+
 func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 	_batch_arrays(MCPU.prim(mesh), xf, mat)
 
@@ -218,8 +284,12 @@ func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 var _bcount := {}
 func _batch_arrays(arr: Array, xf: Transform3D, mat: Material) -> void:
 	var key = _vc_key(mat)
+	var noc := _is_flat(arr, xf)
+	if not noc and SH_SPLIT and _sh_ok(mat):
+		_sh_add(arr, xf, mat)
+		noc = true
 	if key == null:
-		MCPU.append(_bst(mat, xf.origin, _is_flat(arr, xf)), arr, xf, _bcount)
+		MCPU.append(_bst(mat, xf.origin, noc), arr, xf, _bcount)
 		return
 	var vm: StandardMaterial3D = _vc_mats[key]
 	var col: Color = (mat as StandardMaterial3D).albedo_color
@@ -231,7 +301,7 @@ func _batch_arrays(arr: Array, xf: Transform3D, mat: Material) -> void:
 	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
 	var tg = arr[Mesh.ARRAY_TANGENT]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var stv: SurfaceTool = _bst(vm, xf.origin, _is_flat(arr, xf))
+	var stv: SurfaceTool = _bst(vm, xf.origin, noc)
 	var has_tg: bool = tg != null and tg.size() >= vs.size() * 4
 	for i in ix:
 		stv.set_color(col)
@@ -1891,13 +1961,36 @@ func _mm_cells(mesh: Mesh, mat: Material, xf: Array, shadow := true) -> Dictiona
 		map[k] = [key, groups[key].size()]
 		groups[key].append(xf[k])
 	var cells := {}
+	var split := shadow and SH_SPLIT
 	for key in groups:
 		var mmi := _multimesh(mesh, mat, groups[key])
-		if not shadow:
+		if not shadow or split:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cells[key] = mmi
+	# Lote 53: sombra em pedaços de SH_CELL m (mesmas instâncias, mesmo material; só a sombra)
+	var smap: Array = []
+	if split:
+		var sg := {}
+		smap.resize(xf.size())
+		for k in xf.size():
+			var o2: Vector3 = xf[k].origin
+			var key2 := Vector2i(floori(o2.x / SH_CELL), floori(o2.z / SH_CELL))
+			if not sg.has(key2):
+				sg[key2] = []
+			smap[k] = [key2, sg[key2].size()]
+			sg[key2].append(xf[k])
+		var scells := {}
+		for key2 in sg:
+			var smi := _multimesh(mesh, mat, sg[key2])
+			smi.name = "shadow"
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			scells[key2] = smi
+		for k in smap.size():
+			smap[k] = [scells[smap[k][0]], smap[k][1]]
 	for k in map.size():
 		map[k] = [cells[map[k][0]], map[k][1]]
+		if split:
+			map[k].append_array(smap[k])
 	return {"mesh": mesh, "mat": mat, "cells": cells.values(), "map": map}
 
 func _pget(key: String, idx: int) -> Transform3D:
@@ -1907,6 +2000,8 @@ func _pget(key: String, idx: int) -> Transform3D:
 func _pset(key: String, idx: int, xf: Transform3D) -> void:
 	var m: Array = pmm[key].map[idx]
 	(m[0] as MultiMeshInstance3D).multimesh.set_instance_transform(m[1], xf)
+	if m.size() > 2:
+		(m[2] as MultiMeshInstance3D).multimesh.set_instance_transform(m[3], xf)
 
 func _multimesh(mesh: Mesh, mat: Material, xf: Array) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()

@@ -27,10 +27,7 @@ static func box(size: Vector3, sub := Vector3i.ZERO) -> Array:
 		_box_tpl[sub] = u.get_mesh_arrays()
 	var t: Array = _box_tpl[sub]
 	var out: Array = t.duplicate()
-	var vs: PackedVector3Array = (t[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-	for i in vs.size():
-		vs[i] = vs[i] * size
-	out[Mesh.ARRAY_VERTEX] = vs
+	out[Mesh.ARRAY_VERTEX] = Transform3D(Basis.from_scale(size), Vector3.ZERO) * (t[Mesh.ARRAY_VERTEX] as PackedVector3Array)
 	return out
 
 ## arrays de uma primitiva (caixa pelo molde; prisma/cilindro/esfera… em cache pelos parâmetros)
@@ -144,3 +141,110 @@ static func commit(st: SurfaceTool, into: ArrayMesh = null) -> ArrayMesh:
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	remember(am, si, arr)
 	return am
+
+## Lote 53: junta superfícies com arrays inteiros (transformação de PackedVector3Array é feita em C++),
+## sem o laço vértice a vértice do SurfaceTool (no celular custava 20–34 ms por carro no LOD médio).
+## Use um acumulador por (material, formato, índice); todas as superfícies dele têm o mesmo formato.
+static func acc_new() -> Dictionary:
+	return {"v": PackedVector3Array(), "n": PackedVector3Array(), "t": PackedFloat32Array(),
+		"c": PackedColorArray(), "u": PackedVector2Array(), "u2": PackedVector2Array(), "i": PackedInt32Array(),
+		"hn": false, "ht": false, "hc": false, "hu": false, "hu2": false, "hi": false, "first": true}
+
+static func acc_add(acc: Dictionary, a: Array, xf: Transform3D) -> void:
+	if a.is_empty():
+		return
+	var vs: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var nv := vs.size()
+	if nv == 0:
+		return
+	var ns = a[Mesh.ARRAY_NORMAL]
+	var tg = a[Mesh.ARRAY_TANGENT]
+	var cs = a[Mesh.ARRAY_COLOR]
+	var uv = a[Mesh.ARRAY_TEX_UV]
+	var uv2 = a[Mesh.ARRAY_TEX_UV2]
+	var ix = a[Mesh.ARRAY_INDEX]
+	var has_n: bool = ns != null and (ns as PackedVector3Array).size() == nv
+	var has_t: bool = tg != null and (tg as PackedFloat32Array).size() >= nv * 4
+	var has_c: bool = cs != null and (cs as PackedColorArray).size() == nv
+	var has_u: bool = uv != null and (uv as PackedVector2Array).size() == nv
+	var has_u2: bool = uv2 != null and (uv2 as PackedVector2Array).size() == nv
+	var has_i: bool = ix != null and (ix as PackedInt32Array).size() > 0
+	if acc.first:
+		acc.first = false
+		acc.hn = has_n; acc.ht = has_t; acc.hc = has_c; acc.hu = has_u; acc.hu2 = has_u2; acc.hi = has_i
+	var base: int = (acc.v as PackedVector3Array).size()
+	var vv: PackedVector3Array = acc.v
+	vv.append_array(xf * vs)
+	acc.v = vv
+	var rot := Transform3D(xf.basis, Vector3.ZERO)
+	if acc.hn:
+		var nn: PackedVector3Array = acc.n
+		if has_n:
+			nn.append_array(rot * (ns as PackedVector3Array))
+		else:
+			var z := PackedVector3Array(); z.resize(nv); z.fill(Vector3.UP); nn.append_array(z)
+		acc.n = nn
+	if acc.ht:
+		var tt: PackedFloat32Array = acc.t
+		var o := tt.size()
+		tt.resize(o + nv * 4)
+		for i in nv:
+			var w := Vector3(0, 0, 1)
+			var sg := 1.0
+			if has_t:
+				w = xf.basis * Vector3(tg[i * 4], tg[i * 4 + 1], tg[i * 4 + 2])
+				sg = tg[i * 4 + 3]
+			tt[o + i * 4] = w.x; tt[o + i * 4 + 1] = w.y; tt[o + i * 4 + 2] = w.z; tt[o + i * 4 + 3] = sg
+		acc.t = tt
+	if acc.hc:
+		var cc: PackedColorArray = acc.c
+		if has_c:
+			cc.append_array(cs)
+		else:
+			var z2 := PackedColorArray(); z2.resize(nv); z2.fill(Color.WHITE); cc.append_array(z2)
+		acc.c = cc
+	if acc.hu:
+		var u1: PackedVector2Array = acc.u
+		if has_u:
+			u1.append_array(uv)
+		else:
+			var z3 := PackedVector2Array(); z3.resize(nv); u1.append_array(z3)
+		acc.u = u1
+	if acc.hu2:
+		var u2: PackedVector2Array = acc.u2
+		if has_u2:
+			u2.append_array(uv2)
+		else:
+			var z4 := PackedVector2Array(); z4.resize(nv); u2.append_array(z4)
+		acc.u2 = u2
+	if acc.hi:
+		var ii: PackedInt32Array = acc.i
+		var o2 := ii.size()
+		if has_i:
+			var src: PackedInt32Array = ix
+			ii.append_array(src)
+			if base != 0:
+				for k in src.size():
+					ii[o2 + k] += base
+		else:
+			ii.resize(o2 + nv)
+			for k in nv:
+				ii[o2 + k] = base + k
+		acc.i = ii
+
+static func acc_commit(acc: Dictionary, am: ArrayMesh) -> bool:
+	if (acc.v as PackedVector3Array).is_empty():
+		return false
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = acc.v
+	if acc.hn: arr[Mesh.ARRAY_NORMAL] = acc.n
+	if acc.ht: arr[Mesh.ARRAY_TANGENT] = acc.t
+	if acc.hc: arr[Mesh.ARRAY_COLOR] = acc.c
+	if acc.hu: arr[Mesh.ARRAY_TEX_UV] = acc.u
+	if acc.hu2: arr[Mesh.ARRAY_TEX_UV2] = acc.u2
+	if acc.hi: arr[Mesh.ARRAY_INDEX] = acc.i
+	var si := am.get_surface_count()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	remember(am, si, arr)
+	return true

@@ -414,7 +414,6 @@ func _mid_build(parts: Array, sig: int) -> void:
 	if am == null:
 		mid_builds += 1
 		var sts := {}
-		var cnt := {}
 		var keys := []
 		var mrid := {}
 		for mi in parts:
@@ -433,19 +432,16 @@ func _mid_build(parts: Array, sig: int) -> void:
 				var ix: bool = (mi.mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_INDEX) != 0
 				var key := [mrid[r], fm, ix]
 				if not sts.has(key):
-					var st := SurfaceTool.new()
-					st.begin(Mesh.PRIMITIVE_TRIANGLES)
-					sts[key] = st
+					sts[key] = MCPU.acc_new()
 					keys.append(key)
-				MCPU.append(sts[key], MCPU.surf(mi.mesh, si), xf, cnt)      # Lote 52: sem ler de volta da GPU
+				MCPU.acc_add(sts[key], MCPU.surf(mi.mesh, si), xf)      # Lote 53: arrays inteiros, sem laço por vértice
 		am = ArrayMesh.new()
 		if OS.get_environment("MIDORD") == "1":
 			keys.reverse()
 		var roles := PackedInt32Array()
 		for key2 in keys:
-			var st2: SurfaceTool = sts[key2]
-			MCPU.commit(st2, am)
-			roles.append(key2[0])
+			if MCPU.acc_commit(sts[key2], am):
+				roles.append(key2[0])
 		am.set_meta("roles", roles)
 		if _mid_cache.size() > 96:
 			_mid_cache.clear()
@@ -993,9 +989,9 @@ func _deform(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float,
 	if mn != null and mn.get("player") != null and mn.player.vehicle == self:
 		_deform_now(root, pt, dir, depth, radius, stretch)
 		return
-	if _dq.size() > 24:
+	while _dq.size() > 60:
 		_dq.pop_front()
-	_dq.append([self, root, pt, dir, depth, radius, stretch])
+	_deform_split(root, pt, dir, depth, radius, stretch)
 
 static func _deform_queue() -> void:
 	var f := Engine.get_physics_frames()
@@ -1008,103 +1004,119 @@ static func _deform_queue() -> void:
 			j[0]._mid_off()
 			j[0]._mid_chk = maxf(j[0]._mid_chk, 1.0)
 			var t0 := Time.get_ticks_usec()
-			j[0]._deform_now(j[1], j[2], j[3], j[4], j[5], j[6])
+			if j[1] is MeshInstance3D and is_instance_valid(j[7]):
+				j[0]._deform_mesh(j[1], j[7], j[2], j[3], j[4], j[5], j[6])
 			if _SPK and Time.get_ticks_usec() - t0 > 8000:
 				print("SPKD deformq ms=", (Time.get_ticks_usec() - t0) / 1000, " fila=", _dq.size())
 			return
 
 func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
 	for n in root.find_children("*", "MeshInstance3D", true, false):
+		_deform_mesh(n as MeshInstance3D, root, pt, dir, depth, radius, stretch)
+
+## Lote 53: fila por PEÇA (não por carro): cada passo de física amassa uma malha só. Antes uma batida
+## amassava todas as peças do carro no mesmo quadro (12–20 ms no celular).
+func _deform_split(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
+	for n in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
-		if mi.mesh == null or not (mi.mesh is ArrayMesh) or mi.get_parent() is VehicleWheel3D or mi.name == "lod" or not mi.visible:
+		if mi.mesh == null or not (mi.mesh is ArrayMesh) or mi.get_parent() is VehicleWheel3D or mi.name == "lod" or mi.name == "mid" or not mi.visible:
 			continue
-		# a malha unida do LOD médio NÃO se amassa: ela é refeita das peças (que amassam) pela assinatura.
-		# Amassar ela custava muito (10–20 mil vértices em GDScript a cada batida = engasgo na perseguição)
-		# e dava erro de índice quando ela era refeita com outro número de vértices.
-		if mi == _mid or mi.name == "mid":
-			continue
-		# não amassa o motorista/piloto (moto: ele fica dentro do modelo)
-		var anc: Node = mi.get_parent()
-		var person := false
-		while anc != null and anc != root:
-			if anc.has_method("set_far"):
-				person = true
-				break
-			anc = anc.get_parent()
-		if person:
-			continue
-		var mesh := mi.mesh as ArrayMesh
 		var xf: Transform3D = (model_root.global_transform.affine_inverse() * mi.global_transform)
-		var inv := xf.affine_inverse()
-		var lp: Vector3 = inv * pt
-		var ldir: Vector3 = (inv.basis * dir).normalized()
-		var pa: Vector3 = ldir.cross(Vector3.UP).normalized() if absf(ldir.y) < 0.9 else Vector3.RIGHT
-		var pb: Vector3 = ldir.cross(pa).normalized()
-		var aabb := mesh.get_aabb().grow(radius / minf(stretch.x, minf(stretch.y, stretch.z)))
-		if not aabb.has_point(lp):
+		var lp: Vector3 = xf.affine_inverse() * pt
+		if not mi.mesh.get_aabb().grow(radius / minf(stretch.x, minf(stretch.y, stretch.z))).has_point(lp):
 			continue
-		var m0: ArrayMesh = mi.get_meta("mesh0") if mi.has_meta("mesh0") else mesh
-		var maxd: float = 0.42 if body_size.z > 6.5 else 0.2      # amassado máximo por ponto
-		# vértices guardados na própria malha (meta "vc"): sem copiar todos os arrays de cada superfície só
-		# para descobrir que a batida não chega nela
-		var vc: Array = _vcache(mesh)
-		var hit_s := {}
-		for si in vc.size():
-			var vv: PackedVector3Array = vc[si]
-			for v in vv:
-				if ((v - lp) * stretch).length_squared() < radius * radius:
-					hit_s[si] = true
-					break
-		if hit_s.is_empty():
-			continue
-		var v0c: Array = _vcache(m0)
-		var out := ArrayMesh.new()
-		var changed := false
-		var out_vc: Array = []
-		for si in mesh.get_surface_count():
-			var arr: Array = MCPU.surf(mesh, si)
-			if not hit_s.has(si):
-				out_vc.append(vc[si])
-				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-				MCPU.remember(out, si, arr)
-				out.surface_set_material(si, mesh.surface_get_material(si))
-				continue
-			arr = arr.duplicate()           # os arrays guardados são compartilhados: amassar numa cópia
-			var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-			var v0s: PackedVector3Array = v0c[si] if si < v0c.size() and (v0c[si] as PackedVector3Array).size() == vs.size() else vs.duplicate()
-			var any := false
-			for vi in vs.size():
-				var v: Vector3 = vs[vi]
-				var dd := ((v - lp) * stretch).length()
-				if dd < radius:
-					var f := 1.0 - dd / radius
-					# afunda + vincos (enrugado) para a lataria não ficar "lisa" depois da batida
-					# vinco calculado só nas coordenadas da superfície (perpendiculares à batida): a chapa e a
-					# face interna amassam juntas (antes a face interna escura atravessava a porta)
-					var crease := sin(v.dot(pa) * 21.0) * sin(v.dot(pb) * 17.0)
-					var nv: Vector3 = v - ldir * (depth * f * f + crease * depth * 0.16 * f)
-					var off: Vector3 = nv - v0s[vi]
-					if off.length() > maxd:
-						nv = v0s[vi] + off.normalized() * maxd
-					vs[vi] = nv
-					any = true
-			if any:
-				changed = true
-				arr[Mesh.ARRAY_VERTEX] = vs
-				arr[Mesh.ARRAY_NORMAL] = _normals(vs, arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array())
-				if arr[Mesh.ARRAY_TANGENT] != null:
-					arr[Mesh.ARRAY_TANGENT] = null
-			out_vc.append(vs)
+		_dq.append([self, mi, pt, dir, depth, radius, stretch, root])
+
+func _deform_mesh(mi: MeshInstance3D, root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
+	if mi.mesh == null or not (mi.mesh is ArrayMesh) or mi.get_parent() is VehicleWheel3D or mi.name == "lod" or not mi.visible:
+		return
+	# a malha unida do LOD médio NÃO se amassa: ela é refeita das peças (que amassam) pela assinatura.
+	# Amassar ela custava muito (10–20 mil vértices em GDScript a cada batida = engasgo na perseguição)
+	# e dava erro de índice quando ela era refeita com outro número de vértices.
+	if mi == _mid or mi.name == "mid":
+		return
+	# não amassa o motorista/piloto (moto: ele fica dentro do modelo)
+	var anc: Node = mi.get_parent()
+	var person := false
+	while anc != null and anc != root:
+		if anc.has_method("set_far"):
+			person = true
+			break
+		anc = anc.get_parent()
+	if person:
+		return
+	var mesh := mi.mesh as ArrayMesh
+	var xf: Transform3D = (model_root.global_transform.affine_inverse() * mi.global_transform)
+	var inv := xf.affine_inverse()
+	var lp: Vector3 = inv * pt
+	var ldir: Vector3 = (inv.basis * dir).normalized()
+	var pa: Vector3 = ldir.cross(Vector3.UP).normalized() if absf(ldir.y) < 0.9 else Vector3.RIGHT
+	var pb: Vector3 = ldir.cross(pa).normalized()
+	var aabb := mesh.get_aabb().grow(radius / minf(stretch.x, minf(stretch.y, stretch.z)))
+	if not aabb.has_point(lp):
+		return
+	var m0: ArrayMesh = mi.get_meta("mesh0") if mi.has_meta("mesh0") else mesh
+	var maxd: float = 0.42 if body_size.z > 6.5 else 0.2      # amassado máximo por ponto
+	# vértices guardados na própria malha (meta "vc"): sem copiar todos os arrays de cada superfície só
+	# para descobrir que a batida não chega nela
+	var vc: Array = _vcache(mesh)
+	var hit_s := {}
+	for si in vc.size():
+		var vv: PackedVector3Array = vc[si]
+		for v in vv:
+			if ((v - lp) * stretch).length_squared() < radius * radius:
+				hit_s[si] = true
+				break
+	if hit_s.is_empty():
+		return
+	var v0c: Array = _vcache(m0)
+	var out := ArrayMesh.new()
+	var changed := false
+	var out_vc: Array = []
+	for si in mesh.get_surface_count():
+		var arr: Array = MCPU.surf(mesh, si)
+		if not hit_s.has(si):
+			out_vc.append(vc[si])
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			MCPU.remember(out, si, arr)
 			out.surface_set_material(si, mesh.surface_get_material(si))
-		if false:
-			print("DEF porta mesh=", mi.material_override.resource_name if mi.material_override else "-", " col=", mi.material_override.albedo_color if mi.material_override is StandardMaterial3D else "", " changed=", changed, " lp=", lp.snapped(Vector3.ONE * 0.01), " aabb=", mesh.get_aabb())
-		if changed:
-			if not mi.has_meta("mesh0"):
-				mi.set_meta("mesh0", mesh)
-			out.set_meta("vc", out_vc)
-			mi.mesh = out
+			return
+		arr = arr.duplicate()           # os arrays guardados são compartilhados: amassar numa cópia
+		var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+		var v0s: PackedVector3Array = v0c[si] if si < v0c.size() and (v0c[si] as PackedVector3Array).size() == vs.size() else vs.duplicate()
+		var any := false
+		for vi in vs.size():
+			var v: Vector3 = vs[vi]
+			var dd := ((v - lp) * stretch).length()
+			if dd < radius:
+				var f := 1.0 - dd / radius
+				# afunda + vincos (enrugado) para a lataria não ficar "lisa" depois da batida
+				# vinco calculado só nas coordenadas da superfície (perpendiculares à batida): a chapa e a
+				# face interna amassam juntas (antes a face interna escura atravessava a porta)
+				var crease := sin(v.dot(pa) * 21.0) * sin(v.dot(pb) * 17.0)
+				var nv: Vector3 = v - ldir * (depth * f * f + crease * depth * 0.16 * f)
+				var off: Vector3 = nv - v0s[vi]
+				if off.length() > maxd:
+					nv = v0s[vi] + off.normalized() * maxd
+				vs[vi] = nv
+				any = true
+		if any:
+			changed = true
+			arr[Mesh.ARRAY_VERTEX] = vs
+			arr[Mesh.ARRAY_NORMAL] = _normals(vs, arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array())
+			if arr[Mesh.ARRAY_TANGENT] != null:
+				arr[Mesh.ARRAY_TANGENT] = null
+		out_vc.append(vs)
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		MCPU.remember(out, si, arr)
+		out.surface_set_material(si, mesh.surface_get_material(si))
+	if false:
+		print("DEF porta mesh=", mi.material_override.resource_name if mi.material_override else "-", " col=", mi.material_override.albedo_color if mi.material_override is StandardMaterial3D else "", " changed=", changed, " lp=", lp.snapped(Vector3.ONE * 0.01), " aabb=", mesh.get_aabb())
+	if changed:
+		if not mi.has_meta("mesh0"):
+			mi.set_meta("mesh0", mesh)
+		out.set_meta("vc", out_vc)
+		mi.mesh = out
 
 ## vértices de cada superfície de uma malha, guardados nela (malhas de modelo são compartilhadas entre
 ## carros iguais: a leitura vale para todos; malha amassada é só deste carro)

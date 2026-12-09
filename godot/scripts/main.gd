@@ -2,6 +2,7 @@ extends Node3D
 ## Fatia de teste: monta ambiente (céu, sol, sombras, tonemap), cidade, jogador, carros, pedestres e polícia.
 
 const City := preload("res://scripts/city.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 const Player := preload("res://scripts/player.gd")
 const Car := preload("res://scripts/car.gd")
 const Ped := preload("res://scripts/ped.gd")
@@ -237,6 +238,8 @@ func _ready() -> void:
 		await _lstep(0.76, "Trânsito, barcos e aeronaves")
 	_spawn_extras()
 	_lprof("extras (veiculos especiais, aeroporto, ilhotas, base)")
+	_split_shadows([city, world2, islets, airport])
+	_lprof("sombra em pedaços")
 	if async_load:
 		await _lstep(0.86, "Pessoas e carros")
 	_spawn_population()
@@ -710,6 +713,93 @@ func _lprof(what: String) -> void:
 	_lt = now
 
 ## passo do carregamento: atualiza a barra e deixa a tela desenhar (2 quadros)
+## Lote 53: malhas fixas GRANDES (ilhotas, via expressa, túnel, faixas da praia, morros...) entravam
+## inteiras na sombra do sol em todo quadro (a caixa delas sempre encosta na área da sombra). Aqui elas
+## param de projetar sombra e ganham uma cópia SÓ DE SOMBRA cortada em pedaços de 64 m (mesmos
+## triângulos, material liso com o mesmo modo de face): a imagem fica igual e a GPU só desenha na sombra
+## os pedaços perto do jogador.
+const SH_BIG := 110.0
+func _split_shadows(roots: Array) -> void:
+	if not City.SH_SPLIT:
+		return
+	var mats := {}
+	var made := 0
+	var t0 := Time.get_ticks_usec()
+	for r in roots:
+		if r == null or not is_instance_valid(r):
+			continue
+		for n in r.find_children("*", "MeshInstance3D", true, false):
+			var mi: MeshInstance3D = n
+			if mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON or not (mi.mesh is ArrayMesh) or not mi.is_visible_in_tree():
+				continue
+			var ab: AABB = mi.global_transform * mi.get_aabb()
+			if maxf(ab.size.x, ab.size.z) < SH_BIG:
+				continue
+			var anc: Node = mi.get_parent()
+			var moving := false
+			while anc != null and anc != r:
+				if anc.get("model_root") != null or anc.has_method("set_far") or anc is RigidBody3D or anc is AnimatableBody3D or anc is CharacterBody3D:
+					moving = true
+					break
+				anc = anc.get_parent()
+			if moving:
+				continue
+			var am: ArrayMesh = mi.mesh
+			var ok := true
+			var culls := []
+			for si in am.get_surface_count():
+				var m: Material = mi.get_active_material(si)
+				if not City._sh_ok_s(m) or am.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+					ok = false
+					break
+				culls.append(int((m as BaseMaterial3D).cull_mode))
+			if not ok:
+				continue
+			var xf := mi.global_transform
+			var cells := {}
+			for si in am.get_surface_count():
+				var a: Array = MCPU.surf(am, si)
+				if a.is_empty():
+					continue
+				var vs: PackedVector3Array = xf * (a[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+				var ix = a[Mesh.ARRAY_INDEX]
+				var idx: PackedInt32Array = ix if ix != null and (ix as PackedInt32Array).size() > 0 else PackedInt32Array(range(vs.size()))
+				for t in range(0, idx.size() - 2, 3):
+					var p0 := vs[idx[t]]
+					var p1 := vs[idx[t + 1]]
+					var p2 := vs[idx[t + 2]]
+					var cx := (p0.x + p1.x + p2.x) / 3.0
+					var cz := (p0.z + p1.z + p2.z) / 3.0
+					var key := Vector3i(floori(cx / City.SH_CELL), floori(cz / City.SH_CELL), culls[si])
+					if not cells.has(key):
+						cells[key] = []
+					var pv: Array = cells[key]      # Array normal (referência): PackedArray copiaria a cada append
+					pv.append(p0)
+					pv.append(p1)
+					pv.append(p2)
+			if cells.is_empty():
+				continue
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for key in cells:
+				var arr := []
+				arr.resize(Mesh.ARRAY_MAX)
+				arr[Mesh.ARRAY_VERTEX] = PackedVector3Array(cells[key])
+				var sm := ArrayMesh.new()
+				sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+				if not mats.has(key.z):
+					var mm := StandardMaterial3D.new()
+					mm.cull_mode = key.z
+					mats[key.z] = mm
+				var smi := MeshInstance3D.new()
+				smi.name = "shadow"
+				smi.mesh = sm
+				smi.material_override = mats[key.z]
+				smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				r.add_child(smi)
+				made += 1
+	if shot != "":
+		print("SHSPLIT pedacos=", made, " ms=", (Time.get_ticks_usec() - t0) / 1000)
+
 func _lstep(p: float, what: String) -> void:
 	if title:
 		title.progress(p, what)
@@ -5030,6 +5120,63 @@ func _test9(v: String) -> void:
 		var spots := [[Vector3(0, 0.3, -32), 0.0], [Vector3(-64, 0.3, 40), 1.6], [Vector3(120, 0.3, -96), 3.1], [Vector3(250, 1.3, 30), -1.57], [Vector3(-40, 0.3, 230), 0.8], [Vector3(60, 0.3, 140), 2.4]]
 		if OS.get_environment("BVILA") != "":
 			spots = [[Vector3(205, 0.3, -542), 0.0], [Vector3(205, 0.3, -542), 1.57], [Vector3(205, 0.3, -542), 3.14], [Vector3(160, 0.3, -600), -1.57], [Vector3(250, 0.3, -620), 0.8], [Vector3(210, 0.3, -500), 0.0]]
+		if frames == 6 and OS.get_environment("BNOSH") == "1" and sun:
+			sun.shadow_enabled = false
+		if frames == 8 and OS.get_environment("BSHOFF") != "":
+			var cat := OS.get_environment("BSHOFF")
+			var cnt := 0
+			for gi in get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+				var a: Node = gi
+				var c := "other"
+				while a != null:
+					if a.get("model_root") != null:
+						c = "cars"; break
+					if a.has_method("set_far"):
+						c = "peds"; break
+					if a == city:
+						c = "city"; break
+					a = a.get_parent()
+				if c == cat:
+					gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					cnt += 1
+			print("BSHOFF ", cat, " ", cnt)
+		if frames == 9 and OS.get_environment("BSHLIST") == "1":
+			var cam3 := get_viewport().get_camera_3d()
+			var agg := {}
+			for gi in get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+				var mi: GeometryInstance3D = gi
+				var msh: Mesh = mi.mesh if mi is MeshInstance3D else (mi.multimesh.mesh if mi is MultiMeshInstance3D and mi.multimesh else null)
+				var mult: int = mi.multimesh.instance_count if mi is MultiMeshInstance3D and mi.multimesh else 1
+				if mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF or msh == null or not mi.is_visible_in_tree():
+					continue
+				var a: Node = mi
+				var top: Node = mi
+				var c := "other"
+				while a != null and a != self:
+					if a.get("model_root") != null:
+						c = "cars"; break
+					if a.has_method("set_far"):
+						c = "peds"; break
+					top = a
+					a = a.get_parent()
+				if c != "other":
+					continue
+				var aabb: AABB = mi.global_transform * mi.get_aabb()
+				var tri := 0
+				var am: ArrayMesh = msh as ArrayMesh
+				if am:
+					for si in am.get_surface_count():
+						tri += am.surface_get_array_index_len(si) / 3 if am.surface_get_array_index_len(si) > 0 else am.surface_get_array_len(si) / 3
+				tri *= mult
+				if cam3 and aabb.get_center().distance_to(cam3.global_position) > 120.0 + aabb.size.length() * 0.5:
+					continue
+				var scr = top.get_script()
+				var k: String = (scr.resource_path.get_file() if scr else str(top.name)) + "/" + str(mi.get_parent().name).left(14) + "/" + str(mi.name).left(12) + " " + (msh.resource_name if msh else "") + " " + str(msh.get_class()) + " y=" + str(int(aabb.position.y)) + ".." + str(int(aabb.end.y)) + " sz=" + str(int(aabb.size.x)) + "x" + str(int(aabb.size.z))
+				agg[k] = agg.get(k, 0) + tri
+			var ks := agg.keys()
+			ks.sort_custom(func(x, y): return agg[x] > agg[y])
+			for k in ks.slice(0, 30):
+				print("BSHL ", agg[k], " ", k)
 		var si: int = (frames - 10) / 14
 		if frames >= 10 and si < spots.size() and (frames - 10) % 14 == 13:
 			print("BSPOT ", si, " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " objs=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
