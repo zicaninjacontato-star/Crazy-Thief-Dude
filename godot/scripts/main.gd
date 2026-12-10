@@ -3982,14 +3982,7 @@ func _process(dt: float) -> void:
 		var fwd: Vector3 = player.vehicle.global_transform.basis.z
 		var want_yaw := atan2(fwd.x, fwd.z) + PI
 		cam_yaw = lerp_angle(cam_yaw, want_yaw, minf(1.0, dt * 2.5))
-	# (Lote 56) mergulhando: a câmera fica atrás e na altura do jogador (antes, com a câmera puxada para
-	# cima ou no modo "longe", ela ficava lá no alto olhando de cima e mal se via o jogador e o tubarão)
-	var pitch_e := cam_pitch
-	if player.vehicle == null and player.swimming and player.underwater and not aiming and not fp:
-		pitch_e = clampf(cam_pitch, -0.3, 0.3)
-		dist = minf(dist, 4.6)
-		h = 1.0
-	var off := Vector3(sin(cam_yaw) * cos(pitch_e), -sin(pitch_e), cos(cam_yaw) * cos(pitch_e)) * dist
+	var off := Vector3(sin(cam_yaw) * cos(cam_pitch), -sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch)) * dist
 	var focus := tgt.global_position + Vector3(0, h, 0)
 	if aiming:
 		focus += Vector3(cos(cam_yaw), 0, -sin(cam_yaw)) * 0.55     # sobre o ombro direito
@@ -4072,14 +4065,6 @@ func _process(dt: float) -> void:
 		var tp: Vector3 = player.vehicle.global_position if player.vehicle else player.global_position
 		if tp.y < -0.8 and absf(want_pos.x - city.TUN_X) < city.TUN_W * 0.5 + 1.0 and want_pos.z > city.TUN_S1 - 1.0 and want_pos.z < city.TUN_N0 + 1.0:
 			want_pos.y = minf(want_pos.y, -1.75)
-		# (Lote 55) mar sem "camada do meio": mergulhou = a câmera desce junto (antes ficava acima da
-		# superfície olhando o jogador pela água); na superfície ela nunca fica dentro do plano da água
-		if player.vehicle == null and player.swimming and world2.is_water(want_pos.x, want_pos.z):
-			var wy: float = world2.WATER_Y
-			if player.underwater:
-				want_pos.y = clampf(want_pos.y, minf(world2.floor_y(want_pos.x) + 0.6, wy - 0.4), wy - 0.4)
-			else:
-				want_pos.y = maxf(want_pos.y, wy + 0.45)
 		cam.global_position = want_pos
 		cam.look_at(focus + (-off.normalized() * 6.0 if aiming else Vector3.ZERO), Vector3.UP)
 	if _tp_in: _ts("e_camera")
