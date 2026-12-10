@@ -1877,6 +1877,7 @@ func ragdoll(impulse: Vector3, ignore: PhysicsBody3D = null, gore := false) -> A
 	# músculos (ragdoll ativo) + boiar na água
 	var mu = preload("res://scripts/ragmuscle.gd").new()
 	mu.alive = rag_alive
+	mu.body_ref = self
 	mu.world2 = world.get("world2")
 	for n in rbs:
 		mu.parts[n] = rbs[n]

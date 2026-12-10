@@ -301,10 +301,17 @@ func _at_door() -> void:
 	var dp: Vector3 = car.global_position - p.global_position
 	p.body.rotation.y = atan2(dp.x, dp.z)
 	# Lote 47: fala do roubo (carro raro / com gente dentro / vazio trancado)
-	if main.pvoice:
+	# Lote 55: só na 1ª vez em cada veículo (entrar de novo no mesmo carro não repete a fala) e
+	# "com gente dentro" também quando o motorista não é do trânsito (carro parado no meio da rua
+	# com alguém sentado: eventos, batidas, carros de missão)
+	if main.pvoice and not car.has_meta("pv_said"):
+		car.set_meta("pv_said", true)
+		var dn = car.get_meta("drv_node") if car.has_meta("drv_node") else null
+		var occupied: bool = (not drv_info.is_empty() and is_instance_valid(drv_info.get("drv"))) \
+			or (dn != null and is_instance_valid(dn) and dn.is_visible_in_tree())
 		if car.has_meta("rare"):
 			main.pvoice.say("steal_rare")
-		elif not drv_info.is_empty() and is_instance_valid(drv_info.get("drv")):
+		elif occupied:
 			main.pvoice.say("steal_npc")
 		elif not car.get("unlocked") and car.get("police") != true:
 			main.pvoice.say("steal_empty")

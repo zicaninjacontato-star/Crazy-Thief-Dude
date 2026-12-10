@@ -72,6 +72,13 @@ func make_body():
 		"work": {"cop": "police", "medic": "doctor"}.get(st, "")})
 	return h
 
+## Lote 55: códigos (super pulo / super velocidade)
+func _cheat(fn: String) -> float:
+	var mn = get_tree().current_scene
+	if mn and mn.get("cheats") != null:
+		return mn.cheats.call(fn)
+	return 1.0
+
 func jump() -> void:
 	if crouch:
 		crouch = false               # agachado: PULAR só levanta
@@ -103,7 +110,7 @@ func jump() -> void:
 		for fwd in dirs:
 			if _try_parkour(fwd):
 				return
-		velocity.y = jump_v
+		velocity.y = jump_v * _cheat("jump_mult")
 
 ## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
@@ -143,7 +150,7 @@ func _physics_process_body(dt: float) -> void:
 	if sprint and crouch:
 		crouch = false               # correr levanta
 	var walk_top := walk_speed * (1.95 if mag > 0.85 else 1.6)
-	var target_speed := lerpf(0.0, run_speed if sprint else walk_top, mag)
+	var target_speed := lerpf(0.0, (run_speed if sprint else walk_top) * _cheat("speed_mult"), mag)
 	if crouch:
 		target_speed = lerpf(0.0, walk_speed * 0.75, mag)
 	body.crouching = crouch and not swimming

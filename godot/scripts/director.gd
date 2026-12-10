@@ -9,6 +9,10 @@ const Cop := preload("res://scripts/cop.gd")
 var main: Node
 var active := false
 var joy_alpha := 0.8
+## Lote 55: velocidade de voo do Modo Diretor (escolhida nos códigos)
+const SPEEDS := [1.0, 2.5, 5.0]
+const SPEED_NAMES := ["NORMAL", "RÁPIDA", "MUITO RÁPIDA"]
+var speed_i := 0
 var spawned: Array = []          # nós criados pelo menu de spawn
 var _ui: Control
 var _pos := Vector3.ZERO
@@ -183,7 +187,7 @@ func _process(dt: float) -> void:
 	var right := b.x
 	# mais alto = mais rápido (atravessar o mapa sem demorar; perto do chão dá para filmar devagar)
 	var gy := _ground(_pos)
-	var spd := 8.0 + clampf(_pos.y - gy, 0.0, 200.0) * 0.35
+	var spd: float = (8.0 + clampf(_pos.y - gy, 0.0, 200.0) * 0.35) * SPEEDS[speed_i]
 	_pos += (fwd * -j.y + right * j.x) * spd * dt
 	_pos.y = clampf(_pos.y, gy + 0.8, 420.0)
 	_pos.x = clampf(_pos.x, -3000.0, 3000.0)

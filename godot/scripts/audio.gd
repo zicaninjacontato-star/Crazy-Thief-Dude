@@ -96,6 +96,7 @@ func _ready() -> void:
 	_pending.append(["rotor_loop", _rotor_loop])
 	_pending.append(["horror", _horror])
 	_pending.append(["train_loop", _train_loop])
+	_pending.append(["horn_loop", _horn_loop])
 	sounds["drill"] = []
 	for k in 2:
 		_pending.append(["drill", _drill.bind(k)])
@@ -375,6 +376,24 @@ func _horn() -> AudioStreamWAV:
 		s = tanh(s * 0.9) * 0.6
 		out[i] = s * minf(1.0, t / 0.015) * minf(1.0, (dur - t) / 0.05) * 0.5
 	return _wav(out)
+
+## Lote 55: buzina contínua (motorista morto caído em cima): mesmo timbre da buzina, 1 s em laço
+## (415 e 520 Hz fecham ciclos inteiros em 1 s: o laço não estala)
+func _horn_loop() -> AudioStreamWAV:
+	var n := int(RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		var t := i / RATE
+		var s := 0.0
+		for f in [415.0, 520.0]:
+			s += sin(TAU * f * t) + 0.45 * sin(TAU * f * 2.0 * t) + 0.2 * sin(TAU * f * 3.0 * t)
+		out[i] = tanh(s * 0.9) * 0.3
+	var wv := _wav(out)
+	wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wv.loop_begin = 0
+	wv.loop_end = n
+	return wv
 
 ## latido: 1–2 "au" (pulso glotal grave com formantes de cachorro e ruído áspero); seed 9 = ganido
 func _bark(seed: int) -> AudioStreamWAV:

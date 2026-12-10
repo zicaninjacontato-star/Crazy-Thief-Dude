@@ -325,12 +325,23 @@ func _process_body(dt: float) -> void:
 	# queda livre de um lugar alto: vira ragdoll ainda no ar (antes caía duro e só amolecia no chão)
 	# com paraquedas e ainda alto: não vira ragdoll (dá tempo de abrir); sem abrir, a ~7 m vira
 	var chute_ok: bool = p.chute or (main.has_chute and p.velocity.y > -40.0 and main.height_above_ground() > 7.0)
-	if not p.is_on_floor() and not p.swimming and p.pk_t < 0.0 and p.velocity.y < -13.0 and not main.vehanim.busy() and not chute_ok:
+	# Lote 55: grito de queda do protagonista já no ar (antes só gritava se o ragdoll começasse
+	# com mais de 7 m livres embaixo: pulando de prédio o ragdoll só liga a -13 m/s, já perto do
+	# chão, e com paraquedas nem vira ragdoll) — uma vez por queda
+	if p.is_on_floor() or p.swimming:
+		_fall_yell = false
+	elif not _fall_yell and p.velocity.y < -9.0 and main.pvoice != null:
+		_fall_yell = true
+		if main.height_above_ground() > 7.0:
+			main.pvoice.say("fall")
+	# Lote 55: com o código Super pulo a queda não derruba nem machuca (senão o próprio pulo matava)
+	var sj: bool = main.cheats != null and main.cheats.is_on("jump")
+	if not p.is_on_floor() and not p.swimming and p.pk_t < 0.0 and p.velocity.y < -13.0 and not main.vehanim.busy() and not chute_ok and not sj:
 		knockdown(p.velocity, 3.2)
 		return
 	# queda: dano ao bater no chão rápido demais
 	if p.is_on_floor():
-		if _vy < -12.0 and not p.swimming:
+		if _vy < -12.0 and not p.swimming and not sj:
 			var impact := -_vy
 			main.hp -= (impact - 12.0) * 7.0
 			main.audio.play("hit", p.global_position, 2.0)
@@ -439,6 +450,7 @@ func shoot() -> void:
 	else:
 		main.audio.play("shot_" + weapon if main.audio.sounds.has("shot_" + weapon) else "shot", muzzle, 2.0 if weapon in ["shotgun", "sniper"] else 0.0)
 	var pellets: int = d.get("pellets", 1)
+	_boom_pt = Vector3.INF
 	for k in pellets:
 		var sd: Vector3 = (dir + Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 0.5), rng.randf_range(-1, 1)) * d.spread).normalized()
 		var end: Vector3
@@ -450,27 +462,27 @@ func shoot() -> void:
 			if vis_aim or _los(muzzle, head_pt):
 				if rng.randf() < (0.97 if pellets == 1 else 0.7):
 					_damage(aim_who, d.dmg, sd, aim_zone if vis_aim else "head")
-					W.tracer(main, tip, aim_pt if vis_aim else head_pt)
+					_tr(tip, aim_pt if vis_aim else head_pt)
 					continue
 		if t != null and not aim:
 			if rng.randf() < (0.9 if pellets == 1 else 0.6):
 				end = t.global_position + Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.9, 1.5), rng.randf_range(-0.2, 0.2))
 				var rz := rng.randf()
 				_damage(t, d.dmg, sd, "torso" if rz < 0.55 else ("leg" if rz < 0.75 else ("arm" if rz < 0.9 else "head")))
-				W.tracer(main, tip, end)
+				_tr(tip, end)
 				continue
 		var h := _ray_hit(muzzle, sd, d.range)
 		var vh := _vehicle_parts(muzzle, sd, muzzle.distance_to(h.pos) + 0.3, h.get("car"))
 		if not vh.is_empty():
 			end = vh.pos
 			_hit_vehicle_part(vh, d.dmg)
-			W.tracer(main, tip, end)
+			_tr(tip, end)
 			continue
 		end = h.pos
 		var wc: Vector3 = main.water_cross(muzzle, end)
 		if wc != Vector3.INF:
 			FX.splash(main, wc, 0.25)       # tiro na água: respingo
-			W.tracer(main, tip, wc)
+			_tr(tip, wc)
 			continue
 		if h.car != null and h.car.has_method("burst_tire"):
 			var lp: Vector3 = h.car.global_transform.affine_inverse() * end
@@ -487,7 +499,10 @@ func shoot() -> void:
 			if hc != null and hc is Node and hc.has_meta("pump") and main.places:
 				main.places.hit_pump(hc, d.dmg)       # bomba de gasolina
 			main.bullet_mark(end, h.get("normal", -sd), hc)
-		W.tracer(main, tip, end)
+		_tr(tip, end)
+	# Lote 55: código Tiros explosivos — o ponto onde o tiro parou explode (uma vez por disparo)
+	if _boom_pt != Vector3.INF and main.cheats != null and main.cheats.is_on("boom") and _boom_pt.distance_to(p.global_position) > 4.5:
+		main.explode_at(_boom_pt, 4.5, 110.0)
 	# tiros assustam quem está perto (com silenciador quase ninguém ouve: só quem está do lado)
 	var hear: float = 6.0 if silenced() else 28.0
 	if main.dogs:
@@ -784,6 +799,20 @@ func _punch(fwd: Vector3) -> void:
 			_melee_witness(t)
 			if main.places:
 				dmg *= main.places.punch_mult()        # academia: força
+			# Lote 55: código Super soco — o alvo sai voando
+			if main.cheats != null and main.cheats.is_on("punch"):
+				_melee_witness(t)
+				main.audio.play("explosion" if kind >= 2 else "kick", t.global_position, 2.0)
+				var fly: Vector3 = to.normalized() * 26.0 + Vector3(0, 11.0, 0)
+				if t in cops:
+					cop_crime(t, 2, true)
+				elif main.wanted == 0 and not (t in main.missions.hostiles()):
+					main._add_wanted(1)
+				if t.has_method("hit"):
+					t.hit(p, fly, false)
+				else:
+					_damage(t, 9999.0, to.normalized())
+				return
 			if t.get("mode") == "brawl" and t.get("blocking"):
 				dmg *= 0.35
 			main.audio.play("kick" if kind == 2 else "punch", t.global_position, 2.0 if kind >= 2 else 0.0)
@@ -1018,6 +1047,19 @@ func _vehicle_weapons(dt: float) -> void:
 	var dir: Vector3 = -main.cam.global_transform.basis.z
 	if c.kind == "plane":
 		dir = (b.z * 0.75 + dir * 0.25).normalized()
+	# Lote 55: tanque — canhão pela ponta do cano (para onde a torre aponta), metralhadora de cima
+	if c.kind == "tank":
+		nose = c.global_position + Vector3(0, 3.2, 0) + dir * 1.5
+		if missile_held and _vm_cool <= 0.0:
+			_vm_cool = 1.8
+			var tip: Vector3 = c.barrel_tip()
+			var bd: Vector3 = (tip - (c.barrel.global_position)).normalized()
+			_fire_rocket(tip, bd)
+			rockets[-1]["spd"] = 85.0
+			rockets[-1]["ex"] = [c.get_rid()]
+			main.audio.play("tank" if main.audio.sounds.has("tank") else "explosion", tip, 6.0)
+			main.police.armed_t = 5.0
+			return
 	if fire_held and _vg_cool <= 0.0:
 		_vg_cool = 0.075
 		main.audio.play("shot_smg" if main.audio.sounds.has("shot_smg") else "shot", nose, 3.0)
@@ -1230,6 +1272,12 @@ func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
 		main._add_wanted(1)
 	elif not was_cop and not hostile and main.wanted == 0:
 		main._add_wanted(1)
+
+var _fall_yell := false
+var _boom_pt := Vector3.INF
+func _tr(tip: Vector3, pt: Vector3) -> void:
+	_boom_pt = pt
+	W.tracer(main, tip, pt)
 
 ## dinheiro: nota no chão quando um pedestre morre
 func drop_cash(pos: Vector3) -> void:

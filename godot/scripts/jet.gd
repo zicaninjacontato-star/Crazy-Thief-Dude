@@ -120,7 +120,7 @@ func _physics_process_body(dt: float) -> void:
 	var alt: float = 55.0 if d > 160.0 else 38.0
 	var vy := clampf((pp.y + alt - global_position.y) * 0.6, -12.0, 12.0)
 	global_position += _dir * 62.0 * dt + Vector3(0, vy * dt, 0)
-	look_at(global_position + _dir, Vector3.UP)
+	look_at(global_position + _dir, Vector3.UP, true)     # Lote 55: o nariz do modelo é +Z (voava de ré)
 	rotation.z = -_turn * 0.9
 	_cool -= dt
 	if _cool <= 0.0 and d < 220.0 and get_tree().current_scene.get("ai_ignore") != true and d > 70.0 and to.normalized().dot(_dir) > 0.92:
@@ -150,7 +150,7 @@ func _missile_tick(dt: float) -> void:
 		var from := n.global_position
 		var to: Vector3 = from + m.v * dt
 		n.global_position = to
-		n.look_at(to + m.v, Vector3.UP if absf(m.v.normalized().y) < 0.98 else Vector3.RIGHT)
+		n.look_at(to + m.v, Vector3.UP if absf(m.v.normalized().y) < 0.98 else Vector3.RIGHT, true)
 		var q := PhysicsRayQueryParameters3D.create(from, to)
 		q.exclude = [get_rid()]
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)

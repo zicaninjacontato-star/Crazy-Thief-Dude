@@ -325,6 +325,7 @@ func _driver(a: Dictionary) -> void:
 		if c.kind != "moto":
 			ex = {"hat": 1, "hat_c": Color(0.08, 0.1, 0.22)}
 	a.cols = cols
+	c.set_meta("drv_cols", cols)
 	h.build(cols[0], cols[1], cols[2], cols[3], ex)
 	h.sitting = true
 	h.moto_pose = c.kind == "moto"
@@ -352,6 +353,7 @@ func release(car) -> Dictionary:
 	for d in drifting.duplicate():
 		if d.car == car:
 			drifting.erase(d)
+			_horn_off(d)
 			return {"drv": d.drv, "cols": d.cols, "dead": true}
 	return {}
 
@@ -362,6 +364,10 @@ func driver_of(car):
 	return null
 
 var drifting: Array = []     # carros com motorista morto, desgovernados
+func _horn_off(d: Dictionary) -> void:
+	if d.get("hp") is AudioStreamPlayer3D and is_instance_valid(d.hp):
+		d.hp.queue_free()
+	d.hp = null
 ## tiro no motorista: carro sai de controle (moto: piloto cai e a moto tomba)
 func kill_driver(car) -> void:
 	for a in agents.duplicate():
@@ -473,8 +479,9 @@ func _physics_process_body(dt: float) -> void:
 	_poles_tick(dt)
 	for d in drifting.duplicate():
 		var dc = d.car
-		if not is_instance_valid(dc) or dc == main.player.vehicle:
+		if not is_instance_valid(dc) or dc == main.player.vehicle or dc.get("dead") == true:
 			drifting.erase(d)
+			_horn_off(d)
 			continue
 		d.t += dt
 		d.st = clampf(d.st + rng.randf_range(-1.5, 1.5) * dt, -0.9, 0.9)
@@ -482,11 +489,17 @@ func _physics_process_body(dt: float) -> void:
 		# Lote 45: motorista morto cai em cima da buzina — desgovernado alguns segundos e para sozinho
 		dc.throttle = 0.4 if d.t < 3.5 else 0.0
 		dc.brake_in = 0.0 if d.t < 5.5 else minf(1.0, (d.t - 5.5) * 0.35)
+		# Lote 55: buzina apertada e SEGURADA (um som contínuo, sem para-e-volta)
 		if d.t < d.get("horn", 0.0):
-			d.ht = d.get("ht", 0.0) - dt
-			if d.ht <= 0.0:
-				d.ht = 0.42
-				main.audio.play("horn", dc.global_position, 1.0)
+			if not d.has("hp"):
+				d.hp = main.audio.attach_loop(dc, "horn_loop", 2.0, 260.0)
+				if d.hp == null:
+					main.audio.play("horn", dc.global_position, 1.0)
+		elif d.get("hp") is AudioStreamPlayer3D and is_instance_valid(d.hp):
+			d.hp.volume_db -= dt * 60.0             # solta a buzina (some rápido, sem estalo)
+			if d.hp.volume_db < -30.0:
+				d.hp.queue_free()
+				d.hp = null
 	# otimização: cada motorista decide a cada 2 quadros de física (metade num, metade no outro)
 	_tick += 1
 	_pp = main.player.vehicle.global_position if main.player.vehicle else main.player.global_position

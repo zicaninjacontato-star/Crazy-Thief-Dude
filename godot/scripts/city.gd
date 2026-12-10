@@ -3242,6 +3242,7 @@ func _safehouse(cx: float, cz: float, inner: float, downtown: float) -> void:
 ## Sul: rua sob um viaduto (rua elevada com rampas), obra grande, galpões, casas e a ponte para a ilha.
 ## Ilha ao sul: estrada de terra, morro, casas de praia e o farol.
 var extra_roads: Array = []      # [a, b, largura, cor] para o minimapa/mapa
+var army_bridge: Array = []      # Lote 55: [cabeceira da ilha, cabeceira da base]
 var hills: Array = []            # [centro (x,z), raio, altura]
 const VILLAGE := preload("res://scripts/village.gd")
 const LEISURE := preload("res://scripts/leisure.gd")
@@ -3420,6 +3421,13 @@ func _districts() -> void:
 		_road(Vector3(x, 0, e), Vector3(x, 0, 378.0 if x > 0.0 else 300.0), 12.0)
 	# x = 96: a rampa da via expressa ocupa o trecho até z = 284; a rua continua depois da rua de casas
 	_road(Vector3(96.0, 0, 300.0), Vector3(96.0, 0, 378.0), 12.0)
+	# (Lote 55) acesso à base do exército: a x=96 segue até a beira-mar, vira para oeste e a ponte
+	# (com a blitz na cabeceira da ilha) atravessa o mar até o portão da base
+	var bgx: float = W2.BASE.end.x - 22.0
+	_road(Vector3(96.0, 0, 378.0), Vector3(96.0, 0, 422.0), 12.0)
+	_road(Vector3(96.0, 0, 422.0), Vector3(bgx, 0, 422.0), 12.0)
+	_bridge(Vector3(bgx, 0, 422.0), Vector3(bgx, 0, W2.BASE.position.y + 1.5), 4.0)
+	army_bridge = [Vector3(bgx, 0, 422.0), Vector3(bgx, 0, W2.BASE.position.y + 1.5)]
 	for street in [[300.0, -30.0, 232.0, true, true], [378.0, -20.0, 232.0, true, true]]:
 		var zz: float = street[0]
 		var xx: float = street[1]

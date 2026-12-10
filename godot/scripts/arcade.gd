@@ -74,6 +74,8 @@ func setup(k: String, paint: Color) -> void:
 	elif k == "attack":
 		k = "heli"
 		armed = true
+	elif k == "tank":
+		armed = true          # Lote 55: tanque roubável (canhão = botão do foguete, metralhadora = ATIRAR)
 	kind = k
 	collision_layer = 1
 	collision_mask = 1
@@ -109,6 +111,11 @@ func setup(k: String, paint: Color) -> void:
 				body_size = Vector3(10.5, 2.6, 8.4)
 				seat = Vector3(0, 0.95, 0.6)
 				hp = 140.0
+		"tank":
+			_tank_model(paint)
+			body_size = Vector3(3.6, 2.6, 7.0)
+			seat = Vector3(0, 2.05, -0.3)
+			hp = 700.0
 		"heli":
 			_heli(paint, police)
 			body_size = Vector3(2.4, 2.8, 9.0)
@@ -120,6 +127,9 @@ func setup(k: String, paint: Color) -> void:
 	bx.size = Vector3(minf(body_size.x, 2.4), 1.2, body_size.z * 0.8) if subkind != "ship" else Vector3(8.6, 4.0, 40.0)
 	cs.shape = bx
 	cs.position = Vector3(0, 0.8, 0)
+	if kind == "tank":
+		bx.size = Vector3(3.4, 1.8, 6.6)
+		cs.position = Vector3(0, 0.95, 0)
 	if kind == "heli":
 		# só a cabine + cauda fina (antes uma caixa de 7 m que barrava quem andava ao lado da cauda)
 		bx.size = Vector3(2.1, 1.7, 4.0)
@@ -472,6 +482,7 @@ func _physics_process_body(dt: float) -> void:
 		"boat": _boat_phys(dt)
 		"plane": _plane_phys(dt)
 		"heli": _heli_phys(dt)
+		"tank": _tank_phys(dt)
 	if _abandoned and not dead and (get_slide_collision_count() > 0 or global_position.y <= 0.05):
 		explode()
 	linear_velocity = velocity
@@ -578,6 +589,81 @@ func _boat_phys(dt: float) -> void:
 	model_root.rotation.z = sin(_t * 1.1 + 0.7) * 0.02 * big * wk
 	model_root.position.y = sin(_t * 0.9) * 0.25 * wk
 	model_root.rotation.z = sin(_t * 1.3) * 0.03 - steer_in * clampf(v / 20.0, 0.0, 1.0) * 0.12
+
+# ---------------------------------------------------------------- tanque (Lote 55)
+var turret: Node3D
+var barrel: Node3D
+var _tread := 0.0
+func _tank_model(paint: Color) -> void:
+	var olive := paint
+	var dark := Color(0.12, 0.13, 0.1)
+	var st := _st()
+	CM._box(st, Vector3(3.2, 1.0, 6.6), Vector3(0, 1.15, 0), olive)
+	CM._box(st, Vector3(2.6, 0.5, 5.4), Vector3(0, 1.85, -0.2), olive.darkened(0.1))
+	CM._box(st, Vector3(3.0, 0.25, 0.5), Vector3(0, 1.2, 3.35), olive.darkened(0.2))
+	for sd in [-1.0, 1.0]:
+		CM._box(st, Vector3(0.75, 1.0, 7.0), Vector3(1.55 * sd, 0.55, 0), dark)
+		CM._box(st, Vector3(0.9, 0.12, 7.0), Vector3(1.55 * sd, 1.1, 0), olive.darkened(0.25))     # para-lama da esteira
+		for k in 6:
+			CM._box(st, Vector3(0.8, 0.7, 0.7), Vector3(1.55 * sd, 0.45, -2.7 + k * 1.08), Color(0.2, 0.2, 0.18))
+	for k in 4:
+		CM._box(st, Vector3(0.5, 0.35, 0.35), Vector3(-0.9 + k * 0.6, 2.2, -2.7), Color(0.35, 0.3, 0.2))     # caixas atrás
+	_commit(st, model_root)
+	turret = Node3D.new()
+	turret.position = Vector3(0, 2.1, -0.3)
+	model_root.add_child(turret)
+	var st2 := _st()
+	CM._box(st2, Vector3(2.3, 0.9, 2.8), Vector3(0, 0.45, 0), olive.lightened(0.05))
+	CM._box(st2, Vector3(0.7, 0.35, 0.7), Vector3(0.6, 1.05, -0.5), dark)      # escotilha
+	CM._box(st2, Vector3(0.12, 0.12, 0.9), Vector3(-0.7, 1.05, 0.2), dark)     # metralhadora de cima
+	_commit(st2, turret)
+	barrel = Node3D.new()
+	barrel.position = Vector3(0, 0.5, 1.3)
+	turret.add_child(barrel)
+	var st3 := _st()
+	CM._box(st3, Vector3(0.28, 0.28, 3.8), Vector3(0, 0, 1.9), dark)
+	CM._box(st3, Vector3(0.4, 0.4, 0.6), Vector3(0, 0, 3.7), dark)
+	_commit(st3, barrel)
+
+## ponta do cano (canhão sai daqui)
+func barrel_tip() -> Vector3:
+	if barrel:
+		return barrel.global_transform * Vector3(0, 0, 4.1)
+	return global_position + global_transform.basis.z * 4.0 + Vector3(0, 2.6, 0)
+
+func _tank_phys(dt: float) -> void:
+	var drive := not dead and driver != null
+	engine_on = drive
+	if drive:
+		v += throttle * 6.5 * dt
+	v -= v * (0.6 if absf(throttle) > 0.05 else 2.2) * dt
+	v = clampf(v, -4.5, 11.0)
+	# esteiras: gira até parado (gira no próprio eixo)
+	yaw += steer_in * (0.95 if absf(v) < 1.0 else 0.75) * dt * (signf(v) if absf(v) > 0.5 else 1.0) * (1.0 if drive else 0.0)
+	var fwd := Vector3(sin(yaw), 0, cos(yaw))
+	var vy0 := velocity.y
+	velocity = fwd * v
+	velocity.y = -1.0 if is_on_floor() else vy0 - 22.0 * dt
+	move_and_slide()
+	rotation = Vector3(0, yaw, 0)
+	# empurra carros que estão no caminho (o tanque não para por causa de um carro)
+	for ci in get_slide_collision_count():
+		var col := get_slide_collision(ci).get_collider()
+		if col is RigidBody3D and absf(v) > 2.0:
+			col.apply_central_impulse(fwd * absf(v) * col.mass * 0.15)
+			if col.has_method("take_damage"):
+				col.take_damage(absf(v) * 1.5 * dt * 40.0)
+			v *= 0.92
+	# torre segue a câmera (com o jogador dirigindo)
+	if turret and drive:
+		var sc := get_tree().current_scene
+		if sc and sc.get("cam") != null:
+			var cd: Vector3 = -sc.cam.global_transform.basis.z
+			var want := atan2(cd.x, cd.z) - yaw
+			turret.rotation.y = lerp_angle(turret.rotation.y, want, minf(1.0, dt * 2.5))
+			barrel.rotation.x = lerpf(barrel.rotation.x, clampf(-cd.y * 1.2, -0.35, 0.25), minf(1.0, dt * 3.0))
+	_tread += absf(v) * dt
+	model_root.position.y = sin(_tread * 3.0) * 0.015 * clampf(absf(v), 0.0, 1.0)
 
 # ---------------------------------------------------------------- avião
 func _plane_phys(dt: float) -> void:

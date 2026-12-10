@@ -60,6 +60,11 @@ static func blood_mat() -> StandardMaterial3D:
 static func blood_burst(world: Node, pos: Vector3, dir: Vector3, amount := 20) -> void:
 	if not blood_on:
 		return
+	# (Lote 55) sangue no mar: mancha vermelha boiando que atrai tubarões
+	if world.is_inside_tree():
+		var mn = world.get_tree().current_scene
+		if mn and mn.has_method("blood_water"):
+			mn.blood_water(pos, float(amount))
 	var p := CPUParticles3D.new()
 	p.one_shot = true
 	p.emitting = false

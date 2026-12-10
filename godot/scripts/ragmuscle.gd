@@ -15,6 +15,8 @@ var alive := false
 var t := 0.0
 var world2: Node = null
 var _water_in := -1      # Lote 54: −1 fora d'água; 0 entrou devagar (boia); 1 caiu forte morto (afunda)
+const FXS := preload("res://scripts/fx.gd")
+var body_ref: Node = null   # Lote 55: o Humanoid dono deste ragdoll
 var screamed := false   # Lote 45: grito ao cair de altura (só quem está vivo)
 
 const W0 := 11.0         # frequência natural da "mola" (rad/s)
@@ -47,7 +49,8 @@ func _physics_process_body(dt: float) -> void:
 				screamed = true
 				var m = get_tree().current_scene
 				# Lote 47: o protagonista grita com a própria voz gravada (o grito sintetizado fica para os NPCs)
-				var me: bool = m != null and m.get("player") != null and m.player.body != null and is_instance_valid(m.player.body) and (get_parent() == m.player.body or m.player.body.is_ancestor_of(self))
+				# Lote 55: o nó dos músculos é filho do mundo (não do corpo): compara com o corpo dono
+				var me: bool = m != null and m.get("player") != null and m.player.body != null and is_instance_valid(m.player.body) and body_ref == m.player.body
 				# Lote 54: o protagonista só usa a voz gravada (sem o grito sintetizado por cima)
 				if me:
 					if m.get("pvoice") != null:
@@ -55,6 +58,7 @@ func _physics_process_body(dt: float) -> void:
 				elif m and m.get("audio"):
 					m.audio.play("scream", hp, 4.0)
 	_hill_clamp()
+	_drag_trail(dt)
 	# rigidez: vivo (derrubado) segura bem e relaxa até 45%; morto relaxa em ~1,5 s até 18%
 	var stiff: float = lerpf(1.0, 0.45, clampf(t / 2.5, 0.0, 1.0)) if alive else lerpf(0.85, 0.18, clampf(t / 1.5, 0.0, 1.0))
 	var kp := W0 * W0 * stiff
@@ -117,6 +121,51 @@ func _physics_process_body(dt: float) -> void:
 				if b.linear_velocity.y > 0.7:
 					b.linear_velocity.y = 0.7
 
+
+## Lote 55: corpo arrastado no chão (atropelado, puxado pelo carro, rolando) deixa um rastro de sangue
+var _drag_t := 0.0
+var _drag_d := 0.0
+var _drag_n := 0
+func _drag_trail(dt: float) -> void:
+	_drag_t -= dt
+	if _drag_t > 0.0 or _drag_n >= 45 or not FXS.blood_on:
+		return
+	_drag_t = 0.08
+	var b = parts.get("hips")
+	if b == null or not is_instance_valid(b):
+		b = parts.get("chest")
+	if b == null or not is_instance_valid(b) or b.sleeping:
+		return
+	var v: Vector3 = b.linear_velocity
+	var hv := Vector2(v.x, v.z).length()
+	if hv < 2.0:
+		_drag_d = 0.0
+		return
+	var bp: Vector3 = b.global_position
+	if world2 != null and bp.y < world2.WATER_Y + 0.3 and world2.is_water(bp.x, bp.z):
+		return
+	var q := PhysicsRayQueryParameters3D.create(bp + Vector3(0, 0.1, 0), bp + Vector3(0, -0.5, 0), 1)
+	q.exclude = [b.get_rid()]
+	var hit: Dictionary = b.get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return
+	_drag_d += hv * 0.08
+	if _drag_d < 0.5:
+		return
+	_drag_d = 0.0
+	var wn = get_tree().current_scene
+	if wn == null:
+		return
+	var mi = FXS.splat(wn, hit.position, randf_range(0.32, 0.55))
+	if mi == null:
+		return
+	_drag_n += 1
+	if OS.get_environment("DRAGDBG") != "":
+		print("DRAG ", _drag_n, " ", hit.position.snapped(Vector3.ONE * 0.1), " hv=", snappedf(hv, 0.1))
+	mi.rotation.y = atan2(v.x, v.z)
+	mi.scale = Vector3(mi.scale.x * 0.7, 1.0, mi.scale.z * minf(2.4, 1.0 + hv * 0.12))
+	FXS._capped("drag", mi, 120)
+	mi.get_tree().create_timer(90.0).timeout.connect(mi.queue_free)
 
 ## Lote 54: nos morros (ilhotas e serra) a colisão é uma malha fina de triângulos e o ragdoll rápido
 ## atravessava; cada peça abaixo do relevo volta para cima dele sem velocidade para baixo

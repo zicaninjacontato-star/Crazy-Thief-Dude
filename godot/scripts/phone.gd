@@ -199,7 +199,7 @@ func open_home() -> void:
 	v.add_child(grid)
 	for a in [["CÂMERA", Color(0.25, 0.25, 0.3), open_camera], ["GALERIA", Color(0.55, 0.3, 0.65), open_gallery],
 			["TELEFONE", Color(0.15, 0.55, 0.25), open_dialer], ["UBER", Color(0.08, 0.08, 0.08), open_uber],
-			["GARAGEM", Color(0.7, 0.4, 0.08), open_garage]]:
+			["GARAGEM", Color(0.7, 0.4, 0.08), open_garage], ["ANOTAÇÕES", Color(0.85, 0.7, 0.15), open_notes]]:
 		var b := _app_btn(grid, a[0], a[1], a[2], 120.0)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var sp := Control.new()
@@ -509,6 +509,24 @@ func _garages() -> Array:
 func _deliver_price(c) -> int:
 	var d: float = c.global_position.distance_to(main.player.global_position) if c and is_instance_valid(c) else 300.0
 	return int(round((60.0 + d * 0.9) / 10.0) * 10.0)
+
+## Lote 55: anotações com todos os códigos (o jogador digita em Pausa → CÓDIGOS)
+func open_notes() -> void:
+	var v := _frame("ANOTAÇÕES")
+	_label(v, "Códigos: digite em Pausa → CÓDIGOS.", 16, Color(1, 0.9, 0.5))
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var inner := VBoxContainer.new()
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inner.add_theme_constant_override("separation", 6)
+	sc.add_child(inner)
+	for c in preload("res://scripts/cheats.gd").LIST:
+		var got: bool = main.cheats != null and c.id in main.cheats.unlocked
+		_label(inner, ("✓ " if got else "• ") + c.name, 17, Color(0.6, 0.95, 0.6) if got else Color(0.85, 0.85, 0.9))
+		_label(inner, "    \"%s\"" % c.code, 20, Color(1, 1, 1))
+	_app_btn(v, "VOLTAR", Color(0.2, 0.2, 0.22), open_home, 52.0)
 
 func open_garage() -> void:
 	var v := _frame("GARAGEM")

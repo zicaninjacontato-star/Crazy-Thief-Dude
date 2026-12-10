@@ -1033,17 +1033,49 @@ func show_collections() -> void:
 			_pinfo(box, ln[0], ln[1], 19)
 	_pb(box, "VOLTAR", func(): show_pause(true), true, "exit", Color(0.95, 0.2, 0.2))
 
-## códigos (por enquanto só liga/desliga; os nomes dos códigos virão depois)
-func show_cheats() -> void:
+## códigos (Lote 55): o jogador digita o nome do código (as anotações do celular têm todos);
+## depois de digitado uma vez ele fica salvo e vira um botão de liga/desliga (ou de aplicar de novo)
+func show_cheats(msg := "", mc := Color(0.85, 0.85, 0.88)) -> void:
 	var box := _popen("CÓDIGOS", "code")
-	_pb(box, "Vida infinita: %s" % _on(main.god), func(): main.god = not main.god; show_cheats())
-	_pb(box, "Muito dinheiro (+$99.999)", func(): main.money += 99999; main.audio.play("cash"); show_cheats())
-	_pinfo(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4), 24)
-	# (Lote 48) perfil de CPU na tela: desligado → leve (só o main) → por script (cada .gd) → desligado
-	_pb(box, "Perfil de CPU: %s" % ["DESLIGADO", "LEVE (main)", "POR SCRIPT"][main.prof_mode], func(): main.set_prof((main.prof_mode + 1) % 3); show_cheats(), true, "pin", Color(0.4, 1.0, 0.6))
-	_pb(box, "TESTE AUTOMÁTICO + RELATÓRIO (~4 min)", func(): _close(); get_tree().paused = false; main.autobench.start(), true, "pin", Color(1.0, 0.6, 0.2))
-	_pinfo(box, "O jogo joga sozinho (parado, a pé, dirigindo, noite, chuva, vila, perseguição, explosões, renascer) e mostra um relatório para COPIAR e colar na conversa. Salva antes e recarrega no fim.", Color(0.8, 0.8, 0.85), 17)
-	_pinfo(box, "Mostra no canto esquerdo os ms por quadro de MAIN_phys, MAIN_proc, dos trechos do main e (POR SCRIPT) de cada script. Atualiza a cada 1 s.", Color(0.8, 0.8, 0.85), 17)
+	var ch = main.cheats
+	_pinfo(box, "Digite o código (veja o app ANOTAÇÕES do celular):", Color(0.85, 0.85, 0.9), 19)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	var le := LineEdit.new()
+	le.placeholder_text = "digite aqui..."
+	le.custom_minimum_size = Vector2(0, 58)
+	le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	le.add_theme_font_size_override("font_size", 26)
+	le.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
+	row.add_child(le)
+	var go := func(t: String):
+		var c: Dictionary = ch.enter(t)
+		if c.is_empty():
+			main.audio.play("swoosh", null, -4.0)
+			show_cheats("Código inválido", Color(1, 0.4, 0.35))
+		else:
+			main.audio.play("cash")
+			_save_codes()
+			show_cheats("CÓDIGO ATIVADO: %s" % c.name, Color(0.4, 1, 0.5))
+	le.text_submitted.connect(func(t): go.call(t))
+	var ok := Button.new()
+	ok.text = "ATIVAR"
+	ok.custom_minimum_size = Vector2(150, 58)
+	ok.add_theme_font_size_override("font_size", 24)
+	ok.pressed.connect(func(): go.call(le.text))
+	row.add_child(ok)
+	if msg != "":
+		_pinfo(box, msg, mc, 22)
+	for c in preload("res://scripts/cheats.gd").LIST:
+		if c.id not in ch.unlocked:
+			continue
+		var cid: String = c.id
+		if c.toggle:
+			_pb(box, "%s: %s" % [c.name, _on(ch.is_on(cid))], func(): ch.set_on(cid, not ch.is_on(cid)); show_cheats())
+		else:
+			_pb(box, "%s (aplicar)" % c.name, func(): ch.apply(cid); show_cheats("Aplicado: %s" % c.name, Color(0.4, 1, 0.5)))
+	_pinfo(box, "Dinheiro: $%d   ·   Procurado: %d★" % [main.money, main.wanted], Color(0.4, 1, 0.4), 22)
 	var dr = main.director
 	if dr:
 		_pb(box, "MODO DIRETOR (câmera livre, sem HUD)", func():
@@ -1051,6 +1083,7 @@ func show_cheats() -> void:
 			if not dr.start():
 				main._msg("Saia do veículo para usar o Modo Diretor", true), true, "pin", Color(0.3, 0.8, 1.0))
 		_pb(box, "Opacidade do joystick (Modo Diretor): %d%%" % int(round(dr.joy_alpha * 100.0)), func(): dr.joy_alpha = fmod(snappedf(dr.joy_alpha, 0.2) + 0.2, 1.2); show_cheats())
+		_pb(box, "Velocidade de voo (Modo Diretor): %s" % dr.SPEED_NAMES[dr.speed_i], func(): dr.speed_i = (dr.speed_i + 1) % dr.SPEEDS.size(); show_cheats())
 		_pb(box, "MENU DE SPAWN (veículos, armas, objetos...)", func(): show_spawn(""), true, "plus", Color(1.0, 0.8, 0.2))
 		_pb(box, "Ignorado pela IA: %s" % _on(main.ai_ignore), func(): main.ai_ignore = not main.ai_ignore; show_cheats())
 		_pinfo(box, "Ignorado: inimigos e animais não atacam você, mas continuam brigando entre si.", Color(0.8, 0.8, 0.85), 17)
@@ -1215,6 +1248,12 @@ func _hed_close(save: bool) -> void:
 	get_tree().paused = false
 	if _hed_back.is_valid():
 		_hed_back.call()
+
+func _save_codes() -> void:
+	settings["codes"] = main.cheats.unlocked.duplicate()
+	var f := FileAccess.open(SETS, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(settings))
 
 func _on(v: bool) -> String:
 	return "LIGADO" if v else "DESLIGADO"

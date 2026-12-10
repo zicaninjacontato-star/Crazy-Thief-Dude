@@ -672,6 +672,7 @@ func _medic_tick(ev: Dictionary, dt: float) -> void:
 				main.missions.drive_to(van, path[ev.i], path[mini(ev.i + 1, path.size() - 1)], 15.0)
 				if Vector2(van.global_position.x - path[ev.i].x, van.global_position.z - path[ev.i].z).length() < 7.0:
 					ev.i += 1
+				_van_unstick(ev, van, path)
 			var dv: float = van.global_position.distance_to(ev.pos)
 			if ev.i >= path.size() or dv < 14.0 or ev.t > 100.0:
 				van.throttle = 0.0
@@ -723,19 +724,53 @@ func _medic_tick(ev: Dictionary, dt: float) -> void:
 				van.beacon = false
 				ev.state = "leave"
 				ev.t = 0.0
-				ev.path = main.missions.lane_path(main.route_path(main.road_snap(van.global_position), main.road_snap(_walk_spot(150.0, 260.0))))
-				ev.i = 1
+				# Lote 55: sai pela rua — 1º volta para o ponto da rua mais perto (a van parou junto à
+				# calçada) e depois segue o GPS; o 1º ponto do caminho não é pulado
+				var rs: Vector3 = main.road_snap(van.global_position)
+				var dest: Vector3 = _walk_spot(150.0, 260.0)
+				if dest == Vector3.INF:
+					dest = ev.path[0]
+				var lp2: PackedVector3Array = main.missions.lane_path(main.route_path(rs, main.road_snap(dest)))
+				if lp2.size() < 2:
+					lp2 = PackedVector3Array([rs, ev.path[0]])
+				ev.path = lp2
+				ev.i = 0 if Vector2(van.global_position.x - lp2[0].x, van.global_position.z - lp2[0].z).length() > 4.0 else 1
+				ev.erase("pg")
 		"leave":
 			var lp: PackedVector3Array = ev.path
+			van.freeze = false
 			if ev.i < lp.size():
 				main.missions.drive_to(van, lp[ev.i], lp[mini(ev.i + 1, lp.size() - 1)], 13.0)
 				if Vector2(van.global_position.x - lp[ev.i].x, van.global_position.z - lp[ev.i].z).length() < 7.0:
 					ev.i += 1
+				_van_unstick(ev, van, lp)
 			else:
 				van.throttle = 0.0
 				van.brake_in = 1.0
-			if ev.t > 30.0 or ev.i >= lp.size():
+			# Lote 55: segue a rua até o fim do caminho (antes parava aos 30 s onde estivesse, muitas
+			# vezes encostada numa parede depois de manobrar na calçada)
+			if ev.i >= lp.size() or ev.t > 90.0:
 				ev.done = true
+
+## Lote 55: ambulância travada (quina, poste, calçada): depois de manobrar sem sair do lugar, se
+## ninguém está vendo ela reaparece no próximo ponto da rua, virada para o seguinte
+func _van_unstick(ev: Dictionary, van, path: PackedVector3Array) -> void:
+	if not ev.has("pg"):
+		ev.pg = [van.global_position, ev.t]
+	if van.global_position.distance_to(ev.pg[0]) > 4.0:
+		ev.pg = [van.global_position, ev.t]
+		return
+	var stuck: float = ev.t - float(ev.pg[1])
+	if stuck > 6.0 and (not main._seen(van.global_position + Vector3(0, 1, 0)) or stuck > 14.0):
+		var i: int = mini(ev.i, path.size() - 1)
+		var nx: Vector3 = path[mini(i + 1, path.size() - 1)]
+		var yaw: float = _yaw(path[i], nx) if path[i].distance_to(nx) > 0.5 else van.rotation.y
+		van.linear_velocity = Vector3.ZERO
+		van.angular_velocity = Vector3.ZERO
+		van.global_transform = Transform3D(Basis(Vector3.UP, yaw), path[i] + Vector3(0, 0.8, 0))
+		van.set_meta("dt_rv", 0.0)
+		ev.i = mini(i + 1, path.size())
+		ev.pg = [van.global_position, ev.t]
 
 func _medic_arrive(ev: Dictionary) -> void:
 	var van = ev.van

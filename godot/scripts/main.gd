@@ -282,6 +282,8 @@ func _ready() -> void:
 	ui.main = self
 	add_child(ui)
 	ui.apply_now()
+	cheats = preload("res://scripts/cheats.gd").new(self)
+	cheats.load_from(ui.settings)
 	while not audio.collect():
 		await get_tree().process_frame
 	if FX._splats.is_empty():
@@ -324,6 +326,7 @@ var mall = null        # Shopping: escada rolante, elevador, joalheria (Lote 46)
 const MALL_ACTS := ["jewel_rob", "jewel_grab", "jewel_look"]
 var flyover = null
 var events = null      # Lote 45: eventos aleatórios (events.gd)
+var cheats = null      # Lote 55: códigos digitados (desbloqueados ficam salvos nas configurações)
 var director = null    # Lote 45: Modo Diretor e menu de spawn (códigos)
 var autobench = null   # Lote 51: teste automático com relatório (códigos)
 var ai_ignore := false  # Lote 45: inimigos/animais não atacam o jogador (brigam entre si)     # Lote 45: aviões/helicópteros passando no céu
@@ -1778,15 +1781,21 @@ func _water_tick(dt: float) -> void:
 	if uw != _uw_fog:
 		_uw_fog = uw
 		_muffle(uw)
-		world_env.fog_density = 0.09 if uw else base_fog
+		world_env.fog_density = 0.03 if uw else base_fog
 		world_env.fog_light_color = Color(0.05, 0.25, 0.32) if uw else world_env.fog_light_color
+		# (Lote 55) debaixo d'água a névoa cobre também o céu (antes sobrava uma faixa clara no
+		# horizonte entre a superfície e o fundo: a "camada do meio")
+		world_env.fog_sky_affect = 1.0 if uw else [0.75, 0.45, 0.1][render_dist]
+		world_env.fog_aerial_perspective = 0.0 if uw else (0.4 if int(ui.settings.get("quality", 1)) > 0 else 0.0)
+		world_env.background_mode = Environment.BG_COLOR if uw else Environment.BG_SKY
 		if not uw:
 			daynight.apply(0.0, true)
 	if uw:
 		# quanto mais fundo, mais escuro (superfície azul-esverdeada clara → fundo quase preto)
 		var dep := clampf((world2.WATER_Y - cam.global_position.y) / 13.0, 0.0, 1.0)
 		world_env.fog_light_color = Color(0.1, 0.36, 0.42).lerp(Color(0.01, 0.05, 0.08), dep)
-		world_env.fog_density = lerpf(0.045, 0.12, dep)
+		world_env.fog_density = lerpf(0.02, 0.045, dep)      # (Lote 55) dá para ver o fundo e o que tem nele
+		world_env.background_color = world_env.fog_light_color * 0.24
 	_shark_tick(dt)
 
 var _shk_spl := 0.0
@@ -1821,11 +1830,91 @@ func _shark_tick(dt: float) -> void:
 			_add_shark(pp + Vector3(cos(a), 0, sin(a)) * 40.0)
 	else:
 		deep_t = 0.0
+	if not blood_spots.is_empty():
+		_blood_water_tick(dt, pp)
 	for sh in sharks.duplicate():
 		if not is_instance_valid(sh.n):
 			sharks.erase(sh)
 			continue
 		_one_shark(sh, dt, pp, boat)
+
+## (Lote 55) sangue no mar: quem leva tiro/morre/é mordido na água deixa uma nuvem vermelha que
+## boia, se espalha devagar, deriva e some em ~50 s; enquanto existe atrai tubarões para perto
+var blood_spots: Array = []     # {n, mat, t, pos, k}
+var _bw_mat_src: StandardMaterial3D = null
+func blood_water(pos: Vector3, amount: float) -> void:
+	if world2 == null or not world2.is_water(pos.x, pos.z) or pos.y > world2.WATER_Y + 1.6 or pos.y < world2.SEA_FLOOR - 1.0:
+		return
+	if world2.sea_dist(pos.x, pos.z) < 2.0:
+		return
+	var p2 := Vector3(pos.x, world2.WATER_Y + 0.03, pos.z)
+	for b in blood_spots:
+		if b.pos.distance_to(p2) < 3.5:
+			b.k = minf(b.k + amount / 40.0, 2.2)
+			b.t = minf(b.t, 6.0)
+			return
+	if blood_spots.size() >= 8:
+		var old = blood_spots.pop_front()
+		if is_instance_valid(old.n):
+			old.n.queue_free()
+	if _bw_mat_src == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		g.add_point(0.55, Color(1, 1, 1, 0.75))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(1.0, 0.5)
+		gt.width = 64
+		gt.height = 64
+		_bw_mat_src = StandardMaterial3D.new()
+		_bw_mat_src.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_bw_mat_src.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_bw_mat_src.albedo_texture = gt
+		_bw_mat_src.albedo_color = Color(0.5, 0.02, 0.02, 0.7)
+		_bw_mat_src.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_bw_mat_src.no_depth_test = false
+	var mat: StandardMaterial3D = _bw_mat_src.duplicate()
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1, 1)
+	mi.mesh = pm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.rotation.y = randf() * TAU
+	add_child(mi)
+	mi.add_to_group("tmp")
+	mi.global_position = p2
+	mi.scale = Vector3.ONE * 0.8
+	blood_spots.append({"n": mi, "mat": mat, "t": 0.0, "pos": p2, "k": clampf(amount / 30.0, 0.6, 1.6), "dr": Vector3(randf_range(-0.12, 0.12), 0, randf_range(-0.12, 0.12))})
+
+func _blood_water_tick(dt: float, pp: Vector3) -> void:
+	for b in blood_spots.duplicate():
+		if not is_instance_valid(b.n):
+			blood_spots.erase(b)
+			continue
+		b.t += dt
+		var life := 50.0
+		if b.t > life:
+			b.n.queue_free()
+			blood_spots.erase(b)
+			continue
+		b.pos += b.dr * dt
+		b.n.global_position = b.pos
+		var r: float = (1.0 + minf(b.t / 6.0, 1.0) * 5.0 + b.t * 0.06) * b.k
+		b.n.scale = Vector3(r, 1, r)
+		var a: float = 0.58 * clampf((life - b.t) / 18.0, 0.0, 1.0)
+		b.mat.albedo_color.a = a
+		# atrai tubarão: jogador na água (ou de barco) perto do sangue, mesmo perto da costa
+		if b.t > 2.0 and sharks.size() < 3 and (player.swimming or (player.vehicle and player.vehicle.kind == "boat")) \
+				and pp.distance_to(b.pos) < 90.0 and world2.sea_dist(b.pos.x, b.pos.z) > 25.0 and not combat.dead:
+			if not b.has("sh"):
+				b["sh"] = true
+				var a2 := randf() * TAU
+				_add_shark(b.pos + Vector3(cos(a2), 0, sin(a2)) * 55.0)
+				_msg("O sangue atraiu um tubarão!", true)
 
 func _add_shark(pos: Vector3) -> void:
 	var n := _make_shark()
@@ -1901,11 +1990,16 @@ func _one_shark(sh: Dictionary, dt: float, pp: Vector3, boat) -> void:
 			sh.cd = 1.8
 			_shark_bite(35.0)
 	var dir := to.normalized() if d > 0.01 else Vector3.FORWARD
-	n.global_position += dir * (5.6 if hunting else 2.5) * dt
+	# (Lote 55) perto e esperando a próxima mordida: circula em volta (antes parava e ficava boiando)
+	if hunting and d < 4.5 and sh.cd > 0.0:
+		dir = dir.rotated(Vector3.UP, PI * 0.5 * (1.0 if int(sh.t) % 8 < 4 else -1.0))
+	var spd: float = 5.6 if hunting else 2.5
+	n.global_position += dir * spd * dt
 	var want_y: float = world2.WATER_Y - 0.55
-	if hunting and not boat and player.underwater:
-		want_y = clampf(pp.y + 0.3, world2.floor_y(n.global_position.x) + 0.6, world2.WATER_Y - 0.55)
-	n.global_position.y = move_toward(n.global_position.y, want_y, 3.2 * dt) + sin(sh.t * 3.0) * 0.02
+	# segue o mergulhador para baixo (qualquer profundidade abaixo da superfície, até o fundo)
+	if hunting and not boat and (player.underwater or pp.y < world2.WATER_Y - 0.6):
+		want_y = clampf(pp.y + 0.3, minf(world2.floor_y(n.global_position.x) + 0.6, world2.WATER_Y - 0.55), world2.WATER_Y - 0.55)
+	n.global_position.y = move_toward(n.global_position.y, want_y, 4.5 * dt) + sin(sh.t * 3.0) * 0.02
 	n.rotation.x = clampf(-(want_y - n.global_position.y) * 0.4, -0.6, 0.6)
 	n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.z), dt * 2.4)
 
@@ -2124,6 +2218,13 @@ func _steal(best) -> void:
 			best.npc_drv.queue_free()
 		best.npc_drv = null
 	var info: Dictionary = traffic_sys.release(best)
+	# Lote 55: carro parado com alguém sentado que não é do trânsito (evento, batida, missão):
+	# o motorista também é puxado para fora (antes o jogador "roubava um carro vazio")
+	if info.is_empty() and best.has_meta("drv_node") and best.get("police") != true:
+		var dn = best.get_meta("drv_node")
+		if dn != null and is_instance_valid(dn) and dn.is_visible_in_tree() and dn.get("sitting") == true:
+			best.remove_meta("drv_node")
+			info = {"drv": dn, "cols": best.get_meta("drv_cols", [Color(0.2, 0.35, 0.65), Color(0.12, 0.14, 0.2), Color(0.78, 0.56, 0.38), Color(0.08, 0.06, 0.05)]), "dead": dn.get("slumped") == true}
 	vehanim.start_enter(best, info)
 
 ## chamado pela animação quando o jogador chega à porta: ele passa a "estar" no veículo
@@ -2339,6 +2440,8 @@ func finish_enter(best) -> Node3D:
 			police.on_crime()
 		if best.kind in ["plane", "heli"]:
 			_msg("Aeronave militar roubada! Metralhadora: ATIRAR · Mísseis: botão do foguete")
+		elif best.kind == "tank":
+			_msg("Tanque roubado! Canhão: botão do foguete · Metralhadora: ATIRAR · a torre segue a câmera", true)
 	seated = player.make_body()
 	seated.sitting = true
 	seated.scale = Vector3.ONE * 0.85
@@ -3557,6 +3660,11 @@ func _scan_actions() -> void:
 						"tuning": shop_action = ""
 						"club": shop_action = "drink"
 						_: shop_action = "buy"
+					# Lote 55: qualquer outra loja com atendente (roupas, comida, armas, carros...) pode
+					# ser assaltada MIRANDO no caixa com uma arma de fogo (sem mirar continua a compra)
+					if shop_action in ["buy", "eat"] and stype(sh.type) not in ["jewel", "club", "tuning"] \
+							and combat.aim and combat.weapon not in ["fist", "grenade", "molotov", "harpoon"]:
+						shop_action = "rob"
 			# esconderijos das gangues: cofre, drogas, armas
 			loot_target = gangs.loot_near(player.global_position)
 			if loot_target != null:
@@ -3954,6 +4062,14 @@ func _process(dt: float) -> void:
 		var tp: Vector3 = player.vehicle.global_position if player.vehicle else player.global_position
 		if tp.y < -0.8 and absf(want_pos.x - city.TUN_X) < city.TUN_W * 0.5 + 1.0 and want_pos.z > city.TUN_S1 - 1.0 and want_pos.z < city.TUN_N0 + 1.0:
 			want_pos.y = minf(want_pos.y, -1.75)
+		# (Lote 55) mar sem "camada do meio": mergulhou = a câmera desce junto (antes ficava acima da
+		# superfície olhando o jogador pela água); na superfície ela nunca fica dentro do plano da água
+		if player.vehicle == null and player.swimming and world2.is_water(want_pos.x, want_pos.z):
+			var wy: float = world2.WATER_Y
+			if player.underwater:
+				want_pos.y = clampf(want_pos.y, minf(world2.floor_y(want_pos.x) + 0.6, wy - 0.4), wy - 0.4)
+			else:
+				want_pos.y = maxf(want_pos.y, wy + 0.45)
 		cam.global_position = want_pos
 		cam.look_at(focus + (-off.normalized() * 6.0 if aiming else Vector3.ZERO), Vector3.UP)
 	if _tp_in: _ts("e_camera")
@@ -4172,7 +4288,7 @@ func _route_tail(dt: float, est_lbl: String) -> void:
 		else:
 			hud.hint.text = estate.hint(shop_action, act_target)
 	elif shop_action in ["enter", "exit", "buy", "eat", "rob", "snack", "sleep", "tune"]:
-		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(stype(shop_near), "") + (" (Vila do Farol)" if shop_near.begins_with("v_") else "") + (" (Shopping)" if shop_near.begins_with("mall_") else "") + " · toque em " + hud.shop_label
+		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(stype(shop_near), "") + (" · ASSALTE o caixa" if shop_action == "rob" and stype(shop_near) not in ["shop24", "shop24b", "gas"] else "") + (" (Vila do Farol)" if shop_near.begins_with("v_") else "") + (" (Shopping)" if shop_near.begins_with("mall_") else "") + " · toque em " + hud.shop_label
 	else:
 		hud.hint.text = ""
 	if _tp_in: _ts("k_route_text")
@@ -5697,6 +5813,15 @@ func _test9(v: String) -> void:
 				hud.joy = Vector2(0, -0.45) if frames < int(OS.get_environment("WSTOP") if OS.get_environment("WSTOP") != "" else "9999") else Vector2.ZERO
 				if frames % 10 == 0:
 					print("WLK ", frames, " pos=", player.global_position.snapped(Vector3(0.1, 0.1, 0.1)), " stream=", player.in_stream, " flow=", city.stream_flow(player.global_position).snapped(Vector3(0.1, 0.1, 0.1)))
+			if OS.get_environment("BLITZT") != "" and frames % 40 == 0:
+				print("BLZ ", frames, " p=", player.global_position.snapped(Vector3.ONE * 0.1), " wanted=", wanted, " state=", armybase.state if armybase else "-")
+			if OS.get_environment("DRAGT") != "" and frames == 20:
+				combat.knockdown(Vector3(16, 1.5, 0), 3.0)
+			if OS.get_environment("BLOODW") != "":
+				if frames == 20:
+					blood_water(player.global_position, 40.0)
+				if frames % 40 == 0:
+					print("BLW ", frames, " spots=", blood_spots.size(), " sharks=", sharks.size(), " swim=", player.swimming, " sd=", snappedf(world2.sea_dist(player.global_position.x, player.global_position.z), 1), " r=", (snappedf(blood_spots[0].n.scale.x, 0.1) if not blood_spots.is_empty() else 0.0))
 			if OS.get_environment("CAM") != "":
 				var cs := OS.get_environment("CAM").split(",")
 				cine_cam = true
@@ -9237,6 +9362,11 @@ func _spawn_vehicles2() -> void:
 	mj.set_meta("military", true)
 	var ma = _spawn_arcade("attack", world2.base_heli + Vector3(0, 0.1, 0), 0.0, Color(0.3, 0.34, 0.24))
 	ma.set_meta("military", true)
+	# Lote 55: tanque estacionado na base (dirigível; roubar = 5 estrelas)
+	if not world2.tank_parked.is_empty():
+		var tk = _spawn_arcade("tank", world2.tank_parked[0], world2.tank_parked[1], Color(0.3, 0.34, 0.2))
+		tk.set_meta("military", true)
+		tk.parked = true
 	# veículos do exército estacionados na base (roubar = 5 estrelas)
 	for mv in world2.mil_vehicles:
 		var mc = _spawn_car(mv[0], mv[1], Color(0.3, 0.33, 0.2), false, mv[2])
@@ -9749,6 +9879,20 @@ func _rob_clerk(t: String) -> void:
 	pvoice.say("rob_npc")
 	var cash := rng.randi_range(180, 650)
 	var r := rng.randi() % 6
+	# Lote 55: dono da loja de armas SEMPRE reage atirando (na hora, com espingarda)
+	if stype(t) == "guns":
+		police.on_crime()
+		wanted = maxi(wanted, 1)
+		_clerk_fight(q, 0.25)
+		_msg("O dono da loja de armas reagiu!", true)
+		return
+	match stype(t):
+		"food":
+			cash = rng.randi_range(90, 320)
+		"clothes", "clothes_b":
+			cash = rng.randi_range(250, 900)
+		"cars":
+			cash = rng.randi_range(600, 1800)
 	police.on_crime()
 	match r:
 		0:
