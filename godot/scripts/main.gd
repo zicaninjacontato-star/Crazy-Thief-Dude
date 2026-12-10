@@ -1918,7 +1918,10 @@ func _blood_water_tick(dt: float, pp: Vector3) -> void:
 
 func _add_shark(pos: Vector3) -> void:
 	var n := _make_shark()
-	n.global_position = Vector3(pos.x, world2.WATER_Y - 0.55, pos.z)
+	var sy: float = world2.WATER_Y - 0.55
+	if player.swimming and player.underwater:
+		sy = clampf(player.global_position.y + 0.3, world2.floor_y(pos.x) + 0.6, sy)   # já nasce na altura do mergulhador
+	n.global_position = Vector3(pos.x, sy, pos.z)
 	sharks.append({"n": n, "hp": 280.0, "cd": 1.5, "t": randf() * 5.0, "jump": -1.0, "from": Vector3.ZERO, "spl": 0.0})
 	shark = sharks[0].n
 
@@ -3979,7 +3982,14 @@ func _process(dt: float) -> void:
 		var fwd: Vector3 = player.vehicle.global_transform.basis.z
 		var want_yaw := atan2(fwd.x, fwd.z) + PI
 		cam_yaw = lerp_angle(cam_yaw, want_yaw, minf(1.0, dt * 2.5))
-	var off := Vector3(sin(cam_yaw) * cos(cam_pitch), -sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch)) * dist
+	# (Lote 56) mergulhando: a câmera fica atrás e na altura do jogador (antes, com a câmera puxada para
+	# cima ou no modo "longe", ela ficava lá no alto olhando de cima e mal se via o jogador e o tubarão)
+	var pitch_e := cam_pitch
+	if player.vehicle == null and player.swimming and player.underwater and not aiming and not fp:
+		pitch_e = clampf(cam_pitch, -0.3, 0.3)
+		dist = minf(dist, 4.6)
+		h = 1.0
+	var off := Vector3(sin(cam_yaw) * cos(pitch_e), -sin(pitch_e), cos(cam_yaw) * cos(pitch_e)) * dist
 	var focus := tgt.global_position + Vector3(0, h, 0)
 	if aiming:
 		focus += Vector3(cos(cam_yaw), 0, -sin(cam_yaw)) * 0.55     # sobre o ombro direito
@@ -4580,7 +4590,7 @@ func _test9(v: String) -> void:
 	if v == "freedive":
 		if frames == 4:
 			player.global_position = Vector3(world2.SHORE_X + 60.0, 0.3, 30.0)
-		if frames > 6 and frames < 30:
+		if frames > 6 and frames < (int(OS.get_environment("FDDOWN")) if OS.get_environment("FDDOWN") != "" else 30):
 			hud.jump_held = true
 		if frames == 30:
 			hud.jump_held = false
@@ -4588,8 +4598,15 @@ func _test9(v: String) -> void:
 			hud.rise_held = true
 		if frames == 75:
 			hud.rise_held = false
+		if OS.get_environment("FDTOP") != "":
+			cam_pitch = -1.0
+			cam_mode = 2
+		if frames == 10 and OS.get_environment("FDSHARK") != "":
+			_add_shark(player.global_position + Vector3(25, 0, 0))
+		if frames % 6 == 0 and not sharks.is_empty():
+			print("FDS ", frames, " sy=", snappedf(sharks[0].n.global_position.y, 0.1), " sd=", snappedf(sharks[0].n.global_position.distance_to(player.global_position), 0.1), " hp=", snappedf(hp, 1))
 		if frames % 6 == 0:
-			print("FDV ", frames, " y=", snappedf(player.global_position.y, 0.1), " uw=", player.underwater, " btn=", hud.buttons.has("rise"))
+			print("FDV ", frames, " y=", snappedf(player.global_position.y, 0.1), " uw=", player.underwater, " btn=", hud.buttons.has("rise"), " cam=", snappedf(cam.global_position.y, 0.1), " d=", snappedf(cam.global_position.distance_to(player.global_position), 0.1), " swim=", player.swimming)
 	if v == "steps":
 		for spot in [Vector3(0, 0.3, 30), Vector3(200, 1.3, 0), Vector3(-300, 0.3, 120), world2.fish_spots[0][0], Vector3(world2.SHORE_X + 30, 0.3, 40)]:
 			if frames == 4:
