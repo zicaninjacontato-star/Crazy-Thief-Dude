@@ -1203,7 +1203,8 @@ func apply_settings(s: Dictionary) -> void:
 		world_env.fog_density = base_fog
 		world_env.fog_sky_affect = [0.75, 0.45, 0.1][render_dist]
 	if sun:
-		sun.shadow_enabled = q > 0
+		sun.shadow_enabled = q > 0 and not _uw_fog
+		_uw_shadow = q > 0
 		sun.directional_shadow_max_distance = [0.0, 45.0, 75.0][q]
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	if world_env:
@@ -1781,20 +1782,27 @@ func _water_tick(dt: float) -> void:
 	if uw != _uw_fog:
 		_uw_fog = uw
 		_muffle(uw)
-		world_env.fog_density = 0.03 if uw else base_fog
+		world_env.fog_density = 0.055 if uw else base_fog
 		world_env.fog_light_color = Color(0.05, 0.25, 0.32) if uw else world_env.fog_light_color
 		# (Lote 55) debaixo d'água a névoa cobre também o céu (antes sobrava uma faixa clara no
 		# horizonte entre a superfície e o fundo: a "camada do meio")
 		world_env.fog_sky_affect = 1.0 if uw else [0.75, 0.45, 0.1][render_dist]
 		world_env.fog_aerial_perspective = 0.0 if uw else (0.4 if int(ui.settings.get("quality", 1)) > 0 else 0.0)
 		world_env.background_mode = Environment.BG_COLOR if uw else Environment.BG_SKY
+		# (Lote 56c) sem sombra do sol debaixo d'água: no fundo inclinado ela virava listras
+		# ("acne" da sombra); volta como estava ao sair
+		if uw:
+			_uw_shadow = sun.shadow_enabled
+			sun.shadow_enabled = false
+		else:
+			sun.shadow_enabled = _uw_shadow
 		if not uw:
 			daynight.apply(0.0, true)
 	if uw:
 		# quanto mais fundo, mais escuro (superfície azul-esverdeada clara → fundo quase preto)
 		var dep := clampf((world2.WATER_Y - cam.global_position.y) / 13.0, 0.0, 1.0)
-		world_env.fog_light_color = Color(0.1, 0.36, 0.42).lerp(Color(0.01, 0.05, 0.08), dep)
-		world_env.fog_density = lerpf(0.02, 0.045, dep)      # (Lote 55) dá para ver o fundo e o que tem nele
+		world_env.fog_light_color = Color(0.05, 0.22, 0.28).lerp(Color(0.005, 0.03, 0.05), dep)
+		world_env.fog_density = lerpf(0.055, 0.09, dep)      # (Lote 56c) mar mais escuro: vê ~25–40 m
 		world_env.background_color = world_env.fog_light_color * 0.24
 	_shark_tick(dt)
 
@@ -1802,6 +1810,7 @@ var _shk_spl := 0.0
 ## tubarão no fim do mar: ataca o barco até destruir (ou pula nele e come o jogador); quem está nadando é mordido
 ## tubarões (Lote 24): mais lentos e cada mordida tira ~35 de vida (3 mordidas matam); podem vir
 ## vários (mar muito fundo: motor morre, o barco afunda e chega um cardume de tubarões)
+var _uw_shadow := true
 var sharks: Array = []         # {n, hp, cd, t, jump, from}
 var deep_t := 0.0
 func _shark_tick(dt: float) -> void:
