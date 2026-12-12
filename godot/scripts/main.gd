@@ -1195,7 +1195,9 @@ func apply_settings(s: Dictionary) -> void:
 	_res_base = ([0.5, 0.7, 0.9] if mobile else [0.7, 0.9, 1.0])[q]
 	_res_cur = _res_base
 	get_viewport().scaling_3d_scale = _res_base
-	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q > 0 else Viewport.SCREEN_SPACE_AA_DISABLED
+	# O A/B no POCO mediu 33.3 ms sem FXAA contra 38.7 ms na base.
+	# Mantemos FXAA no desktop/qualidade alta; no mobile médio priorizamos frame time.
+	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if (q > 0 and not (mobile and q == 1)) else Viewport.SCREEN_SPACE_AA_DISABLED
 	M.lod_k = [0.65, 0.85, 1.0][q]
 	# população (pedestres e trânsito; polícia e gangues não mudam): 0 muito baixo … 3 alto
 	pop_level = clampi(int(s.get("pop", 2)), 0, 3)
@@ -1213,7 +1215,7 @@ func apply_settings(s: Dictionary) -> void:
 		sun.shadow_enabled = q > 0 and not _uw_fog
 		_uw_shadow = q > 0
 		# Perfil móvel médio: mantém sombras reais, mas limita a área que a GPU precisa renderizar.
-		sun.directional_shadow_max_distance = ([0.0, 32.0, 75.0] if mobile else [0.0, 45.0, 75.0])[q]
+		sun.directional_shadow_max_distance = ([0.0, 22.0, 75.0] if mobile else [0.0, 45.0, 75.0])[q]
 		# No celular, qualidade média usa uma única divisão de sombra: reduz o custo de sombra
 		# sem desligar sombras. Alta mantém duas divisões para preservar o alcance/qualidade.
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if mobile and q == 1 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
