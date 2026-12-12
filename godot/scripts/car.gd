@@ -1,9 +1,17 @@
 extends VehicleBody3D
+static var prof_on := false
+static var prof_us := 0
+## Lote 52: partes do tempo dos carros (só com prof_on): LOD médio (assinatura+montagem), montagem, amassado
+static var prof_mid := 0
+static var prof_midb := 0
+static var prof_def := 0
+static var mid_builds := 0
 ## Carro com física real do Godot (suspensão por roda, atrito, transferência de peso).
 ## Modelo gerado por código (carmodel.gd).
 
 const M := preload("res://scripts/mats.gd")
 const CarModel := preload("res://scripts/carmodel.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 const VehModel := preload("res://scripts/vehmodel.gd")
 const FX := preload("res://scripts/fx.gd")
 
@@ -289,7 +297,7 @@ func _make_lod() -> void:
 			CarModel._box(st, Vector3(0.28, wheel_r * 2.0, wheel_r * 2.0), Vector3(w.position.x, wheel_r, w.position.z), dark)
 	lod_proxy = MeshInstance3D.new()
 	lod_proxy.name = "lod"
-	lod_proxy.mesh = st.commit()
+	lod_proxy.mesh = MCPU.commit(st)
 	lod_proxy.material_override = CarModel.vc_mat()
 	lod_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lod_proxy.visibility_range_begin = d
@@ -325,6 +333,7 @@ var _mid_on := false
 var _mid_sig := 0
 var _mid_chk := randf() * 0.25
 var _mid_parts: Array = []
+var _mid_rc := 0.0
 
 static var mid_disabled := false
 func _mid_ok() -> bool:
@@ -345,7 +354,7 @@ func _mid_local(n: Node3D) -> Transform3D:
 func _mid_collect() -> Array:
 	var out: Array = []
 	for mi in model_root.find_children("*", "MeshInstance3D", true, false):
-		if mi == lod_proxy or mi == _mid or mi in _lights or mi.mesh == null:
+		if mi == lod_proxy or mi == _mid or mi == _mid_sh or mi in _lights or mi.mesh == null:
 			continue
 		# motorista/ocupante (humanoide) fica de fora
 		var q: Node = mi.get_parent()
@@ -360,73 +369,159 @@ func _mid_collect() -> Array:
 		out.append(mi)
 	return out
 
+## Lote 50: o material entra na assinatura como "papel" (ordem em que aparece), não pelo RID —
+## carros do mesmo modelo com cores diferentes dividem a malha unida; a cor vai por material de superfície
+var _mid_mats: Array = []
+func _mid_mat_of(mi, si: int) -> Material:
+	var m: Material = mi.material_override
+	if m == null:
+		m = mi.get_surface_override_material(si)
+	if m == null:
+		m = mi.mesh.surface_get_material(si)
+	return m
+
 func _mid_signature(parts: Array) -> int:
 	var a: Array = []
+	var mats: Array = []
+	var mrid := {}
 	for mi in parts:
+		if not is_instance_valid(mi):
+			a.append(-1)
+			continue
 		var vis: bool = mi.is_visible_in_tree()
 		a.append(vis)
 		if not vis:
 			continue
 		a.append(mi.mesh.get_rid())
-		a.append(mi.material_override.get_rid() if mi.material_override else RID())
+		for si in mi.mesh.get_surface_count():
+			var m := _mid_mat_of(mi, si)
+			var r: RID = m.get_rid() if m else RID()
+			if not mrid.has(r):
+				mrid[r] = mats.size()
+				mats.append(m)
+			a.append(mrid[r])
 		var xf := _mid_local(mi)
 		a.append(xf.origin.snapped(Vector3.ONE * 0.001))
 		a.append(xf.basis.x.snapped(Vector3.ONE * 0.001))
 		a.append(xf.basis.y.snapped(Vector3.ONE * 0.001))
 		a.append(xf.basis.z.snapped(Vector3.ONE * 0.001))
+	_mid_mats = mats
 	return hash(a)
 
 func _mid_build(parts: Array, sig: int) -> void:
 	var am: ArrayMesh = _mid_cache.get(sig)
+	var _bt0 := Time.get_ticks_usec()
 	if am == null:
+		mid_builds += 1
 		var sts := {}
-		var mats := []
+		var keys := []
+		var mrid := {}
+		# (Lote 57) sombra do LOD médio: as peças que projetam sombra viram UMA malha só de posições
+		# (mesma geometria = mesma sombra), em vez de 6–8 malhas no passo de sombra
+		var shv := PackedVector3Array()
+		var shi := PackedInt32Array()
 		for mi in parts:
-			if not mi.is_visible_in_tree():
+			if not is_instance_valid(mi) or not mi.is_visible_in_tree():
 				continue
 			var xf := _mid_local(mi)
+			var casts: bool = mi.has_meta("cs0") or mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			for si in mi.mesh.get_surface_count():
-				var m: Material = mi.material_override
-				if m == null:
-					m = mi.get_surface_override_material(si)
-				if m == null:
-					m = mi.mesh.surface_get_material(si)
+				if casts:
+					var sa: Array = MCPU.surf(mi.mesh, si)
+					var sv: PackedVector3Array = sa[Mesh.ARRAY_VERTEX]
+					var base := shv.size()
+					shv.append_array(xf * sv)
+					var six = sa[Mesh.ARRAY_INDEX]
+					if six == null or (six as PackedInt32Array).is_empty():
+						for k in sv.size():
+							shi.append(base + k)
+					else:
+						for k in six:
+							shi.append(base + k)
+				var m := _mid_mat_of(mi, si)
+				var r: RID = m.get_rid() if m else RID()
+				if not mrid.has(r):
+					mrid[r] = mrid.size()
 				# mesma superfície só com mesmo material E mesmo formato de vértice (misturar peça com e sem
 				# cor/tangente/UV estragava as normais: para-choque branco, traseira escura)
 				var fm: int = mi.mesh.surface_get_format(si) & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
 				# com e sem índice também não podem se misturar (o SurfaceTool perde os triângulos sem índice)
 				var ix: bool = (mi.mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_INDEX) != 0
-				var key := [m, fm, ix]
+				var key := [mrid[r], fm, ix]
 				if not sts.has(key):
-					var st := SurfaceTool.new()
-					st.begin(Mesh.PRIMITIVE_TRIANGLES)
-					sts[key] = st
-					mats.append(key)
-				sts[key].append_from(mi.mesh, si, xf)
+					sts[key] = MCPU.acc_new()
+					keys.append(key)
+				MCPU.acc_add(sts[key], MCPU.surf(mi.mesh, si), xf)      # Lote 53: arrays inteiros, sem laço por vértice
 		am = ArrayMesh.new()
 		if OS.get_environment("MIDORD") == "1":
-			mats.reverse()
-		for key2 in mats:
-			var st2: SurfaceTool = sts[key2]
-			st2.commit(am)
-			am.surface_set_material(am.get_surface_count() - 1, key2[0])
+			keys.reverse()
+		var roles := PackedInt32Array()
+		for key2 in keys:
+			if MCPU.acc_commit(sts[key2], am):
+				roles.append(key2[0])
+		am.set_meta("roles", roles)
+		if shi.size() >= 3:
+			var sh := ArrayMesh.new()
+			var sarr := []
+			sarr.resize(Mesh.ARRAY_MAX)
+			sarr[Mesh.ARRAY_VERTEX] = shv
+			sarr[Mesh.ARRAY_INDEX] = shi
+			sh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sarr)
+			am.set_meta("sh", sh)
 		if _mid_cache.size() > 96:
 			_mid_cache.clear()
 		_mid_cache[sig] = am
+		if prof_on:
+			prof_midb += Time.get_ticks_usec() - _bt0
 	if _mid == null or not is_instance_valid(_mid):
 		_mid = MeshInstance3D.new()
 		_mid.name = "mid"
 		_mid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		model_root.add_child(_mid)
 	_mid.mesh = am
+	_mid_apply_mats()
 	_mid.visibility_range_end = M.lod_vehicle()
 	_mid.visibility_range_end_margin = 4.0
 	_mid_sig = sig
+	var shm: Mesh = am.get_meta("sh", null)
+	if shm != null and (_mid_sh == null or not is_instance_valid(_mid_sh)):
+		_mid_sh = MeshInstance3D.new()
+		_mid_sh.name = "mid_sh"
+		_mid_sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		if _sh_mat == null:
+			_sh_mat = StandardMaterial3D.new()
+		_mid_sh.material_override = _sh_mat
+		model_root.add_child(_mid_sh)
+	if _mid_sh and is_instance_valid(_mid_sh):
+		_mid_sh.mesh = shm
+		_mid_sh.visibility_range_end = M.lod_vehicle()
 
+var _mid_applied: Array = []
+func _mid_apply_mats() -> void:
+	if _mid == null or not is_instance_valid(_mid) or _mid.mesh == null:
+		return
+	_mid_applied = _mid_mats.duplicate()
+	var rl: PackedInt32Array = _mid.mesh.get_meta("roles", PackedInt32Array())
+	for i in rl.size():
+		_mid.set_surface_override_material(i, _mid_mats[rl[i]] if rl[i] < _mid_mats.size() else null)
+
+var _mid_sh: MeshInstance3D
+static var _sh_mat: StandardMaterial3D
 func _mid_set_layers(parts: Array, hide: bool) -> void:
+	# a sombra passa para a malha única (_mid_sh) enquanto o LOD médio está ligado
+	var sh_ok: bool = hide and _mid_sh != null and is_instance_valid(_mid_sh) and _mid_sh.mesh != null
 	for mi in parts:
 		if is_instance_valid(mi):
 			mi.layers = MID_LAYER if hide else 1
+			if sh_ok:
+				if mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					mi.set_meta("cs0", mi.cast_shadow)
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			elif mi.has_meta("cs0"):
+				mi.cast_shadow = mi.get_meta("cs0")
+				mi.remove_meta("cs0")
+	if _mid_sh != null and is_instance_valid(_mid_sh):
+		_mid_sh.visible = sh_ok
 
 func _mid_off() -> void:
 	if _mid_on:
@@ -434,6 +529,8 @@ func _mid_off() -> void:
 		_mid_set_layers(_mid_parts, false)
 		if _mid and is_instance_valid(_mid):
 			_mid.visible = false
+		if _mid_sh and is_instance_valid(_mid_sh):
+			_mid_sh.visible = false
 
 func _mid_tick(dt: float) -> void:
 	_mid_chk -= dt
@@ -458,11 +555,19 @@ func _mid_tick(dt: float) -> void:
 	if f != _mid_budget_f:
 		_mid_budget_f = f
 		_mid_budget = 1
-	var parts := _mid_collect()
+	# Lote 50: a lista de peças (busca recursiva no modelo) só é refeita a cada 2 s; a assinatura
+	# continua a cada 0,25 s (porta abrindo, amassado, pintura etc. refazem a malha como antes)
+	_mid_rc -= 0.25
+	var parts: Array = _mid_parts
+	if _mid_rc <= 0.0 or parts.is_empty():
+		_mid_rc = 2.0
+		parts = _mid_collect()
 	if parts.size() < 8:
 		_mid_off()
 		return
 	var sig := _mid_signature(parts)
+	if _mid_on and sig == _mid_sig and _mid_mats != _mid_applied:
+		_mid_apply_mats()          # só a pintura mudou: a malha é a mesma
 	if not _mid_on or sig != _mid_sig or parts.size() != _mid_parts.size():
 		if sig != _mid_sig and not _mid_cache.has(sig):
 			if _mid_budget <= 0:
@@ -530,6 +635,7 @@ func break_glass() -> bool:
 
 ## oficina: conserto (vida, motor, fumaça/fogo e pneus)
 func repair() -> void:
+	down = false
 	hp = 100.0
 	_glass_hits = 0
 	for mi in model_root.find_children("*", "MeshInstance3D", true, false):
@@ -683,6 +789,8 @@ func explode() -> void:
 		_wreck_bike()
 		return
 	dead = true
+	siren_on = false      # Lote 45: viatura explodida não continua tocando a sirene
+	beacon = false
 	hp = 0.0
 	throttle = 0.0
 	ai_target = null
@@ -760,6 +868,13 @@ func _on_body_entered2(other: Node) -> void:
 	_hit_cd[other.get_instance_id()] = t + 400
 	var ov: Vector3 = other.linear_velocity if "linear_velocity" in other else Vector3.ZERO
 	var rel := (linear_velocity - ov).length()
+	# Lote 47: o jogador bateu na viatura (com policial dentro) → procurado e perseguição
+	if police and rel > 2.5 and not dead and _mainn != null and _mainn.get("player") != null and other == _mainn.player.vehicle:
+		_mainn.police.bumped(self)
+	# Lote 47: fala do jogador (batida em outro veículo) — antes do sinal de batida, que fala "parede"
+	if _mainn != null and _mainn.get("pvoice") != null and _mainn.get("player") != null and _mainn.player.vehicle != null \
+			and (self == _mainn.player.vehicle or other == _mainn.player.vehicle) and other is VehicleBody3D:
+		_mainn.pvoice.car_hit_vehicle(rel)
 	if rel < 6.0:
 		return
 	var dir: Vector3 = (other.global_position - global_position)
@@ -926,9 +1041,9 @@ func _deform(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float,
 	if mn != null and mn.get("player") != null and mn.player.vehicle == self:
 		_deform_now(root, pt, dir, depth, radius, stretch)
 		return
-	if _dq.size() > 24:
+	while _dq.size() > 60:
 		_dq.pop_front()
-	_dq.append([self, root, pt, dir, depth, radius, stretch])
+	_deform_split(root, pt, dir, depth, radius, stretch)
 
 static func _deform_queue() -> void:
 	var f := Engine.get_physics_frames()
@@ -941,100 +1056,119 @@ static func _deform_queue() -> void:
 			j[0]._mid_off()
 			j[0]._mid_chk = maxf(j[0]._mid_chk, 1.0)
 			var t0 := Time.get_ticks_usec()
-			j[0]._deform_now(j[1], j[2], j[3], j[4], j[5], j[6])
+			if j[1] is MeshInstance3D and is_instance_valid(j[7]):
+				j[0]._deform_mesh(j[1], j[7], j[2], j[3], j[4], j[5], j[6])
 			if _SPK and Time.get_ticks_usec() - t0 > 8000:
 				print("SPKD deformq ms=", (Time.get_ticks_usec() - t0) / 1000, " fila=", _dq.size())
 			return
 
 func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
 	for n in root.find_children("*", "MeshInstance3D", true, false):
+		_deform_mesh(n as MeshInstance3D, root, pt, dir, depth, radius, stretch)
+
+## Lote 53: fila por PEÇA (não por carro): cada passo de física amassa uma malha só. Antes uma batida
+## amassava todas as peças do carro no mesmo quadro (12–20 ms no celular).
+func _deform_split(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
+	for n in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
-		if mi.mesh == null or not (mi.mesh is ArrayMesh) or mi.get_parent() is VehicleWheel3D or mi.name == "lod" or not mi.visible:
+		if mi.mesh == null or not (mi.mesh is ArrayMesh) or mi.get_parent() is VehicleWheel3D or mi.name == "lod" or mi.name == "mid" or not mi.visible:
 			continue
-		# a malha unida do LOD médio NÃO se amassa: ela é refeita das peças (que amassam) pela assinatura.
-		# Amassar ela custava muito (10–20 mil vértices em GDScript a cada batida = engasgo na perseguição)
-		# e dava erro de índice quando ela era refeita com outro número de vértices.
-		if mi == _mid or mi.name == "mid":
-			continue
-		# não amassa o motorista/piloto (moto: ele fica dentro do modelo)
-		var anc: Node = mi.get_parent()
-		var person := false
-		while anc != null and anc != root:
-			if anc.has_method("set_far"):
-				person = true
-				break
-			anc = anc.get_parent()
-		if person:
-			continue
-		var mesh := mi.mesh as ArrayMesh
 		var xf: Transform3D = (model_root.global_transform.affine_inverse() * mi.global_transform)
-		var inv := xf.affine_inverse()
-		var lp: Vector3 = inv * pt
-		var ldir: Vector3 = (inv.basis * dir).normalized()
-		var pa: Vector3 = ldir.cross(Vector3.UP).normalized() if absf(ldir.y) < 0.9 else Vector3.RIGHT
-		var pb: Vector3 = ldir.cross(pa).normalized()
-		var aabb := mesh.get_aabb().grow(radius / minf(stretch.x, minf(stretch.y, stretch.z)))
-		if not aabb.has_point(lp):
+		var lp: Vector3 = xf.affine_inverse() * pt
+		if not mi.mesh.get_aabb().grow(radius / minf(stretch.x, minf(stretch.y, stretch.z))).has_point(lp):
 			continue
-		var m0: ArrayMesh = mi.get_meta("mesh0") if mi.has_meta("mesh0") else mesh
-		var maxd: float = 0.42 if body_size.z > 6.5 else 0.2      # amassado máximo por ponto
-		# vértices guardados na própria malha (meta "vc"): sem copiar todos os arrays de cada superfície só
-		# para descobrir que a batida não chega nela
-		var vc: Array = _vcache(mesh)
-		var hit_s := {}
-		for si in vc.size():
-			var vv: PackedVector3Array = vc[si]
-			for v in vv:
-				if ((v - lp) * stretch).length_squared() < radius * radius:
-					hit_s[si] = true
-					break
-		if hit_s.is_empty():
-			continue
-		var v0c: Array = _vcache(m0)
-		var out := ArrayMesh.new()
-		var changed := false
-		var out_vc: Array = []
-		for si in mesh.get_surface_count():
-			var arr := mesh.surface_get_arrays(si)
-			if not hit_s.has(si):
-				out_vc.append(vc[si])
-				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-				out.surface_set_material(si, mesh.surface_get_material(si))
-				continue
-			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var v0s: PackedVector3Array = v0c[si] if si < v0c.size() and (v0c[si] as PackedVector3Array).size() == vs.size() else vs.duplicate()
-			var any := false
-			for vi in vs.size():
-				var v: Vector3 = vs[vi]
-				var dd := ((v - lp) * stretch).length()
-				if dd < radius:
-					var f := 1.0 - dd / radius
-					# afunda + vincos (enrugado) para a lataria não ficar "lisa" depois da batida
-					# vinco calculado só nas coordenadas da superfície (perpendiculares à batida): a chapa e a
-					# face interna amassam juntas (antes a face interna escura atravessava a porta)
-					var crease := sin(v.dot(pa) * 21.0) * sin(v.dot(pb) * 17.0)
-					var nv: Vector3 = v - ldir * (depth * f * f + crease * depth * 0.16 * f)
-					var off: Vector3 = nv - v0s[vi]
-					if off.length() > maxd:
-						nv = v0s[vi] + off.normalized() * maxd
-					vs[vi] = nv
-					any = true
-			if any:
-				changed = true
-				arr[Mesh.ARRAY_VERTEX] = vs
-				arr[Mesh.ARRAY_NORMAL] = _normals(vs, arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array())
-				if arr[Mesh.ARRAY_TANGENT] != null:
-					arr[Mesh.ARRAY_TANGENT] = null
-			out_vc.append(vs)
+		_dq.append([self, mi, pt, dir, depth, radius, stretch, root])
+
+func _deform_mesh(mi: MeshInstance3D, root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
+	if mi.mesh == null or not (mi.mesh is ArrayMesh) or mi.get_parent() is VehicleWheel3D or mi.name == "lod" or not mi.visible:
+		return
+	# a malha unida do LOD médio NÃO se amassa: ela é refeita das peças (que amassam) pela assinatura.
+	# Amassar ela custava muito (10–20 mil vértices em GDScript a cada batida = engasgo na perseguição)
+	# e dava erro de índice quando ela era refeita com outro número de vértices.
+	if mi == _mid or mi.name == "mid":
+		return
+	# não amassa o motorista/piloto (moto: ele fica dentro do modelo)
+	var anc: Node = mi.get_parent()
+	var person := false
+	while anc != null and anc != root:
+		if anc.has_method("set_far"):
+			person = true
+			break
+		anc = anc.get_parent()
+	if person:
+		return
+	var mesh := mi.mesh as ArrayMesh
+	var xf: Transform3D = (model_root.global_transform.affine_inverse() * mi.global_transform)
+	var inv := xf.affine_inverse()
+	var lp: Vector3 = inv * pt
+	var ldir: Vector3 = (inv.basis * dir).normalized()
+	var pa: Vector3 = ldir.cross(Vector3.UP).normalized() if absf(ldir.y) < 0.9 else Vector3.RIGHT
+	var pb: Vector3 = ldir.cross(pa).normalized()
+	var aabb := mesh.get_aabb().grow(radius / minf(stretch.x, minf(stretch.y, stretch.z)))
+	if not aabb.has_point(lp):
+		return
+	var m0: ArrayMesh = mi.get_meta("mesh0") if mi.has_meta("mesh0") else mesh
+	var maxd: float = 0.42 if body_size.z > 6.5 else 0.2      # amassado máximo por ponto
+	# vértices guardados na própria malha (meta "vc"): sem copiar todos os arrays de cada superfície só
+	# para descobrir que a batida não chega nela
+	var vc: Array = _vcache(mesh)
+	var hit_s := {}
+	for si in vc.size():
+		var vv: PackedVector3Array = vc[si]
+		for v in vv:
+			if ((v - lp) * stretch).length_squared() < radius * radius:
+				hit_s[si] = true
+				break
+	if hit_s.is_empty():
+		return
+	var v0c: Array = _vcache(m0)
+	var out := ArrayMesh.new()
+	var changed := false
+	var out_vc: Array = []
+	for si in mesh.get_surface_count():
+		var arr: Array = MCPU.surf(mesh, si)
+		if not hit_s.has(si):
+			out_vc.append(vc[si])
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			MCPU.remember(out, si, arr)
 			out.surface_set_material(si, mesh.surface_get_material(si))
-		if false:
-			print("DEF porta mesh=", mi.material_override.resource_name if mi.material_override else "-", " col=", mi.material_override.albedo_color if mi.material_override is StandardMaterial3D else "", " changed=", changed, " lp=", lp.snapped(Vector3.ONE * 0.01), " aabb=", mesh.get_aabb())
-		if changed:
-			if not mi.has_meta("mesh0"):
-				mi.set_meta("mesh0", mesh)
-			out.set_meta("vc", out_vc)
-			mi.mesh = out
+			return
+		arr = arr.duplicate()           # os arrays guardados são compartilhados: amassar numa cópia
+		var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+		var v0s: PackedVector3Array = v0c[si] if si < v0c.size() and (v0c[si] as PackedVector3Array).size() == vs.size() else vs.duplicate()
+		var any := false
+		for vi in vs.size():
+			var v: Vector3 = vs[vi]
+			var dd := ((v - lp) * stretch).length()
+			if dd < radius:
+				var f := 1.0 - dd / radius
+				# afunda + vincos (enrugado) para a lataria não ficar "lisa" depois da batida
+				# vinco calculado só nas coordenadas da superfície (perpendiculares à batida): a chapa e a
+				# face interna amassam juntas (antes a face interna escura atravessava a porta)
+				var crease := sin(v.dot(pa) * 21.0) * sin(v.dot(pb) * 17.0)
+				var nv: Vector3 = v - ldir * (depth * f * f + crease * depth * 0.16 * f)
+				var off: Vector3 = nv - v0s[vi]
+				if off.length() > maxd:
+					nv = v0s[vi] + off.normalized() * maxd
+				vs[vi] = nv
+				any = true
+		if any:
+			changed = true
+			arr[Mesh.ARRAY_VERTEX] = vs
+			arr[Mesh.ARRAY_NORMAL] = _normals(vs, arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array())
+			if arr[Mesh.ARRAY_TANGENT] != null:
+				arr[Mesh.ARRAY_TANGENT] = null
+		out_vc.append(vs)
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		MCPU.remember(out, si, arr)
+		out.surface_set_material(si, mesh.surface_get_material(si))
+	if false:
+		print("DEF porta mesh=", mi.material_override.resource_name if mi.material_override else "-", " col=", mi.material_override.albedo_color if mi.material_override is StandardMaterial3D else "", " changed=", changed, " lp=", lp.snapped(Vector3.ONE * 0.01), " aabb=", mesh.get_aabb())
+	if changed:
+		if not mi.has_meta("mesh0"):
+			mi.set_meta("mesh0", mesh)
+		out.set_meta("vc", out_vc)
+		mi.mesh = out
 
 ## vértices de cada superfície de uma malha, guardados nela (malhas de modelo são compartilhadas entre
 ## carros iguais: a leitura vale para todos; malha amassada é só deste carro)
@@ -1043,7 +1177,7 @@ static func _vcache(m: ArrayMesh) -> Array:
 		return m.get_meta("vc")
 	var vc: Array = []
 	for si in m.get_surface_count():
-		vc.append(m.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
+		vc.append(MCPU.surf(m, si)[Mesh.ARRAY_VERTEX])
 	m.set_meta("vc", vc)
 	return vc
 
@@ -1122,6 +1256,20 @@ func burst_tire(w: VehicleWheel3D) -> void:
 	if spd > 8.0:
 		apply_torque_impulse(Vector3.UP * mass * randf_range(-1.0, 1.0) * spd * 0.25)
 
+## Lote 45: moto levantada (o piloto montou de novo / voltou ao checkpoint): antes `down` ficava true
+## para sempre e o jogador era derrubado 0,5 s depois de sentar
+func stand_up() -> void:
+	if not down:
+		return
+	down = false
+	var f: Vector3 = global_transform.basis.z
+	f.y = 0.0
+	if f.length() < 0.1:
+		f = Vector3.FORWARD
+	global_transform = Transform3D(Basis(Vector3.UP, atan2(f.x, f.z)), global_position + Vector3(0, 0.35, 0))
+	angular_velocity = Vector3.ZERO
+	linear_velocity = Vector3.ZERO
+
 ## moto: piloto caiu → a moto tomba e desliza
 func fall_over() -> void:
 	if down:
@@ -1154,12 +1302,44 @@ func forward_speed() -> float:
 var _idle_chk := 0.0
 var _mainn: Node = null
 var hold_far := false       # OTIMIZAÇÃO: trânsito longe e fora da vista fica congelado (sem física) até chegar perto
+## com roda no chão e sem cair/pular (Lote 54: só assim pode ser congelado)
+func resting() -> bool:
+	if absf(linear_velocity.y) > 1.2:
+		return false
+	for w in wheels:
+		if is_instance_valid(w) and w.is_in_contact():
+			return true
+	return false
+
+var hold_pol := false       # Lote 49: viatura na fila da perseguição (só as 4 mais perto têm física; ver police._phys_cap)
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	_t += dt
 	if not _dq.is_empty():
-		_deform_queue()
+		if prof_on:
+			var _dt0 := Time.get_ticks_usec()
+			_deform_queue()
+			prof_def += Time.get_ticks_usec() - _dt0
+		else:
+			_deform_queue()
 	if _mainn == null:
 		_mainn = get_tree().current_scene
+	if hold_pol:
+		if dead or (_mainn.player != null and _mainn.player.vehicle == self):
+			hold_pol = false
+			freeze = false
+		else:
+			if not freeze:
+				freeze = true
+			return
 	if hold_far:
 		if dead or hp < 100.0 or (_mainn.player != null and _mainn.player.vehicle == self):
 			hold_far = false
@@ -1171,7 +1351,12 @@ func _physics_process(dt: float) -> void:
 	if police:
 		for k in _lights.size():
 			_lights[k].visible = (siren_on or beacon) and int(_t * 6.0 + k) % 2 == 0
-	_mid_tick(dt)
+	if prof_on:
+		var _mt := Time.get_ticks_usec()
+		_mid_tick(dt)
+		prof_mid += Time.get_ticks_usec() - _mt
+	else:
+		_mid_tick(dt)
 	# otimização: carro parado longe do jogador "dorme" (sem física) até alguém mexer nele
 	if freeze and (absf(throttle) > 0.01 or driver != null):
 		freeze = false
@@ -1263,6 +1448,8 @@ func _physics_process(dt: float) -> void:
 	var lim := max_steer * lerpf(1.0, 0.18, clampf(absf(fs) / 28.0, 0.0, 1.0))
 	steering = move_toward(steering, steer_in * lim, dt * 2.2)
 	_anti_flip(dt)
+	if kind == "moto" and not down and not dead:
+		_moto_grip(dt, fs)
 	if spin.size() > 0:
 		for n in spin:
 			n.rotate_x(fs * dt / wheel_r)
@@ -1385,6 +1572,34 @@ func _ai(dt: float) -> void:
 
 ## Estabilidade estilo jogo de mundo aberto: torque que endireita o carro quando ele inclina demais
 ## e, se mesmo assim virar e ficar parado, ele é recolocado de pé depois de 2,5 s.
+## Lote 45: moto não escorrega de lado na curva (escorregava e não voltava). A velocidade lateral e a
+## guinada além da que o guidão pede são amortecidas — só com a roda da frente quebrada/estourada/torta
+## a moto escorrega de verdade.
+func _moto_grip(dt: float, fs: float) -> void:
+	var front_bad := false
+	for w in wheels:
+		if w.use_as_steering and (w in broken_wheels or w in burst or bent.has(w)):
+			front_bad = true
+	var k := 0.6 if front_bad else 7.0
+	if get_meta("wet", 0.0) > 0.5:
+		k *= 0.7
+	# Lote 47: por IMPULSO. Antes escrevia linear_velocity/angular_velocity direto dentro do
+	# _physics_process: isso apagava a força das rodas (o VehicleBody3D aplica tração no estado do
+	# corpo) e TODAS as motos/bicicletas ficavam paradas com o motor ligado.
+	var bx: Vector3 = global_transform.basis.x
+	var lat := linear_velocity.dot(bx)
+	if absf(lat) > 0.02:
+		apply_central_impulse(-bx * lat * mass * minf(1.0, k * dt))
+	# guinada desejada pela geometria do guidão (entre-eixos ~1,5 m)
+	var want := fs * tan(steering) / 1.5
+	var up: Vector3 = global_transform.basis.y
+	var yr := angular_velocity.dot(up)
+	if absf(fs) > 1.0:
+		var dw: Vector3 = up * (want - yr) * minf(1.0, (0.8 if front_bad else 5.0) * dt)
+		var inv: Basis = get_inverse_inertia_tensor()
+		if absf(inv.determinant()) > 1e-9:
+			apply_torque_impulse(inv.inverse() * dw)
+
 func _anti_flip(dt: float) -> void:
 	if down:
 		return

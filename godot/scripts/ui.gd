@@ -278,6 +278,10 @@ func show_wheel() -> void:
 		if w == "grenade":
 			has = has or main.combat.owned.get("molotov", false)
 			am = main.combat.ammo.get(main.combat.class_key("grenade"), 0)
+		elif w == "pistol" and main.combat.vid("pistol") == "banana":
+			am = main.combat.banana
+		elif w == "pistol" and am <= 0 and main.combat.banana > 0:
+			am = main.combat.banana       # só a banana tem munição: a classe continua escolhível
 		b.text = (main.combat.wd(w).name if W.DATA.has(w) else w) + ("" if w == "fist" else "\n%d" % am)
 		if main.combat.owned_variants(w).size() > 1:
 			b.text += "  ◀ ▶"
@@ -1029,13 +1033,95 @@ func show_collections() -> void:
 			_pinfo(box, ln[0], ln[1], 19)
 	_pb(box, "VOLTAR", func(): show_pause(true), true, "exit", Color(0.95, 0.2, 0.2))
 
-## códigos (por enquanto só liga/desliga; os nomes dos códigos virão depois)
-func show_cheats() -> void:
+## códigos (Lote 55): o jogador digita o nome do código (as anotações do celular têm todos);
+## depois de digitado uma vez ele fica salvo e vira um botão de liga/desliga (ou de aplicar de novo)
+func show_cheats(msg := "", mc := Color(0.85, 0.85, 0.88)) -> void:
 	var box := _popen("CÓDIGOS", "code")
-	_pb(box, "Vida infinita: %s" % _on(main.god), func(): main.god = not main.god; show_cheats())
-	_pb(box, "Muito dinheiro (+$99.999)", func(): main.money += 99999; main.audio.play("cash"); show_cheats())
-	_pinfo(box, "Dinheiro: $%d" % main.money, Color(0.4, 1, 0.4), 24)
+	var ch = main.cheats
+	_pinfo(box, "Digite o código (veja o app ANOTAÇÕES do celular):", Color(0.85, 0.85, 0.9), 19)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	var le := LineEdit.new()
+	le.placeholder_text = "digite aqui..."
+	le.custom_minimum_size = Vector2(0, 58)
+	le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	le.add_theme_font_size_override("font_size", 26)
+	le.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
+	row.add_child(le)
+	var go := func(t: String):
+		# Lote 58: código escondido (não aparece nas anotações) = teste automático de desempenho
+		if preload("res://scripts/cheats.gd").norm(t) == "testededesempenho" and main.autobench:
+			_close()
+			get_tree().paused = false
+			main.autobench.start()
+			return
+		var c: Dictionary = ch.enter(t)
+		if c.is_empty():
+			main.audio.play("swoosh", null, -4.0)
+			show_cheats("Código inválido", Color(1, 0.4, 0.35))
+		else:
+			main.audio.play("cash")
+			_save_codes()
+			show_cheats("CÓDIGO ATIVADO: %s" % c.name, Color(0.4, 1, 0.5))
+	le.text_submitted.connect(func(t): go.call(t))
+	var ok := Button.new()
+	ok.text = "ATIVAR"
+	ok.custom_minimum_size = Vector2(150, 58)
+	ok.add_theme_font_size_override("font_size", 24)
+	ok.pressed.connect(func(): go.call(le.text))
+	row.add_child(ok)
+	if msg != "":
+		_pinfo(box, msg, mc, 22)
+	for c in preload("res://scripts/cheats.gd").LIST:
+		if c.id not in ch.unlocked:
+			continue
+		var cid: String = c.id
+		if c.toggle:
+			_pb(box, "%s: %s" % [c.name, _on(ch.is_on(cid))], func(): ch.set_on(cid, not ch.is_on(cid)); show_cheats())
+		else:
+			_pb(box, "%s (aplicar)" % c.name, func(): ch.apply(cid); show_cheats("Aplicado: %s" % c.name, Color(0.4, 1, 0.5)))
+	_pinfo(box, "Dinheiro: $%d   ·   Procurado: %d★" % [main.money, main.wanted], Color(0.4, 1, 0.4), 22)
+	var dr = main.director
+	if dr:
+		_pb(box, "MODO DIRETOR (câmera livre, sem HUD)", func():
+			_close()
+			if not dr.start():
+				main._msg("Saia do veículo para usar o Modo Diretor", true), true, "pin", Color(0.3, 0.8, 1.0))
+		_pb(box, "Opacidade do joystick (Modo Diretor): %d%%" % int(round(dr.joy_alpha * 100.0)), func(): dr.joy_alpha = fmod(snappedf(dr.joy_alpha, 0.2) + 0.2, 1.2); show_cheats())
+		_pb(box, "Velocidade de voo (Modo Diretor): %s" % dr.SPEED_NAMES[dr.speed_i], func(): dr.speed_i = (dr.speed_i + 1) % dr.SPEEDS.size(); show_cheats())
+		_pb(box, "MENU DE SPAWN (veículos, armas, objetos...)", func(): show_spawn(""), true, "plus", Color(1.0, 0.8, 0.2))
+		_pb(box, "Ignorado pela IA: %s" % _on(main.ai_ignore), func(): main.ai_ignore = not main.ai_ignore; show_cheats())
+		_pinfo(box, "Ignorado: inimigos e animais não atacam você, mas continuam brigando entre si.", Color(0.8, 0.8, 0.85), 17)
 	_pb(box, "VOLTAR", func(): show_pause(true), true, "exit", Color(0.95, 0.2, 0.2))
+
+## Lote 45: menu de spawn (categoria → item); o item aparece na frente do jogador
+## (ou de onde a câmera do Modo Diretor está olhando)
+func show_spawn(cat: String) -> void:
+	var dr = main.director
+	if cat == "":
+		var box := _popen("SPAWN", "plus")
+		for c in dr.catalog():
+			var cid: String = c[1]
+			_pb(box, c[0], func(): show_spawn(cid))
+		_pb(box, "Ignorado pela IA: %s" % _on(main.ai_ignore), func(): main.ai_ignore = not main.ai_ignore; show_spawn(""))
+		_pb(box, "VOLTAR", func(): show_cheats(), true, "exit", Color(0.95, 0.2, 0.2))
+		return
+	var title := ""
+	var items: Array = []
+	for c in dr.catalog():
+		if c[1] == cat:
+			title = c[0]
+			items = c[2]
+	var box2 := _popen(title, "plus")
+	for it in items:
+		var iid: String = it[1]
+		_pb(box2, it[0], func():
+			var r: String = dr.spawn(cat, iid, str(it[0]))
+			_close()
+			if r != "":
+				main._msg(r + ": " + str(it[0]), true))
+	_pb(box2, "VOLTAR", func(): show_spawn(""), true, "exit", Color(0.95, 0.2, 0.2))
 
 func show_settings(back: Callable) -> void:
 	var box := _popen("CONFIGURAÇÕES", "gear")
@@ -1047,8 +1133,10 @@ func show_settings(back: Callable) -> void:
 	_pb(box, "Clima: %s" % CLIMA[clampi(int(settings.get("weather", 0)), 0, 3)], func(): settings.weather = (clampi(int(settings.get("weather", 0)), 0, 3) + 1) % 4; _apply(); show_settings(back))
 	_pb(box, "Música do jogo (perseguição, praia): %s" % _on(settings.get("music", true)), func(): settings.music = not settings.get("music", true); _apply(); show_settings(back))
 	_pb(box, "Volume do rádio do carro: %d%%" % int(settings.get("radio_vol", 80)), func(): settings.radio_vol = (int(settings.get("radio_vol", 80)) + 20) % 120; _apply(); show_settings(back))
+	_pb(box, "Volume da voz do personagem: %d%%" % int(settings.get("voice_vol", 100)), func(): settings.voice_vol = (int(settings.get("voice_vol", 100)) + 20) % 120; _apply(); show_settings(back); if main.pvoice: main.pvoice.say("mg_hit"))
 	_pb(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
 	_pb(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
+	_pb(box, "Limitar FPS (vsync): %s" % ("Ligado (60/30/20)" if settings.get("vsync", false) else "Desligado (FPS livre)"), func(): settings.vsync = not settings.get("vsync", false); _apply(); show_settings(back))
 	_pb(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
 	_pb(box, "Direção do carro: %s" % ["Setas ◀ ▶", "Analógico"][clampi(int(settings.get("steer", 0)), 0, 1)], func(): settings.steer = 1 - clampi(int(settings.get("steer", 0)), 0, 1); _apply(); show_settings(back))
 	_pb(box, "EDITAR HUD (posição e tamanho dos botões)", func(): open_hud_editor(back))
@@ -1166,6 +1254,12 @@ func _hed_close(save: bool) -> void:
 	get_tree().paused = false
 	if _hed_back.is_valid():
 		_hed_back.call()
+
+func _save_codes() -> void:
+	settings["codes"] = main.cheats.unlocked.duplicate()
+	var f := FileAccess.open(SETS, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(settings))
 
 func _on(v: bool) -> String:
 	return "LIGADO" if v else "DESLIGADO"
@@ -1484,13 +1578,18 @@ func _load_settings() -> void:
 				settings[k] = d[k]
 	settings.quality = int(settings.quality)
 	settings.volume = int(settings.volume)
+	# Lote 49: vsync volta a DESLIGADO uma vez para quem já tinha configuração salva
+	# (com vsync o celular trava em 60/30/20/15 FPS). Depois a escolha do jogador vale.
+	if not settings.has("vsync49"):
+		settings.vsync = false
+		settings.vsync49 = true
 
 func apply_now() -> void:
 	_apply()
 
 func save_game() -> void:
 	var c = main.combat
-	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "vsel": c.vsel, "vown": c.vown, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "outfit": main.player.outfit, "time": main.tod,
+	var d := {"money": main.money, "armor": main.armor, "owned": c.owned, "ammo": c.ammo, "wmods": c.wmods, "vsel": c.vsel, "vown": c.vown, "banana": c.banana, "weapon": c.weapon, "cars": main.owned_cars, "my_mods": main.my_car_mods, "uber_pts": main.uber_pts, "chute": main.has_chute, "pois": main.hud.map_pois.map(func(v): return [v.x, v.z]), "outfit": main.player.outfit, "time": main.tod,
 		"estate": main.estate.to_dict() if main.estate else {},
 		"coll": main.collect.to_dict() if main.collect else {},
 		"fit": main.places.to_dict() if main.places else {},
@@ -1647,6 +1746,11 @@ func _tune_set(cat: String, v) -> void:
 		return
 	_tune_new[cat] = v
 	TN.apply(_tune_car, _tune_new)
+	# Lote 46: furadeira ao montar a peça (pintura = spray, sem furadeira)
+	if cat != "paint":
+		main.audio.play("drill", null, -4.0)
+	else:
+		main.audio.play("swoosh", null, -2.0)
 	_tune_panel()
 
 # ---------------------------------------------------------------- AMMU★NATION nova: prévia 3D + estatísticas
@@ -1869,6 +1973,8 @@ func show_guns(sel: String) -> void:
 		for v in vs:
 			var vid0: String = v.id
 			var have_v: bool = c.owned_variants(sel).has(vid0)
+			if v.get("secret", false) and not have_v:
+				continue           # arma secreta não aparece na loja
 			var vb := Button.new()
 			vb.custom_minimum_size = Vector2(250, 50)
 			vb.add_theme_font_size_override("font_size", 18)

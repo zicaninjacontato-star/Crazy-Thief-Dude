@@ -25,6 +25,7 @@ func _posts() -> Array:
 	var z1: float = r.end.y - 4.0
 	var gx: float = main.world2.base_gate.x
 	var hq: Vector3 = main.world2.base_hq
+	var bz: Vector3 = main.world2.blitz_pos
 	# [posto, ponto de patrulha]
 	return [
 		[Vector3(gx - 4.0, 0.3, z0 + 3.0), Vector3(gx - 4.0, 0.3, z0 + 3.5)],          # portão
@@ -37,6 +38,10 @@ func _posts() -> Array:
 		[Vector3(x0 + 36.0, 0.3, z1 - 20.0), Vector3(x0 + 80.0, 0.3, z1 - 20.0)],       # barracas
 		[Vector3(x0 + 2.0, 7.4, z0 + 2.0), Vector3(x0 + 2.2, 7.4, z0 + 2.0)],           # torres
 		[Vector3(x1 - 2.0, 7.4, z1 - 2.0), Vector3(x1 - 2.2, 7.4, z1 - 2.0)],
+		# Lote 55: blitz na cabeceira da ponte
+		[bz + Vector3(-7.0, 0, -4.0), bz + Vector3(-7.0, 0, -9.0)],
+		[bz + Vector3(7.0, 0, -5.0), bz + Vector3(10.0, 0, -5.0)],
+		[bz + Vector3(-3.0, 0, -8.0), bz + Vector3(4.0, 0, -8.0)],
 	]
 
 func spawn_soldiers() -> void:
@@ -61,9 +66,11 @@ func inside(p: Vector3) -> bool:
 	return W2.BASE.grow(-1.0).has_point(Vector2(p.x, p.z)) and p.y < 20.0
 
 func _sees(from: Vector3, to: Vector3, r: float) -> bool:
-	if from.distance_to(to) > r:
+	if main.ai_ignore:
 		return false
-	var q := PhysicsRayQueryParameters3D.create(from + Vector3(0, 1.6, 0), to + Vector3(0, 1.2, 0), 1)
+	if from.distance_to(to) > r * main.stealth_k():
+		return false
+	var q := PhysicsRayQueryParameters3D.create(from + Vector3(0, 1.6, 0), to + Vector3(0, minf(1.2, main.eye_h()), 0), 1)
 	q.exclude = [main.player.get_rid()]
 	if main.player.vehicle:
 		q.exclude.append(main.player.vehicle.get_rid())
@@ -71,6 +78,8 @@ func _sees(from: Vector3, to: Vector3, r: float) -> bool:
 
 ## 5 estrelas direto: o exército vem atrás (sem precisar de testemunha nem de matar policiais)
 func army_alert(why: String) -> void:
+	if main.ai_ignore:
+		return
 	main.cop_kills = maxi(main.cop_kills, main.ARMY_COP_KILLS)
 	main.wanted = 5
 	main.heat = main.HEAT[5]
@@ -91,6 +100,7 @@ func tick(dt: float) -> void:
 	var in_now: bool = inside(pp)
 	soldiers = soldiers.filter(func(s): return is_instance_valid(s))
 	_sleep_far(dt, pp)
+	_blitz_tick(pp)
 	# qualquer pessoa morta lá dentro (civil, policial) também conta
 	if in_now and state != "hostile" and Time.get_ticks_msec() / 1000.0 - main.combat.last_shot_t < 0.3:
 		state = "hostile"
@@ -140,6 +150,18 @@ func tick(dt: float) -> void:
 	if state == "calm" and main.wanted == 0 and pp.distance_to(Vector3(W2.BASE.get_center().x, 0, W2.BASE.get_center().y)) > 260.0 and soldiers.filter(func(s): return not s.down).size() < 5:
 		spawn_soldiers()
 
+## Lote 55: passou da cancela da blitz (na ponte, rumo à base) = 5 estrelas na hora
+var _blitz_crossed := false
+func _blitz_tick(pp: Vector3) -> void:
+	var bz: Vector3 = main.world2.blitz_pos
+	var on_bridge: bool = absf(pp.x - bz.x) < 7.0 and pp.z > bz.z + 13.0 and pp.z < W2.BASE.position.y and pp.y < 20.0
+	if on_bridge and not _blitz_crossed:
+		_blitz_crossed = true
+		if main.wanted < 5:
+			army_alert("BLITZ FURADA")
+	elif not on_bridge and (pp.z < bz.z - 6.0 or absf(pp.x - bz.x) > 40.0):
+		_blitz_crossed = false
+
 func _calm() -> void:
 	state = "calm"
 	_out_t = 0.0
@@ -155,7 +177,7 @@ func _sleep_far(dt: float, pp: Vector3) -> void:
 	if _slp_t > 0.0:
 		return
 	_slp_t = 0.5
-	var far: bool = state == "calm" and _rect_d(W2.BASE, pp) > 160.0
+	var far: bool = state == "calm" and _rect_d(W2.BASE, pp) > 160.0 and pp.distance_to(main.world2.blitz_pos) > 120.0
 	for w in soldiers:
 		if not is_instance_valid(w) or w.down:
 			continue

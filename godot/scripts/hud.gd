@@ -1,4 +1,6 @@
 extends CanvasLayer
+static var prof_on := false
+static var prof_us := 0
 ## HUD e controles de toque (multitoque): joystick à esquerda, botões à direita, arrastar no meio gira a câmera.
 
 signal enter_pressed
@@ -161,6 +163,13 @@ var rob_avail := false        # NPC rendido na mira
 var hostage_on := false
 var map_route: PackedVector3Array = PackedVector3Array()   # rastro até o destino
 var map_waypoint := Vector3.INF
+## Lote 45: pontos de interesse do jogador (estrela amarela no minimapa/mapa; tocar em cima remove)
+var map_pois: Array = []      # Vector3
+var poi_mode := false         # no mapa: tocar marca ponto de interesse em vez do destino
+var _mf_touch := {}           # dedos no mapa (pinça)
+var _mf_pinch := 0.0
+var _mf_btn_down := ""        # botão do mapa pressionado (age ao soltar o dedo)
+var _mf_closed_ms := -10000
 var map_full := false         # mapa em tela cheia
 var map_zoom := 1.0
 var map_pan := Vector2(-120.0, 0.0)
@@ -252,7 +261,9 @@ func _ready() -> void:
 		root.draw_rect(Rect2(pc + Vector2(2, -7), Vector2(4, 14)), Color(1, 1, 1))
 		root = r0)
 	info = _label(Vector2(16, 10), 16)
-	stars = _label(Vector2(0, 10), 48)
+	stars = _label(Vector2(0, 10), 40)
+	stars.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	stars.size = Vector2(240, 50)
 	stars.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	stars.position = Vector2(-220, 98)
 	stars.add_theme_color_override("font_color", Color(1, 0.82, 0.2))
@@ -278,6 +289,13 @@ func _ready() -> void:
 	mlabel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mlabel.size = Vector2(700, 60)
 	mlabel.add_theme_color_override("font_color", Color(1, 0.9, 0.35))
+	mlabel.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	var msb := StyleBoxFlat.new()
+	msb.bg_color = Color(0.03, 0.03, 0.05, 0.55)
+	msb.set_corner_radius_all(8)
+	msb.content_margin_left = 10
+	msb.content_margin_right = 10
+	mlabel.add_theme_stylebox_override("normal", msb)
 	_alert = _label(Vector2(0, 0), 21)
 	_alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_alert.size = Vector2(760, 34)
@@ -464,7 +482,7 @@ func _input(e: InputEvent) -> void:
 		return
 	if e is InputEventScreenTouch:
 		var p: Vector2 = e.position
-		if e.pressed and p.distance_to(mm_center()) < mm_radius() and not input_block and mode != "mg":
+		if e.pressed and p.distance_to(mm_center()) < mm_radius() and not input_block and mode != "mg" and Time.get_ticks_msec() - _mf_closed_ms > 500:
 			pause_pressed.emit()     # tocar no minimapa = pausa (com o mapa)
 			return
 		if e.pressed:
@@ -987,7 +1005,16 @@ func _draw_rating() -> void:
 	root.draw_string(ThemeDB.fallback_font, c + Vector2(-60, r + 26), {"star": "Excelente!", "smile": "Boa corrida", "confused": "Corrida ruim", "angry": "Péssima!"}.get(rating_icon, ""), HORIZONTAL_ALIGNMENT_CENTER, 120, 20, Color(1, 1, 1, a))
 
 var _root_t := 0.0
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(_dt: float) -> void:
+	if not prof_on:
+		_process_body(_dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(_dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(_dt: float) -> void:
 	_apply_alpha()
 	rating_t = maxf(0.0, rating_t - _dt)
 	_mm_t -= _dt
@@ -1016,16 +1043,19 @@ func _process(_dt: float) -> void:
 	big.text = wasted
 	big.position = Vector2(s.x * 0.5 - 500, s.y * 0.38)
 	money.position = Vector2(s.x - 640, 6)
-	stars.position = Vector2(s.x - 330, 2)
+	stars.position = Vector2(s.x - 250, -6)      # Lote 45: estrelas no canto (antes ficavam por cima da caixa da arma)
 	var mgm := mode == "mg"
 	for nd in [money, stars, clock, speed, mm_group]:
 		nd.visible = not mgm
 	hint.position = Vector2(s.x * 0.5 - 350, 70)
-	mlabel.position = Vector2(s.x * 0.5 - 350, s.y - 70)
+	# Lote 46: informações da missão/racha ACIMA da fileira de botões de baixo (antes ficavam atrás deles)
+	var kk: float = s.y / 720.0
+	mlabel.position = Vector2(s.x * 0.5 - 350, s.y - (128.0 + 62.0) * kk)
 	var tt := ""
 	if mission_timer > 0.0:
 		tt = "   ⏱ %d:%02d" % [int(mission_timer) / 60, int(mission_timer) % 60]
 	mlabel.text = mission_text + tt
+	mlabel.visible = mlabel.text != "" and mode != "mg"
 	_banner.position = Vector2(s.x * 0.5 - 500, s.y * 0.26)
 	_alert_t -= _dt
 	_alert.visible = _alert_t > 0.0
@@ -1204,6 +1234,11 @@ func _draw_minimap() -> void:
 		if wp.distance_to(C) > R - 8:
 			wp = C + (wp - C).normalized() * (R - 8)
 		_pin(wp, 1.0)
+	for pq in map_pois:
+		var pw: Vector2 = tr.call(pq)
+		if pw.distance_to(C) > R - 8:
+			pw = C + (pw - C).normalized() * (R - 8)
+		_poi_icon(pw, 0.9)
 	for bl in map_blips:
 		var bp: Vector2 = tr.call(bl.pos)
 		# lugares fixos (lojas, missões, hospital...) e polícia só aparecem quando estão dentro do minimapa;
@@ -1225,6 +1260,14 @@ func _draw_minimap() -> void:
 	root.draw_colored_polygon(PackedVector2Array([C + Vector2(0, -11), C + Vector2(8, 8), C + Vector2(0, 3), C + Vector2(-8, 8)]), Color(1, 1, 1))
 	root.draw_arc(C, R, 0, TAU, 64, Color(1, 1, 1, 0.8), 3.0)
 
+func _poi_icon(p: Vector2, k: float) -> void:
+	var pts := PackedVector2Array()
+	for i in 10:
+		var a := -PI * 0.5 + i * PI / 5.0
+		pts.append(p + Vector2(cos(a), sin(a)) * (11.0 if i % 2 == 0 else 4.8) * k)
+	root.draw_circle(p, 12.5 * k, Color(0, 0, 0, 0.75))
+	root.draw_colored_polygon(pts, Color(1.0, 0.85, 0.15))
+
 func _pin(p: Vector2, k: float) -> void:
 	root.draw_circle(p + Vector2(0, -12) * k, 8.0 * k, Color(0.75, 0.3, 1.0))
 	root.draw_colored_polygon(PackedVector2Array([p, p + Vector2(-6, -9) * k, p + Vector2(6, -9) * k]), Color(0.75, 0.3, 1.0))
@@ -1233,6 +1276,9 @@ func _pin(p: Vector2, k: float) -> void:
 # ---------------------------------------------------------------- mapa em tela cheia
 func open_map() -> void:
 	map_full = true
+	_mf_touch.clear()
+	_mf_btn_down = ""
+	_mf_drag = -1
 	map_pan = Vector2(map_player.x, map_player.z)
 	map_zoom = 1.0
 	get_tree().paused = true
@@ -1291,63 +1337,125 @@ func draw_map_preview(ctrl: Control, area: Rect2) -> void:
 
 func _mf_buttons() -> Dictionary:
 	var s := root.get_viewport_rect().size
-	return {"close": Rect2(s.x - 90, 20, 70, 70), "zin": Rect2(s.x - 90, 110, 70, 70), "zout": Rect2(s.x - 90, 190, 70, 70), "clear": Rect2(s.x - 90, 270, 70, 70)}
+	return {"close": Rect2(s.x - 90, 20, 70, 70), "zin": Rect2(s.x - 90, 110, 70, 70), "zout": Rect2(s.x - 90, 190, 70, 70), "clear": Rect2(s.x - 90, 270, 70, 70), "poi": Rect2(s.x - 90, 350, 70, 70)}
 
 func _map_input(e: InputEvent) -> void:
 	var pos := Vector2.ZERO
 	var pressed := false
 	var released := false
 	var idx := 0
+	# o toque do celular também gera eventos de mouse emulados: ignorados (senão cada toque contava 2 vezes)
+	if (e is InputEventMouseButton or e is InputEventMouseMotion) and e.device == InputEvent.DEVICE_ID_EMULATION:
+		return
 	if e is InputEventScreenTouch:
 		pos = e.position
 		idx = e.index
 		pressed = e.pressed
 		released = not e.pressed
+		if pressed:
+			_mf_touch[idx] = pos
+		else:
+			_mf_touch.erase(idx)
+		_mf_pinch = 0.0
 	elif e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		pos = e.position
 		pressed = e.pressed
 		released = not e.pressed
 		idx = 99
 	elif e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		map_zoom = clampf(map_zoom * (1.2 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.2), 0.6, 6.0)
-		root.queue_redraw()
+		_zoom_at(1.2 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.2, e.position)
 		return
-	elif e is InputEventScreenDrag or e is InputEventMouseMotion:
-		if _mf_drag >= 0:
-			var d: Vector2 = e.relative
-			map_pan -= d / _mf_scale()
-			_mf_moved += d.length()
+	elif e is InputEventScreenDrag:
+		_mf_touch[e.index] = e.position
+		if _mf_touch.size() >= 2:
+			# pinça: zoom pela distância entre os 2 dedos, em volta do ponto do meio
+			var ks: Array = _mf_touch.keys()
+			var a0: Vector2 = _mf_touch[ks[0]]
+			var a1: Vector2 = _mf_touch[ks[1]]
+			var dd := a0.distance_to(a1)
+			if _mf_pinch > 10.0:
+				_zoom_at(dd / _mf_pinch, (a0 + a1) * 0.5)
+			_mf_pinch = dd
+			_mf_moved = 999.0          # pinça não marca ponto ao soltar
+			return
+		if _mf_drag >= 0 and e.index == _mf_drag:
+			map_pan -= e.relative / _mf_scale()
+			_mf_moved += e.relative.length()
+			root.queue_redraw()
+		return
+	elif e is InputEventMouseMotion:
+		if _mf_drag == 99:
+			map_pan -= e.relative / _mf_scale()
+			_mf_moved += e.relative.length()
 			root.queue_redraw()
 		return
 	elif e is InputEventMagnifyGesture:
-		map_zoom = clampf(map_zoom * e.factor, 0.6, 6.0)
-		root.queue_redraw()
+		_zoom_at(e.factor, e.position)
 		return
 	else:
 		return
+	var btns := _mf_buttons()
 	if pressed:
-		for k in _mf_buttons():
-			if _mf_buttons()[k].has_point(pos):
-				match k:
-					"close": close_map()
-					"zin": map_zoom = minf(6.0, map_zoom * 1.4)
-					"zout": map_zoom = maxf(0.6, map_zoom / 1.4)
-					"clear": map_waypoint = Vector3.INF
-				root.queue_redraw()
+		if _mf_touch.size() >= 2:
+			_mf_drag = -1
+			_mf_moved = 999.0
+			return
+		for k in btns:
+			if btns[k].has_point(pos):
+				_mf_btn_down = k       # age ao SOLTAR: o X fechava no toque e o soltar caía no "VISUALIZAR MAPA" da pausa (reabria)
 				return
+		_mf_btn_down = ""
 		_mf_drag = idx
 		_mf_last = pos
 		_mf_moved = 0.0
-	elif released and idx == _mf_drag:
+	elif released:
+		if _mf_btn_down != "":
+			var k := _mf_btn_down
+			_mf_btn_down = ""
+			if btns[k].has_point(pos):
+				match k:
+					"close":
+						_mf_closed_ms = Time.get_ticks_msec()
+						close_map()
+						return
+					"zin": _zoom_at(1.4, _mf_view().get_center())
+					"zout": _zoom_at(1.0 / 1.4, _mf_view().get_center())
+					"clear":
+						map_waypoint = Vector3.INF
+						map_pois.clear()
+					"poi": poi_mode = not poi_mode
+			root.queue_redraw()
+			return
+		if idx != _mf_drag:
+			return
 		_mf_drag = -1
 		if _mf_moved < 12.0:
-			# toque curto = marca/desmarca o ponto
-			var w := _mf_to_world(pos)
-			if map_waypoint != Vector3.INF and _mf_to_screen(map_waypoint).distance_to(pos) < 26.0:
-				map_waypoint = Vector3.INF
-			else:
-				map_waypoint = w
+			_map_tap(pos)
 		root.queue_redraw()
+
+func _zoom_at(f: float, at: Vector2) -> void:
+	var w0 := _mf_to_world(at)
+	map_zoom = clampf(map_zoom * f, 0.5, 8.0)
+	var w1 := _mf_to_world(at)
+	map_pan += Vector2(w0.x - w1.x, w0.z - w1.z)
+	root.queue_redraw()
+
+## toque curto no mapa: em cima de uma marca = remove; senão marca destino (ou ponto de interesse)
+func _map_tap(pos: Vector2) -> void:
+	for i in range(map_pois.size() - 1, -1, -1):
+		if _mf_to_screen(map_pois[i]).distance_to(pos) < 34.0:
+			map_pois.remove_at(i)
+			return
+	if map_waypoint != Vector3.INF and _mf_to_screen(map_waypoint).distance_to(pos + Vector2(0, 14)) < 36.0:
+		map_waypoint = Vector3.INF
+		return
+	var w := _mf_to_world(pos)
+	if poi_mode:
+		if map_pois.size() >= 30:
+			map_pois.pop_front()
+		map_pois.append(w)
+	else:
+		map_waypoint = w
 
 func _draw_full_map(full := true) -> void:
 	var s := root.get_viewport_rect().size
@@ -1398,6 +1506,8 @@ func _draw_full_map(full := true) -> void:
 		_blip(bp, bl, 1.5 if full else 0.95)
 	if map_waypoint != Vector3.INF:
 		_pin(_mf_to_screen(map_waypoint), 1.6)
+	for pq in map_pois:
+		_poi_icon(_mf_to_screen(pq), 1.5)
 	var pp := _mf_to_screen(map_player)
 	var f := Vector2(sin(map_yaw), cos(map_yaw))
 	var rt := Vector2(-f.y, f.x)
@@ -1407,13 +1517,17 @@ func _draw_full_map(full := true) -> void:
 	root.draw_colored_polygon(PackedVector2Array([pp + fw * 16, pp - fw * 10 + sd * 10, pp - fw * 4, pp - fw * 10 - sd * 10]), Color(1, 1, 1))
 	if not full:
 		return
-	root.draw_string(font, Vector2(24, 44), "MAPA  ·  toque para marcar um ponto  ·  arraste para mover", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1, 1, 1))
-	var names := {"close": "X", "zin": "+", "zout": "−", "clear": "⌫"}
+	root.draw_string(font, Vector2(24, 44), ("PONTO DE INTERESSE: toque para marcar" if poi_mode else "MAPA  ·  toque para marcar o destino") + "  ·  toque na marca para remover  ·  2 dedos = zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1, 0.85, 0.2) if poi_mode else Color(1, 1, 1))
+	var names := {"close": "X", "zin": "+", "zout": "−", "clear": "⌫", "poi": ""}
 	for k in _mf_buttons():
 		var r: Rect2 = _mf_buttons()[k]
-		root.draw_circle(r.get_center(), 34, Color(0, 0, 0, 0.55))
-		root.draw_arc(r.get_center(), 34, 0, TAU, 32, Color(1, 1, 1, 0.8), 2.5)
-		root.draw_string(font, r.position + Vector2(0, 48), names[k], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 36, Color(1, 1, 1))
+		var on: bool = k == "poi" and poi_mode
+		root.draw_circle(r.get_center(), 34, Color(0.55, 0.42, 0.0, 0.85) if on else Color(0, 0, 0, 0.55))
+		root.draw_arc(r.get_center(), 34, 0, TAU, 32, Color(1, 0.85, 0.2) if on else Color(1, 1, 1, 0.8), 2.5)
+		if k == "poi":
+			_poi_icon(r.get_center(), 1.5)
+		else:
+			root.draw_string(font, r.position + Vector2(0, 48), names[k], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 36, Color(1, 1, 1))
 	# legenda
 	var ly := s.y - 120.0
 	for lg in [[Color(1, 0.85, 0.2), "Missão / passageiro"], [Color(0.3, 1, 0.4), "Lojas"], [Color(0.75, 0.3, 1.0), "Seu ponto e rota"], [Color(0.2, 0.45, 1.0), "Polícia"]]:
@@ -1535,6 +1649,9 @@ func _blip(p: Vector2, bl: Dictionary, k: float) -> void:
 			root.draw_rect(Rect2(p + Vector2(-0.55, -0.65) * r, Vector2(1.1, 1.1) * r), w)
 			root.draw_line(p + Vector2(-0.4, 0.75) * r, p + Vector2(-0.6, 0.95) * r, w, lw)
 			root.draw_line(p + Vector2(0.4, 0.75) * r, p + Vector2(0.6, 0.95) * r, w, lw)
+		"mall":     # sacola de compras
+			root.draw_rect(Rect2(p + Vector2(-0.55, -0.25) * r, Vector2(1.1, 0.95) * r), w)
+			root.draw_arc(p + Vector2(0, -0.25) * r, r * 0.3, PI, TAU, 10, w, lw)
 		"club":
 			root.draw_circle(p + Vector2(-0.3, 0.45) * r, r * 0.28, w)
 			root.draw_line(p + Vector2(-0.05, 0.45) * r, p + Vector2(-0.05, -0.65) * r, w, lw * 1.3)

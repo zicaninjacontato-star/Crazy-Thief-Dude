@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Item 2a — rádio nos carros e música dinâmica. Tudo sintetizado no próprio jogo (sem arquivos):
 ## - `render(spec)` monta uma faixa em loop (bateria, baixo, acordes, melodia) por estilo e semente;
 ##   roda numa thread de fundo (WorkerThreadPool), uma faixa de cada vez, depois do carregamento.
@@ -8,6 +10,7 @@ extends Node
 ##   calma na praia; no resto, só os sons da cidade. Troca com fade de ~2,5 s.
 
 const SR := 22050.0
+const NTRACK := 4          # músicas por estação
 
 const STATIONS := [
 	{"name": "RÁDIO BAILE 103.3", "style": "funk", "bpm": 130.0},
@@ -58,10 +61,13 @@ func setup(m: Node3D) -> void:
 		var st0: Dictionary = STATIONS[i]
 		_queue.append({"key": "%s_0" % st0.style, "style": st0.style, "bpm": st0.bpm, "seed": 100 + i * 17})
 	_queue.append({"key": "chase_0", "style": "chase", "bpm": 150.0, "seed": 11})
+	_queue.append({"key": "gang_0", "style": "chase", "bpm": 96.0, "seed": 666})     # Lote 45: perseguição da gangue
 	_queue.append({"key": "club_0", "style": "funk", "bpm": 128.0, "seed": 777})
-	for i in STATIONS.size():
-		var st1: Dictionary = STATIONS[i]
-		_queue.append({"key": "%s_1" % st1.style, "style": st1.style, "bpm": st1.bpm * 1.04, "seed": 100 + i * 17 + 5})
+	# Lote 47: 4 músicas por estação (antes 2 quase iguais: mesmo arranjo, só mudava o tom)
+	for k in range(1, NTRACK):
+		for i in STATIONS.size():
+			var st1: Dictionary = STATIONS[i]
+			_queue.append({"key": "%s_%d" % [st1.style, k], "style": st1.style, "bpm": st1.bpm * [1.0, 1.05, 0.94, 1.09][k], "seed": 100 + i * 17 + k * 5, "v": k})
 	_make_panel()
 	if OS.get_environment("MUSIC_SYNC") != "":
 		# testes: gera na hora
@@ -75,7 +81,16 @@ func _player() -> AudioStreamPlayer:
 	add_child(p)
 	return p
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if main == null:
 		return
 	_panel_tick(dt)
@@ -92,7 +107,8 @@ func _process(dt: float) -> void:
 		_in_car = in_car
 		if in_car:
 			# viatura/ambulância: rádio desligado; carro comum lembra a última estação
-			station = -1 if (car.get("police") == true or car.kind in ["plane", "heli"]) else last_station
+			# Lote 45: avião, helicóptero e barco também têm rádio (só viatura e bicicleta não)
+			station = -1 if (car.get("police") == true or car.get("variant") == "bike") else last_station
 			_instant = true
 			if station >= 0:
 				_announce()
@@ -110,13 +126,18 @@ func _process(dt: float) -> void:
 		# troca de faixa a cada ~2 voltas; às vezes entra o locutor antes
 		if want != "" and _cur_key == want and _plays > _len(want) * 2.0 - 0.5:
 			_plays = 0.0
-			_track_i = (_track_i + 1) % 2
+			# próxima música sorteada (nunca a mesma), entre as que já ficaram prontas
+			var ok: Array = []
+			for k2 in NTRACK:
+				if k2 != _track_i and tracks.has("%s_%d" % [stv.style, k2]):
+					ok.append(k2)
+			_track_i = ok[randi() % ok.size()] if not ok.is_empty() else 0
 			if randf() < 0.7 and (djs.has(stv.style) or _tts()):
 				_dj(stv.style)
 	elif enabled and main.club_sys and main.club_sys.inside and tracks.has("club_0"):
 		want = "club_0"          # dentro da boate
-	elif enabled and in_car:
-		# a pé não tem música (pedido do usuário); no carro com o rádio desligado só a tensão da perseguição
+	elif enabled and not main.combat.dead:
+		# a pé só toca a tensão (polícia ou gangue atrás de você); sem perseguição não há música a pé
 		want = _mood_tick(dt)
 	_mix(want, dt)
 
@@ -132,6 +153,8 @@ func _mood_tick(dt: float) -> String:
 		var m := ""
 		if main.wanted >= 2 and main.police.knows:
 			m = "chase_0"
+		elif main.gangs and main.gangs.hunter != "" and main.gangs.skulls >= 1:
+			m = "gang_0"
 		_mood = m if tracks.has(m) else ""
 	return _mood
 
@@ -202,7 +225,7 @@ func next_station() -> void:
 		station = -1
 	if station >= 0:
 		last_station = station
-	_track_i = 0
+	_track_i = randi() % NTRACK      # cada troca de estação cai numa música diferente (sem pronta = a 1ª)
 	_plays = 0.0
 	_instant = true
 	if _djp:
@@ -262,6 +285,13 @@ static func render(spec: Dictionary) -> PackedFloat32Array:
 	# progressões (graus da escala)
 	var progs := {"pop": [0, 4, 5, 3], "funk": [0, 0, 5, 6], "rock": [0, 5, 3, 4], "lofi": [1, 4, 0, 5], "forro": [0, 3, 4, 0], "chase": [0, 0, 5, 4], "beach": [0, 3, 4, 3]}
 	var prog: Array = progs.get(style, [0, 3, 4, 0])
+	# variações (Lote 47): cada música da estação com outra progressão
+	var alt := {"pop": [[5, 3, 0, 4], [0, 5, 3, 4], [3, 4, 5, 5]], "funk": [[0, 3, 0, 5], [5, 5, 3, 4], [0, 6, 5, 4]],
+		"rock": [[0, 3, 4, 3], [5, 3, 0, 4], [0, 6, 5, 6]], "lofi": [[3, 2, 1, 0], [5, 3, 1, 4], [1, 5, 3, 4]],
+		"forro": [[0, 4, 3, 4], [5, 3, 4, 0], [0, 0, 3, 4]]}
+	var vv: int = int(spec.get("v", 0))
+	if vv > 0 and alt.has(style):
+		prog = alt[style][(vv - 1) % 3]
 	var swing := 0.12 if style in ["lofi", "beach"] else 0.0
 	for bar in bars:
 		var deg: int = prog[bar % 4]

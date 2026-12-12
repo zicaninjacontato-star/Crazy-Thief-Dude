@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 ## Ilhas pequenas no mar (Lote 23): coqueiros, uma caverna de pedra com baú de tesouro dentro,
 ## um baú afundado no leito ao lado de cada ilha (precisa mergulhar), animais na ilha (javali hostil,
 ## caranguejos e tartarugas amigáveis) e no fundo (moreias e barracudas hostis — só o arpão as atinge).
@@ -30,6 +32,7 @@ func setup(m: Node3D) -> void:
 	mi.mesh = st.commit()
 	mi.material_override = CM.vc_mat()
 	add_child(mi)
+	_seabed()
 	spawn_animals()
 
 func _solid(st: SurfaceTool, size: Vector3, pos: Vector3, col: Color, collide := true, rot := 0.0) -> void:
@@ -59,7 +62,7 @@ func _hill_raw(hl: Array, x: float, z: float) -> float:
 		return 0.0
 	var env := (cos(PI * d / R) + 1.0) * 0.5
 	var ph: float = hl[3]
-	var n := 1.0 + 0.22 * sin(x * 0.23 + ph) * cos(z * 0.19 - ph) + 0.12 * sin(x * 0.51 - z * 0.37 + ph * 2.0)
+	var n := 1.0 + 0.12 * sin(x * 0.23 + ph) * cos(z * 0.19 - ph) + 0.05 * sin(x * 0.51 - z * 0.37 + ph * 2.0)
 	return float(hl[2]) * env * n
 
 func _in_hole(hl: Array, x: float, z: float) -> bool:
@@ -111,8 +114,9 @@ func _islet(st: SurfaceTool, r: Rect2) -> void:
 	_solid(st, Vector3(6.0, 0.06, r.size.y), Vector3(r.end.x - 3.0, 0.01, c.z), sand, false)
 	# ---- morro no meio da ilha (relevo irregular) com a caverna escondida na encosta
 	var hc := Vector2(c.x + rng.randf_range(-6.0, 6.0), c.z + rng.randf_range(-5.0, 5.0))
-	var R: float = minf(r.size.x, r.size.y) * 0.38
-	var H := rng.randf_range(9.0, 12.5)
+	# morro mais largo e mais baixo (encosta ~17–30°: dá para subir a pé e de carro)
+	var R: float = minf(r.size.x, r.size.y) * 0.46
+	var H := rng.randf_range(9.0, 12.5) * 0.6
 	var hl := [hc, R, H, rng.randf() * TAU, [], []]
 	# caverna na encosta, boca virada para fora (para o mar aberto), longe do centro do mapa
 	var out := Vector2(c.x, c.z).normalized()
@@ -275,6 +279,7 @@ func _cave(st: SurfaceTool, cc: Vector3, yaw: float, top: float) -> void:
 	lt.light_color = Color(0.45, 1.0, 0.75)
 	lt.light_energy = 0.9
 	lt.omni_range = 7.0
+	lt.add_to_group("lim_light")
 	add_child(lt)
 	lt.global_position = cc + Vector3(0, 1.2, 0)
 	_chest(cc + b * Vector3(0, 0.0, 2.6), yaw + PI, false, rng.randi_range(900, 2600))
@@ -337,6 +342,264 @@ func _kiosk(st: SurfaceTool) -> void:
 	lb.rotation.y = PI
 	add_child(lb)
 
+# ---------------------------------------------------------------- fundo do mar (Lote 55)
+## Naufrágios, esqueletos e corpos decompostos, animais mortos (esqueleto de baleia, tubarão,
+## tartaruga, peixes), ruínas com colunas e algas, e baús de tesouro (ABRIR mergulhando).
+## Cada lugar é 1 malha (cor por vértice) que só aparece a <110 m; sorteio próprio (não mexe no
+## resto das ilhotas). sea_sites = [{pos, kind}] para os testes.
+var sea_sites: Array = []
+var _sr := RandomNumberGenerator.new()
+const BONE := Color(0.8, 0.76, 0.62)
+const WRECK_W := Color(0.26, 0.2, 0.14)
+const ALGAE := Color(0.18, 0.42, 0.2)
+
+func _sea_spot(min_sd: float, max_sd: float) -> Vector3:
+	var w2 = main.world2
+	for _i in 200:
+		var x := _sr.randf_range(-1300.0, 1300.0)
+		var z := _sr.randf_range(-1300.0, 1300.0)
+		if not w2.is_water(x, z):
+			continue
+		var sd: float = w2.sea_dist(x, z)
+		if sd < min_sd or sd > max_sd:
+			continue
+		# longe da ponte da base e de outros lugares
+		if absf(x - (W2.BASE.end.x - 22.0)) < 30.0 and z > 410.0 and z < W2.BASE.position.y + 10.0:
+			continue
+		var ok := true
+		for ss in sea_sites:
+			if Vector2(ss.pos.x - x, ss.pos.z - z).length() < 60.0:
+				ok = false
+				break
+		if ok:
+			var fy: float = w2.floor_y(x) if x > W2.SHORE_X else W2.SEA_FLOOR
+			return Vector3(x, minf(fy, W2.SEA_FLOOR) if sd > 30.0 else fy, z)
+	return Vector3.INF
+
+func _sea_mesh(st: SurfaceTool, at: Vector3, kind: String) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = CM.vc_mat()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 110.0
+	add_child(mi)
+	sea_sites.append({"pos": at, "kind": kind})
+	if OS.get_environment("SEADBG") != "":
+		print("SEAM ", kind, " ", mi.mesh.get_aabb() if mi.mesh else "null")
+
+## peça girada/inclinada (caixa) no espaço do lugar
+func _pc(st: SurfaceTool, base: Transform3D, size: Vector3, pos: Vector3, rot: Vector3, col: Color) -> void:
+	var bm := BoxMesh.new()
+	bm.size = size
+	CM._prim(st, bm, base * Transform3D(Basis.from_euler(rot), pos), col)
+
+func _seabed() -> void:
+	_sr.seed = 5511
+	for k in 5:
+		var p := _sea_spot(90.0, 800.0)
+		if p != Vector3.INF:
+			_wreck(p, _sr.randf() * TAU, k)
+	for k in 3:
+		var p := _sea_spot(70.0, 600.0)
+		if p != Vector3.INF:
+			_ruins(p, _sr.randf() * TAU)
+	for k in 2:
+		var p := _sea_spot(120.0, 900.0)
+		if p != Vector3.INF:
+			_whale_bones(p, _sr.randf() * TAU)
+	for k in 9:
+		var p := _sea_spot(40.0, 700.0)
+		if p != Vector3.INF:
+			_remains(p, _sr.randf() * TAU, k)
+	for k in 6:
+		var p := _sea_spot(40.0, 700.0)
+		if p != Vector3.INF:
+			_dead_animal(p, _sr.randf() * TAU, k % 3)
+	for k in 4:
+		var p := _sea_spot(60.0, 850.0)
+		if p != Vector3.INF:
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			_kelp(st, Transform3D(Basis(), p), 6)
+			_sea_mesh(st, p, "bau")
+			_chest(p + Vector3(0, 0.02, 0), _sr.randf() * TAU, true, _sr.randi_range(1200, 4500))
+	if OS.get_environment("SEADBG") != "":
+		for ss in sea_sites:
+			print("SEA ", ss.kind, " ", ss.pos.snapped(Vector3.ONE * 0.1))
+
+func _kelp(st: SurfaceTool, base: Transform3D, n: int) -> void:
+	for i in n:
+		var a := _sr.randf() * TAU
+		var r := _sr.randf_range(2.0, 6.0)
+		var h := _sr.randf_range(1.5, 4.5)
+		_pc(st, base, Vector3(0.12, h, 0.05), Vector3(cos(a) * r, h * 0.5, sin(a) * r), Vector3(_sr.randf_range(-0.2, 0.2), a, _sr.randf_range(-0.2, 0.2)), ALGAE.darkened(_sr.randf() * 0.3))
+
+## barco naufragado: casco inclinado e partido, mastro caído, tábuas, cabine; às vezes um baú dentro
+func _wreck(p: Vector3, yaw: float, k: int) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base := Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, 0.32), p + Vector3(0, 0.6, 0))
+	var L := _sr.randf_range(12.0, 18.0)
+	var W := L * 0.28
+	var wc := WRECK_W.lerp(Color(0.35, 0.3, 0.22), _sr.randf())
+	_pc(st, base, Vector3(0.8, 0.7, L), Vector3.ZERO, Vector3.ZERO, wc.darkened(0.3))                      # quilha
+	for sx in [-1.0, 1.0]:
+		# costado em 3 tábuas largas, a de trás quebrada
+		for j in 3:
+			var zz := (j - 1) * L / 3.0
+			var hh := 2.6 if j < 2 or sx > 0.0 else 1.2
+			_pc(st, base, Vector3(0.3, hh, L / 3.0 - 0.2), Vector3(sx * W * 0.5, hh * 0.5, zz), Vector3(0, 0, -sx * 0.25), wc)
+	_pc(st, base, Vector3(W * 0.8, 2.4, 1.6), Vector3(0, 1.2, L * 0.5 + 0.4), Vector3(0.5, PI * 0.25, 0), wc)          # proa
+	for j in 7:
+		if _sr.randf() < 0.35:
+			continue            # convés com buracos
+		_pc(st, base, Vector3(W - 0.2, 0.12, 0.9), Vector3(0, 2.3, -L * 0.4 + j * L * 0.13), Vector3(_sr.randf_range(-0.1, 0.1), 0, 0), wc.lightened(0.1))
+	_pc(st, base, Vector3(W * 0.6, 1.8, 3.0), Vector3(0, 3.2, -L * 0.25), Vector3.ZERO, wc.lightened(0.05))           # cabine
+	_pc(st, base, Vector3(W * 0.62, 0.5, 0.06), Vector3(0, 3.4, -L * 0.25 + 1.52), Vector3.ZERO, Color(0.06, 0.08, 0.1)) # janela
+	# mastro caído na areia ao lado
+	var mt := Transform3D(Basis(Vector3.UP, yaw), p)
+	_pc(st, mt, Vector3(0.35, 0.35, L * 0.7), Vector3(W * 1.2, 0.2, 0), Vector3(0, 0.4, 0.15), wc.darkened(0.15))
+	_pc(st, mt, Vector3(0.2, 0.2, 4.0), Vector3(W * 1.2 + 1.0, 0.15, -2.0), Vector3(0, 1.4, 0), wc.darkened(0.15))
+	for j in 6:
+		_pc(st, mt, Vector3(0.6, 0.1, _sr.randf_range(1.2, 2.6)), Vector3(_sr.randf_range(-9.0, 9.0), 0.06, _sr.randf_range(-9.0, 9.0)), Vector3(0, _sr.randf() * TAU, 0), wc)
+	# âncora
+	_pc(st, mt, Vector3(0.18, 2.0, 0.18), Vector3(-W * 1.3, 0.2, L * 0.3), Vector3(PI * 0.5, 0.6, 0), Color(0.25, 0.22, 0.2))
+	_pc(st, mt, Vector3(1.4, 0.18, 0.18), Vector3(-W * 1.3 - 0.6, 0.2, L * 0.3 + 0.8), Vector3(0, 0.6, 0), Color(0.25, 0.22, 0.2))
+	_kelp(st, mt, 8)
+	if k % 2 == 0:
+		_remains_st(st, mt * Transform3D(Basis(), Vector3(-W * 0.9, 0, -L * 0.4)), 0.0, true)
+	_sea_mesh(st, p, "naufragio")
+	# colisão aproximada do casco (só giro no eixo Y)
+	_solid_noview(Vector3(W, 2.2, L), p + Vector3(0, 1.2, 0), yaw)
+	if k < 3:
+		_chest(p + Basis(Vector3.UP, yaw) * Vector3(W * 1.4, 0.02, -L * 0.2), yaw, true, _sr.randi_range(2500, 6000))
+
+func _solid_noview(size: Vector3, pos: Vector3, rot: float) -> void:
+	var cs := CollisionShape3D.new()
+	var bx := BoxShape3D.new()
+	bx.size = size
+	cs.shape = bx
+	cs.transform = Transform3D(Basis(Vector3.UP, rot), pos)
+	body.add_child(cs)
+
+## ruínas: piso de pedra, colunas inteiras e quebradas, coluna caída, arco, cabeça de estátua
+func _ruins(p: Vector3, yaw: float) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b := Transform3D(Basis(Vector3.UP, yaw), p)
+	var stone := Color(0.55, 0.55, 0.5)
+	_pc(st, b, Vector3(14.0, 0.4, 10.0), Vector3(0, 0.2, 0), Vector3(0, 0, 0.03), stone.darkened(0.15))
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.45
+	cyl.bottom_radius = 0.5
+	cyl.radial_segments = 8
+	for i in 6:
+		var x := -5.5 + (i % 3) * 5.5
+		var z := -3.5 if i < 3 else 3.5
+		var h := 5.0 if (i * 7) % 3 != 0 else _sr.randf_range(1.2, 2.8)
+		cyl.height = h
+		CM._prim(st, cyl, b * Transform3D(Basis(), Vector3(x, 0.4 + h * 0.5, z)), stone.lerp(ALGAE, _sr.randf() * 0.25))
+		if h > 4.0:
+			_pc(st, b, Vector3(1.3, 0.35, 1.3), Vector3(x, 0.4 + h + 0.18, z), Vector3.ZERO, stone)
+	cyl.height = 5.0
+	CM._prim(st, cyl, b * Transform3D(Basis(Vector3.FORWARD, PI * 0.5) * Basis(Vector3.UP, 0.3), Vector3(2.0, 0.9, 7.5)), stone.darkened(0.1))   # caída
+	_pc(st, b, Vector3(12.4, 0.8, 1.4), Vector3(0, 5.8, -3.5), Vector3(0, 0, 0.06), stone)       # viga ainda de pé
+	# muro partido e arco
+	for j in 4:
+		_pc(st, b, Vector3(2.0, _sr.randf_range(1.0, 3.2), 0.6), Vector3(-8.0, 1.0, -4.0 + j * 2.1), Vector3(0, PI * 0.5, _sr.randf_range(-0.1, 0.1)), stone.darkened(0.2))
+	_pc(st, b, Vector3(0.8, 4.0, 0.8), Vector3(8.5, 2.0, -1.5), Vector3.ZERO, stone)
+	_pc(st, b, Vector3(0.8, 4.0, 0.8), Vector3(8.5, 2.0, 1.5), Vector3.ZERO, stone)
+	_pc(st, b, Vector3(0.8, 0.8, 3.8), Vector3(8.5, 4.3, 0), Vector3.ZERO, stone)
+	# cabeça de estátua tombada
+	CM._ell(st, b * Vector3(4.0, 1.2, 6.5), Vector3(1.2, 1.4, 1.1), stone.lightened(0.05))
+	_pc(st, b, Vector3(0.5, 0.3, 0.25), Vector3(4.0, 1.3, 7.55), Vector3(0, 0, 0.3), stone.darkened(0.3))
+	_kelp(st, b, 14)
+	_sea_mesh(st, p, "ruinas")
+	_solid_noview(Vector3(14.0, 0.5, 10.0), p + Vector3(0, 0.25, 0), yaw)
+	_chest(b * Vector3(0, 0.42, 0), yaw, true, _sr.randi_range(3000, 7000))
+
+## esqueleto de baleia: coluna de vértebras, costelas em arco, crânio e mandíbulas
+func _whale_bones(p: Vector3, yaw: float) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b := Transform3D(Basis(Vector3.UP, yaw), p)
+	for i in 22:
+		var z := -10.0 + i * 0.9
+		var sz := 0.75 - absf(i - 8.0) * 0.025
+		_pc(st, b, Vector3(sz, sz, 0.6), Vector3(0, 1.6 - i * 0.04, z), Vector3(0, 0, _sr.randf_range(-0.1, 0.1)), BONE.darkened(_sr.randf() * 0.15))
+	for i in 11:
+		var z := -7.0 + i * 1.0
+		var r := 2.4 - absf(i - 4.0) * 0.12
+		for sx in [-1.0, 1.0]:
+			for seg in 4:
+				var a0 := 0.2 + seg * 0.42
+				var c := Vector3(sx * sin(a0) * r, 1.5 - (1.0 - cos(a0)) * r, z)
+				_pc(st, b, Vector3(0.16, 0.95, 0.18), c, Vector3(0, 0, sx * (a0 + 0.2)), BONE)
+	CM._ell(st, b * Vector3(0, 1.0, 11.5), Vector3(1.6, 0.9, 2.8), BONE.lightened(0.05))
+	for sx in [-1.0, 1.0]:
+		_pc(st, b, Vector3(0.3, 0.3, 6.0), Vector3(sx * 1.4, 0.2, 14.0), Vector3(0, sx * -0.12, 0), BONE)
+	_kelp(st, b, 6)
+	_sea_mesh(st, p, "baleia")
+
+## restos humanos: esqueleto deitado ou corpo decomposto (carne cinza-esverdeada e trapos)
+func _remains(p: Vector3, yaw: float, k: int) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b := Transform3D(Basis(Vector3.UP, yaw), p)
+	_remains_st(st, b, yaw, k % 3 != 0)
+	if k % 4 == 1:
+		_remains_st(st, b * Transform3D(Basis(Vector3.UP, 1.9), Vector3(2.2, 0, 1.4)), 0.0, true)
+	_kelp(st, b, 3)
+	_sea_mesh(st, p, "corpo")
+
+func _remains_st(st: SurfaceTool, b: Transform3D, _yaw: float, bones: bool) -> void:
+	var rot := Color(0.42, 0.46, 0.36)
+	var rag: Color = [Color(0.2, 0.22, 0.3), Color(0.35, 0.18, 0.15), Color(0.28, 0.28, 0.24)][_sr.randi() % 3]
+	var c := BONE if bones else rot
+	CM._ell(st, b * Vector3(0, 0.14, 0.95), Vector3(0.2, 0.2, 0.24), BONE)                    # crânio
+	_pc(st, b, Vector3(0.12, 0.06, 0.06), Vector3(0.06, 0.2, 1.1), Vector3.ZERO, Color(0.1, 0.1, 0.08))   # órbita
+	_pc(st, b, Vector3(0.08, 0.08, 0.6), Vector3(0, 0.08, 0.45), Vector3.ZERO, BONE)          # coluna
+	for i in 5:
+		for sx in [-1.0, 1.0]:
+			_pc(st, b, Vector3(0.22, 0.05, 0.05), Vector3(sx * 0.12, 0.12, 0.65 - i * 0.08), Vector3(0, 0, sx * 0.5), c)
+	if not bones:
+		_pc(st, b, Vector3(0.42, 0.16, 0.55), Vector3(0, 0.1, 0.45), Vector3.ZERO, rot.darkened(0.2))       # o que sobrou da carne
+		_pc(st, b, Vector3(0.48, 0.1, 0.4), Vector3(0.02, 0.18, 0.5), Vector3(0, 0.2, 0), rag)            # trapos da roupa
+	_pc(st, b, Vector3(0.4, 0.1, 0.15), Vector3(0, 0.08, 0.12), Vector3.ZERO, BONE)          # bacia
+	for sx in [-1.0, 1.0]:
+		_pc(st, b, Vector3(0.06, 0.06, 0.85), Vector3(sx * 0.13, 0.05, -0.35), Vector3(0, sx * 0.08, 0), c)     # pernas
+		_pc(st, b, Vector3(0.05, 0.05, 0.65), Vector3(sx * 0.32, 0.05, 0.55), Vector3(0, sx * -0.4, 0), c)     # braços
+	if not bones:
+		_pc(st, b, Vector3(0.3, 0.12, 0.5), Vector3(0.12, 0.08, -0.4), Vector3.ZERO, rag.darkened(0.2))
+
+## animais mortos: tubarão de barriga para cima, tartaruga, cardume de esqueletos de peixe
+func _dead_animal(p: Vector3, yaw: float, k: int) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b := Transform3D(Basis(Vector3.UP, yaw), p)
+	match k:
+		0:
+			CM._ell(st, b * Vector3(0, 0.6, 0), Vector3(0.8, 0.7, 3.4), Color(0.78, 0.78, 0.74))       # barriga
+			CM._ell(st, b * Vector3(0, 0.45, 0), Vector3(0.85, 0.5, 3.3), Color(0.32, 0.35, 0.38))
+			_pc(st, b, Vector3(0.08, 0.8, 0.6), Vector3(0, 0.1, 0.1), Vector3(PI, 0, 0), Color(0.3, 0.33, 0.37))
+			_pc(st, b, Vector3(0.08, 0.7, 0.5), Vector3(0, 0.7, -1.9), Vector3(0, 0, 0.3), Color(0.3, 0.33, 0.37))
+			_pc(st, b, Vector3(0.5, 0.15, 0.6), Vector3(0.4, 1.05, 1.2), Vector3.ZERO, Color(0.4, 0.08, 0.08))   # mordida
+		1:
+			CM._ell(st, b * Vector3(0, 0.3, 0), Vector3(0.9, 0.35, 1.1), Color(0.3, 0.36, 0.22))     # casco
+			CM._ell(st, b * Vector3(0, 0.25, 1.15), Vector3(0.22, 0.2, 0.3), BONE.darkened(0.2))
+			for sx in [-1.0, 1.0]:
+				_pc(st, b, Vector3(0.5, 0.08, 0.25), Vector3(sx * 0.9, 0.12, 0.5), Vector3(0, sx * 0.4, 0), BONE.darkened(0.25))
+		_:
+			for i in 7:
+				var q := Vector3(_sr.randf_range(-3.0, 3.0), 0.06, _sr.randf_range(-3.0, 3.0))
+				var t := Transform3D(Basis(Vector3.UP, _sr.randf() * TAU), q)
+				_pc(st, b * t, Vector3(0.04, 0.04, 0.55), Vector3.ZERO, Vector3.ZERO, BONE)
+				for j in 4:
+					_pc(st, b * t, Vector3(0.18, 0.02, 0.02), Vector3(0, 0, -0.15 + j * 0.1), Vector3.ZERO, BONE)
+				CM._ell(st, b * t * Vector3(0, 0.04, 0.32), Vector3(0.06, 0.06, 0.09), BONE)
+	_kelp(st, b, 3)
+	_sea_mesh(st, p, ["tubarao", "tartaruga", "peixes"][k])
+
 # ---------------------------------------------------------------- baús
 func chest_near(pp: Vector3):
 	for ch in chests:
@@ -371,6 +634,8 @@ class Animal extends Node3D:
 	var dead_t := 0.0
 	var mn: Node3D
 	var mdl: Node3D
+	var foe: Node3D = null      # Lote 45 (menu de spawn): outro bicho/inimigo para brigar
+	var _lph := 0.0
 
 	func damage(amount: float, dir: Vector3, _gore := false, _src = null, _zone := "torso") -> bool:
 		if down:
@@ -415,8 +680,15 @@ class Animal extends Node3D:
 			global_position += want * dt
 			global_position.y = clampf(global_position.y, mn.world2.SEA_FLOOR + 0.6, mn.world2.WATER_Y - 1.2)
 		else:
-			var on_foot: bool = pl.vehicle == null and not pl.swimming
-			if hostile and on_foot and d < 15.0 and not mn.combat.dead:
+			var on_foot: bool = pl.vehicle == null and not pl.swimming and not mn.ai_ignore
+			if foe != null and is_instance_valid(foe) and foe.get("down") != true and global_position.distance_to(foe.global_position) < 40.0:
+				var tf: Vector3 = foe.global_position - global_position
+				want = Vector3(tf.x, 0, tf.z).normalized() * spd * 2.4
+				if tf.length() < 1.6 and cd <= 0.0:
+					cd = 1.3
+					foe.damage(12.0, tf.normalized(), false, null, "leg")
+					mn.audio.play("boar" if mn.audio.sounds.has("boar") else "punch", global_position, 0.0)
+			elif hostile and on_foot and d < 15.0 and not mn.combat.dead:
 				want = Vector3(to.x, 0, to.z).normalized() * spd * 2.4
 				if d < 1.5 and cd <= 0.0:
 					cd = 1.3
@@ -433,8 +705,17 @@ class Animal extends Node3D:
 			var np := global_position + want * dt
 			np.x = clampf(np.x, area.position.x, area.end.x)
 			np.z = clampf(np.z, area.position.y, area.end.y)
-			np.y = (mn.islets.ground_h(np.x, np.z) if mn.get("islets") else 0.0) + 0.02
+			np.y = get_meta("gy") if has_meta("gy") else (mn.islets.ground_h(np.x, np.z) if mn.get("islets") else 0.0) + 0.02
 			global_position = np
+		# Lote 54: pernas do javali balançam em pares diagonais conforme a velocidade
+		if mdl.has_meta("legs"):
+			var sp := want.length()
+			_lph += dt * (3.0 + sp * 3.2) if sp > 0.1 else 0.0
+			var amp := clampf(sp * 0.22, 0.0, 0.6)
+			var lgs: Array = mdl.get_meta("legs")
+			for i in lgs.size():
+				var ph := _lph + (PI if i == 1 or i == 2 else 0.0)
+				lgs[i].rotation.x = lerpf(lgs[i].rotation.x, sin(ph) * amp, minf(1.0, dt * 10.0))
 		if want.length() > 0.1:
 			rotation.y = lerp_angle(rotation.y, atan2(want.x, want.z), minf(1.0, dt * 6.0))
 			if water:
@@ -457,15 +738,7 @@ func _model(kind: String) -> Node3D:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	match kind:
 		"javali":
-			var br := Color(0.26, 0.18, 0.12)
-			CM._ell(st, Vector3(0, 0.55, 0), Vector3(0.38, 0.36, 0.7), br)
-			CM._box(st, Vector3(0.3, 0.3, 0.35), Vector3(0, 0.55, 0.7), br.darkened(0.1))
-			CM._box(st, Vector3(0.16, 0.12, 0.1), Vector3(0, 0.48, 0.9), Color(0.45, 0.3, 0.25))
-			for x in [-0.1, 0.1]:
-				CM._box(st, Vector3(0.03, 0.12, 0.03), Vector3(x, 0.45, 0.88), Color(0.95, 0.92, 0.85))
-				CM._box(st, Vector3(0.04, 0.04, 0.02), Vector3(x, 0.64, 0.87), Color(0.8, 0.1, 0.05))
-			for p in [Vector3(-0.2, 0.2, 0.4), Vector3(0.2, 0.2, 0.4), Vector3(-0.2, 0.2, -0.4), Vector3(0.2, 0.2, -0.4)]:
-				CM._box(st, Vector3(0.1, 0.4, 0.1), p, br.darkened(0.25))
+			return _boar()
 		"caranguejo":
 			var rd := Color(0.85, 0.25, 0.12)
 			CM._ell(st, Vector3(0, 0.12, 0), Vector3(0.22, 0.08, 0.16), rd)
@@ -494,6 +767,110 @@ func _model(kind: String) -> Node3D:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 90.0
 	n.add_child(mi)
+	return n
+
+## Lote 54: javali refeito — corpo pesado na frente (ombros altos), crina escura no lombo, focinho
+## comprido com disco rosado e narinas, presas curvas, orelhas pontudas, olhos pequenos, rabo com
+## tufo e 4 pernas articuladas (nós próprios, balançam ao andar). Malhas em cache (todos iguais).
+static var _boar_body: Mesh
+static var _boar_leg: Array = []
+static var _hsph: SphereMesh
+static func _ellr(st: SurfaceTool, pos: Vector3, size: Vector3, rot: Vector3, col: Color) -> void:
+	if _hsph == null:
+		_hsph = SphereMesh.new()
+		_hsph.radius = 0.5
+		_hsph.height = 1.0
+		_hsph.radial_segments = 14
+		_hsph.rings = 8
+	var b := Basis.from_euler(rot) * Basis().scaled(size)
+	CM._prim(st, _hsph, Transform3D(b, pos), col)
+
+static func _boar_meshes() -> void:
+	if _boar_body != null:
+		return
+	var fur := Color(0.23, 0.18, 0.14)
+	var fur2 := Color(0.3, 0.24, 0.19)
+	var mane := Color(0.13, 0.1, 0.08)
+	var snout := Color(0.45, 0.33, 0.3)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# tronco: traseira mais baixa, ombros altos e largos, barriga mais clara
+	_ellr(st, Vector3(0, 0.56, -0.28), Vector3(0.5, 0.5, 0.78), Vector3(0.08, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.62, 0.12), Vector3(0.56, 0.58, 0.76), Vector3(-0.06, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.46, -0.06), Vector3(0.46, 0.34, 0.95), Vector3.ZERO, fur2)
+	# crina eriçada no lombo (da nuca ao meio das costas)
+	for k in 12:
+		var z := 0.42 - k * 0.07
+		var y := 0.89 - k * 0.014
+		_ellr(st, Vector3(0, y, z), Vector3(0.12, 0.12 - k * 0.005, 0.18), Vector3(-0.3, 0, 0), mane)
+	# pescoço grosso e cabeça em cunha (testa alta, focinho descendo)
+	_ellr(st, Vector3(0, 0.62, 0.46), Vector3(0.44, 0.5, 0.42), Vector3(0.2, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.56, 0.72), Vector3(0.32, 0.38, 0.52), Vector3(0.42, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.45, 0.94), Vector3(0.19, 0.19, 0.34), Vector3(0.38, 0, 0), snout.darkened(0.15))
+	# disco do focinho e narinas
+	_ellr(st, Vector3(0, 0.39, 1.09), Vector3(0.15, 0.13, 0.05), Vector3(0.3, 0, 0), snout)
+	for x in [-0.035, 0.035]:
+		_ellr(st, Vector3(x, 0.39, 1.115), Vector3(0.03, 0.035, 0.02), Vector3(0.3, 0, 0), Color(0.12, 0.08, 0.07))
+	# boca escura e presas curvas para cima
+	_ellr(st, Vector3(0, 0.34, 0.98), Vector3(0.14, 0.04, 0.16), Vector3(0.3, 0, 0), Color(0.15, 0.1, 0.09))
+	for x in [-1.0, 1.0]:
+		_ellr(st, Vector3(x * 0.085, 0.37, 1.0), Vector3(0.028, 0.05, 0.028), Vector3(0.2, 0, x * 0.3), Color(0.93, 0.9, 0.8))
+		_ellr(st, Vector3(x * 0.1, 0.42, 1.01), Vector3(0.024, 0.07, 0.024), Vector3(-0.35, 0, x * 0.55), Color(0.95, 0.92, 0.84))
+		# olhos pequenos e brilhantes
+		_ellr(st, Vector3(x * 0.12, 0.62, 0.8), Vector3(0.045, 0.04, 0.03), Vector3.ZERO, Color(0.05, 0.03, 0.02))
+		_ellr(st, Vector3(x * 0.125, 0.625, 0.812), Vector3(0.015, 0.015, 0.01), Vector3.ZERO, Color(0.75, 0.7, 0.6))
+		# orelhas pontudas e peludas
+		_ellr(st, Vector3(x * 0.14, 0.78, 0.6), Vector3(0.07, 0.19, 0.11), Vector3(-0.3, 0, -x * 0.45), mane)
+		_ellr(st, Vector3(x * 0.145, 0.77, 0.615), Vector3(0.04, 0.12, 0.05), Vector3(-0.3, 0, -x * 0.45), snout.darkened(0.3))
+		# bochecha/barba
+		_ellr(st, Vector3(x * 0.13, 0.5, 0.7), Vector3(0.12, 0.22, 0.22), Vector3(0.3, 0, 0), fur2.darkened(0.1))
+	# rabo fino com tufo
+	_ellr(st, Vector3(0, 0.62, -0.68), Vector3(0.04, 0.24, 0.04), Vector3(-0.5, 0, 0), fur)
+	_ellr(st, Vector3(0, 0.5, -0.76), Vector3(0.07, 0.1, 0.07), Vector3(-0.5, 0, 0), mane)
+	_boar_body = st.commit()
+	# pernas: dianteira e traseira (coxa grossa, canela fina, casco escuro) — pivô no quadril/ombro
+	for back in [false, true]:
+		var ls := SurfaceTool.new()
+		ls.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var th := 0.17 if back else 0.15
+		_ellr(ls, Vector3(0, -0.1, 0.0), Vector3(th, 0.42, th * 1.3), Vector3(0.1 if back else -0.04, 0, 0), fur)
+		_ellr(ls, Vector3(0, -0.33, -0.01 if back else 0.01), Vector3(0.1, 0.36, 0.11), Vector3.ZERO, fur.darkened(0.12))
+		_ellr(ls, Vector3(0, -0.5, 0.025), Vector3(0.095, 0.08, 0.12), Vector3.ZERO, Color(0.08, 0.07, 0.06))
+		_boar_leg.append(ls.commit())
+
+## pelo fosco (o material de cor por vértice padrão é liso e brilhava como plástico)
+static var _bmat: StandardMaterial3D
+static func _boar_mat() -> StandardMaterial3D:
+	if _bmat == null:
+		_bmat = StandardMaterial3D.new()
+		_bmat.vertex_color_use_as_albedo = true
+		_bmat.roughness = 1.0
+		_bmat.metallic_specular = 0.05
+		_bmat.rim_enabled = true
+		_bmat.rim = 0.35
+		_bmat.rim_tint = 0.6
+	return _bmat
+
+func _boar() -> Node3D:
+	_boar_meshes()
+	var n := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _boar_body
+	mi.material_override = _boar_mat()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 90.0
+	n.add_child(mi)
+	var legs: Array = []
+	for lp in [[Vector3(-0.15, 0.54, 0.3), false], [Vector3(0.15, 0.54, 0.3), false], [Vector3(-0.15, 0.53, -0.42), true], [Vector3(0.15, 0.53, -0.42), true]]:
+		var lg := MeshInstance3D.new()
+		lg.mesh = _boar_leg[1 if lp[1] else 0]
+		lg.material_override = mi.material_override
+		lg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lg.visibility_range_end = 90.0
+		lg.position = lp[0]
+		n.add_child(lg)
+		legs.append(lg)
+	n.set_meta("legs", legs)
 	return n
 
 func spawn_animals() -> void:
@@ -534,7 +911,16 @@ func _add_animal(kind: String, hostile: bool, hp: float, spd: float, area: Rect2
 func alive_animals() -> Array:
 	return animals.filter(func(a): return is_instance_valid(a) and not a.down)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	if main == null or main.combat == null:
 		return
 	var pl: Node3D = main.player

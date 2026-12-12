@@ -28,9 +28,11 @@ func setup(m: Node3D) -> void:
 	var city = m.city
 	var hq: Dictionary = city.gang_hq
 	T = {
-		"g": {"name": "Gangue Verde", "c": hq["g"].c if hq.has("g") else Vector3(-90.0, 0, -282.0), "r": 55.0, "col": Color(0.15, 0.85, 0.3)},
 		"p": {"name": "Gangue Rosa", "c": hq["p"].c if hq.has("p") else Vector3(city._center(5), 0, city._center(6)), "r": 52.0, "col": Color(1.0, 0.35, 0.72)},
 	}
+	# Lote 54: a Gangue Verde voltou, agora na cidade velha (Vila do Farol)
+	if hq.has("g"):
+		T["g"] = {"name": "Gangue Verde", "c": hq["g"].c, "r": 42.0, "col": Color(0.15, 0.85, 0.3)}
 	# os raios de "ponto livre" só enxergam as colisões depois de alguns passos de física
 	for k in 3:
 		await main.get_tree().physics_frame
@@ -482,14 +484,16 @@ var friendly_t := {}           # gangue -> segundos de trégua (depois de trabal
 ## algum membro da gangue enxerga o jogador? (até 30 m, raio sem parede no meio)
 func _seen_by(g: String, pp: Vector3) -> bool:
 	_seen_by_cached = false
+	if main.ai_ignore:
+		return false
 	var ss = main.get_world_3d().direct_space_state
 	for q in members[g]:
 		if not is_instance_valid(q) or q.down:
 			continue
 		var d: float = q.global_position.distance_to(pp)
-		if d > 30.0:
+		if d > 30.0 * main.stealth_k():
 			continue
-		var qr := PhysicsRayQueryParameters3D.create(q.global_position + Vector3(0, 1.6, 0), pp + Vector3(0, 1.3, 0), 1)
+		var qr := PhysicsRayQueryParameters3D.create(q.global_position + Vector3(0, 1.6, 0), pp + Vector3(0, main.eye_h(), 0), 1)
 		qr.exclude = [q.get_rid(), main.player.get_rid()]
 		if main.player.vehicle:
 			qr.exclude.append(main.player.vehicle.get_rid())
@@ -692,6 +696,8 @@ func _street_spot(g: String) -> Vector3:
 	var bs := -1e9
 	for k in 8:
 		var cand: Vector3 = hq.gate_out + hq.fwd * rng.randf_range(10.0, 22.0) + side * rng.randf_range(-40.0, 40.0)
+		if hq.has("spots") and not hq.spots.is_empty():
+			cand = hq.spots[rng.randi() % hq.spots.size()]          # vila: pontos nas ruas em volta
 		var sc: float = cand.distance_to(main.player.global_position)
 		if cam and (cand - cam.global_position).normalized().dot(-cam.global_transform.basis.z) > 0.5:
 			sc -= 60.0          # na frente da câmera: evita surgir à vista

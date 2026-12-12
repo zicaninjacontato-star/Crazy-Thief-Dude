@@ -24,7 +24,9 @@ const VARIANTS := {
 	"pistol": [{"id": "9mm", "name": "PISTOLA 9MM", "price": 0},
 		{"id": "40", "name": "PISTOLA .40", "price": 900, "dmg": 1.25, "rate": 1.15, "mag": 0.85, "recoil": 1.2},
 		{"id": "rev", "name": "REVÓLVER .38", "price": 1500, "dmg": 1.7, "rate": 2.0, "mag": 0.5, "reload": 1.5, "recoil": 1.5},
-		{"id": "deagle", "name": "DESERT EAGLE", "price": 3200, "dmg": 2.3, "rate": 1.9, "mag": 0.6, "recoil": 2.2, "range": 1.2}],
+		{"id": "deagle", "name": "DESERT EAGLE", "price": 3200, "dmg": 2.3, "rate": 1.9, "mag": 0.6, "recoil": 2.2, "range": 1.2},
+		# Lote 47: arma secreta (cabana do Mirante da Serra) — não se compra; munição própria (combat.banana)
+		{"id": "banana", "name": "BANANA EXPLOSIVA", "price": 0, "secret": true, "rate": 2.6, "range": 2.0, "recoil": 1.6}],
 	"smg": [{"id": "uzi", "name": "UZI", "price": 0},
 		{"id": "mp5", "name": "MP5", "price": 1800, "dmg": 1.15, "rate": 1.1, "spread": 0.6, "range": 1.15},
 		{"id": "vector", "name": "KRISS VECTOR", "price": 3500, "dmg": 1.0, "rate": 0.7, "mag": 1.1, "recoil": 0.8}],
@@ -183,6 +185,12 @@ static func gun_mesh(kind: String, mods := {}) -> Node3D:
 	# formato de cada modelo da classe
 	match vv:
 		"40": length = 0.25
+		"banana":
+			length = 0.26
+			dark = M.plain(Color(0.97, 0.83, 0.16), 0.55)
+			_b(root, Vector3(0.07, 0.12, 0.07), Vector3(0, -0.28, 0.04), dark)          # cacho curvado na ponta
+			_b(root, Vector3(0.05, 0.08, 0.05), Vector3(0, -0.36, 0.09), dark)
+			_b(root, Vector3(0.035, 0.04, 0.035), Vector3(0, -0.41, 0.12), M.plain(Color(0.3, 0.2, 0.08), 0.8))
 		"rev":
 			length = 0.27
 			_b(root, Vector3(0.07, 0.07, 0.07), Vector3(0, -0.04, 0.05), dark)            # tambor

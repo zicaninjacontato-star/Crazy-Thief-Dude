@@ -313,7 +313,7 @@ func _new_case(c) -> void:
 	for cs in cases:
 		if cs.car == c:
 			return
-	main.traffic_sys.crash_mode(c, "flee", 40.0)
+	main.traffic_sys.crash_mode(c, "run", 40.0)      # Lote 54: foge pelas ruas
 	var u = _spawn_unit(c.global_position)
 	cases.append({"car": c, "unit": u, "nav": {}, "state": "chase", "t": 0.0, "cops": [], "suspect": null, "tow": null, "tnav": {}, "arrest_t": 0.0, "snav": {}})
 	if main.shot != "":
@@ -380,12 +380,15 @@ func _suspect_out(cs: Dictionary) -> void:
 	cs.t = 0.0
 	var info: Dictionary = main.traffic_sys.release(car)
 	_stop(car)
+	var lk: Array = []
 	if info.get("drv") != null and is_instance_valid(info.drv):
+		lk = info.drv.build_args.duplicate()
 		info.drv.queue_free()
 	var pos: Vector3 = car.global_position + car.global_transform.basis.x * (car.body_size.x * 0.5 + 0.8) + Vector3(0, 0.3, 0)
 	pos.y = main.ground_at(pos, [car.get_rid()])
 	if rng.randf() < 0.3:
 		var t := Cop.new()
+		t.look = lk                      # Lote 47: mesma roupa do motorista
 		main.add_child(t)
 		t.setup(rng.randi(), "thug")
 		t.global_position = pos + Vector3(0, 0.2, 0)

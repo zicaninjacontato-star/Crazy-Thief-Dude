@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Trânsito com regras: grade de cruzamentos, mão dupla (faixa a 2,6 m do eixo), semáforos sincronizados
 ## (eixo N-S / L-O), linha de parada antes da faixa de pedestres, distância do carro da frente, freia para
 ## pedestres e para o jogador, curvas nos cruzamentos, recuo quando trava, motoristas visíveis.
@@ -238,30 +240,46 @@ func break_pole(pl: Dictionary, push: Vector3, hitter: PhysicsBody3D = null) -> 
 
 ## carros rápidos que encostam num poste de semáforo derrubam o poste
 var _pole_chk := 0.0
+var _pole_by_n := {}
 func _poles_tick(dt: float) -> void:
 	_pole_chk -= dt
 	if _pole_chk > 0.0:
 		return
 	_pole_chk = 0.05
 	var vs: Array = []
-	for c in main.cars:
-		if is_instance_valid(c) and c is VehicleBody3D and c.linear_velocity.length() > 5.5:
+	# (Lote 57) só carros acordados (lista compartilhada do main) e só os postes dos cruzamentos perto
+	for c in main._awake_cars():
+		if is_instance_valid(c) and c.linear_velocity.length_squared() > 30.25:
 			vs.append(c)
 	if vs.is_empty():
 		return
-	var inv: Array = []
-	for c in vs:
-		inv.append(c.global_transform.affine_inverse())
-	for pl in _poles:
-		if not pl.alive:
+	if _pole_by_n.is_empty():
+		for pi in _poles.size():
+			var nk: Vector2i = _poles[pi].n
+			if not _pole_by_n.has(nk):
+				_pole_by_n[nk] = []
+			_pole_by_n[nk].append(pi)
+	for ci in vs.size():
+		var c = vs[ci]
+		var cn: Vector2i = node_at(c.global_position)
+		var cand: Array = []
+		for ddx in 3:
+			for ddz in 3:
+				var lst = _pole_by_n.get(cn + Vector2i(ddx - 1, ddz - 1))
+				if lst:
+					cand.append_array(lst)
+		if cand.is_empty():
 			continue
-		for ci in vs.size():
-			var c = vs[ci]
+		var inv: Transform3D = c.global_transform.affine_inverse()
+		for pi2 in cand:
+			var pl: Dictionary = _poles[pi2]
+			if not pl.alive:
+				continue
 			var dx: float = pl.p.x - c.global_position.x
 			var dz: float = pl.p.z - c.global_position.z
 			if dx * dx + dz * dz > 100.0:
 				continue          # (Lote 36) longe: nem calcula a posição local
-			var lp: Vector3 = inv[ci] * pl.p
+			var lp: Vector3 = inv * pl.p
 			var hs: Vector3 = c.body_size * 0.5
 			if lp.y > 1.2 or lp.y < -4.0:
 				continue          # poste lá em cima (carro no túnel) ou embaixo (via expressa)
@@ -323,6 +341,7 @@ func _driver(a: Dictionary) -> void:
 		if c.kind != "moto":
 			ex = {"hat": 1, "hat_c": Color(0.08, 0.1, 0.22)}
 	a.cols = cols
+	c.set_meta("drv_cols", cols)
 	h.build(cols[0], cols[1], cols[2], cols[3], ex)
 	h.sitting = true
 	h.moto_pose = c.kind == "moto"
@@ -350,6 +369,7 @@ func release(car) -> Dictionary:
 	for d in drifting.duplicate():
 		if d.car == car:
 			drifting.erase(d)
+			_horn_off(d)
 			return {"drv": d.drv, "cols": d.cols, "dead": true}
 	return {}
 
@@ -360,6 +380,10 @@ func driver_of(car):
 	return null
 
 var drifting: Array = []     # carros com motorista morto, desgovernados
+func _horn_off(d: Dictionary) -> void:
+	if d.get("hp") is AudioStreamPlayer3D and is_instance_valid(d.hp):
+		d.hp.queue_free()
+	d.hp = null
 ## tiro no motorista: carro sai de controle (moto: piloto cai e a moto tomba)
 func kill_driver(car) -> void:
 	for a in agents.duplicate():
@@ -370,7 +394,7 @@ func kill_driver(car) -> void:
 			else:
 				a.drv.slumped = true
 				a.drv.animate(0, 0)
-				drifting.append({"car": car, "t": 0.0, "st": rng.randf_range(-0.7, 0.7), "drv": a.drv, "cols": a.cols})
+				drifting.append({"car": car, "t": 0.0, "st": rng.randf_range(-0.7, 0.7), "drv": a.drv, "cols": a.cols, "horn": rng.randf_range(3.0, 6.0)})
 			return
 
 ## moto atingida/atropelada: piloto vira ragdoll (levanta se não morreu) e a moto tomba
@@ -423,85 +447,163 @@ func is_agent(car) -> bool:
 const GCELL := 24.0
 var _g_cars := {}
 var _g_bodies := {}
+var _g_static := {}       # carros parados/dormindo (refeito a cada 40 passos)
+var _gs_t := 0
 func _grid_build() -> void:
 	_g_cars.clear()
 	_g_bodies.clear()
-	for o in main.cars:
+	# (Lote 57) carros dormindo/congelados mudam pouco: grade própria refeita a cada 40 passos;
+	# a grade dos que andam usa a lista de carros acordados do main (sem varrer os ~150 carros)
+	_gs_t -= 1
+	if _gs_t <= 0 or _g_static.is_empty():
+		_gs_t = 40
+		_g_static.clear()
+		for o in main.cars:
+			if is_instance_valid(o) and o is VehicleBody3D and o.freeze:
+				var ks := Vector2i(floori(o.global_position.x / GCELL), floori(o.global_position.z / GCELL))
+				if not _g_static.has(ks):
+					_g_static[ks] = []
+				_g_static[ks].append(o)
+	for o in main._awake_cars():
 		if is_instance_valid(o):
 			var k := Vector2i(floori(o.global_position.x / GCELL), floori(o.global_position.z / GCELL))
 			if not _g_cars.has(k):
 				_g_cars[k] = []
 			_g_cars[k].append(o)
-	var bl: Array = main.peds.duplicate()
+	for o in main.cars:
+		# carros que não são VehicleBody3D (barcos/aeronaves) não estão na lista de acordados
+		if is_instance_valid(o) and not (o is VehicleBody3D) and not (o is RigidBody3D and o.freeze):
+			var k3 := Vector2i(floori(o.global_position.x / GCELL), floori(o.global_position.z / GCELL))
+			if not _g_cars.has(k3):
+				_g_cars[k3] = []
+			_g_cars[k3].append(o)
+	var pl = main.player
 	if main.player.vehicle == null and main.bus_ride.is_empty() and not main.passenger_ride:
-		bl.append(main.player)
-	for p in bl:
-		if is_instance_valid(p) and not p.get("down"):
-			var k2 := Vector2i(floori(p.global_position.x / GCELL), floori(p.global_position.z / GCELL))
-			if not _g_bodies.has(k2):
-				_g_bodies[k2] = []
-			_g_bodies[k2].append(p)
+		_gb_add(pl)
+	for p in main.peds:
+		# pedestre dormindo (longe, sem processamento) não anda: fica fora da grade
+		if is_instance_valid(p) and p.process_mode != Node.PROCESS_MODE_DISABLED and not p.get("down"):
+			_gb_add(p)
 
+func _gb_add(p) -> void:
+	var k2 := Vector2i(floori(p.global_position.x / GCELL), floori(p.global_position.z / GCELL))
+	if not _g_bodies.has(k2):
+		_g_bodies[k2] = []
+	_g_bodies[k2].append(p)
+
+## (Lote 57) devolve um array reaproveitado (sem alocar a cada consulta); quem chama só percorre
+var _nb_c: Array = []
+var _nb_b: Array = []
 func _near(g: Dictionary, pos: Vector3) -> Array:
-	var out := []
+	var cars: bool = g == _g_cars
+	var out: Array = _nb_c if cars else _nb_b
+	out.clear()
 	var cx := floori(pos.x / GCELL)
 	var cz := floori(pos.z / GCELL)
-	for dx in [-1, 0, 1]:
-		for dz in [-1, 0, 1]:
-			var a = g.get(Vector2i(cx + dx, cz + dz))
+	for dx in 3:
+		for dz in 3:
+			var kk := Vector2i(cx + dx - 1, cz + dz - 1)
+			var a = g.get(kk)
 			if a:
 				out.append_array(a)
+			if cars:
+				var b = _g_static.get(kk)
+				if b:
+					out.append_array(b)
 	return out
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+static var _TPD := OS.get_environment("TRFPROF") != ""
+var _tpd := {}
+func _tpa(k: String, t0: int) -> int:
+	var t1 := Time.get_ticks_usec()
+	_tpd[k] = _tpd.get(k, 0) + t1 - t0
+	return t1
+
+func _physics_process_body(dt: float) -> void:
+	var _t := Time.get_ticks_usec() if _TPD else 0
+	if _TPD and Engine.get_physics_frames() % 400 == 0 and not _tpd.is_empty():
+		print("TRF ", _tpd.keys().map(func(k): return "%s=%.3f" % [k, _tpd[k] / 400000.0]), " agents=", agents.size())
+		_tpd.clear()
 	clock += dt
 	# (Lote 36) grade refeita a cada 2 passos (os motoristas decidem a cada 2 passos ou mais)
-	if _tick % 2 == 0 or _g_cars.is_empty():
+	# (Lote 57) a cada 3 passos: em 75 ms um carro a 15 m/s anda ~1 m (a busca olha 3×3 células de 24 m)
+	if _tick % 3 == 0 or _g_cars.is_empty():
 		_grid_build()
+	if _TPD: _t = _tpa("grid", _t)
 	_update_lamps()
+	if _TPD: _t = _tpa("lamps", _t)
 	_poles_tick(dt)
+	if _TPD: _t = _tpa("poles", _t)
 	for d in drifting.duplicate():
 		var dc = d.car
-		if not is_instance_valid(dc) or dc == main.player.vehicle:
+		if not is_instance_valid(dc) or dc == main.player.vehicle or dc.get("dead") == true:
 			drifting.erase(d)
+			_horn_off(d)
 			continue
 		d.t += dt
 		d.st = clampf(d.st + rng.randf_range(-1.5, 1.5) * dt, -0.9, 0.9)
 		dc.steer_in = d.st
-		dc.throttle = 0.35 if d.t < 2.5 else 0.0
-		dc.brake_in = 0.0 if d.t < 4.0 else 0.4
+		# Lote 45: motorista morto cai em cima da buzina — desgovernado alguns segundos e para sozinho
+		dc.throttle = 0.4 if d.t < 3.5 else 0.0
+		dc.brake_in = 0.0 if d.t < 5.5 else minf(1.0, (d.t - 5.5) * 0.35)
+		# Lote 55: buzina apertada e SEGURADA (um som contínuo, sem para-e-volta)
+		if d.t < d.get("horn", 0.0):
+			if not d.has("hp"):
+				d.hp = main.audio.attach_loop(dc, "horn_loop", 2.0, 260.0)
+				if d.hp == null:
+					main.audio.play("horn", dc.global_position, 1.0)
+		elif d.get("hp") is AudioStreamPlayer3D and is_instance_valid(d.hp):
+			d.hp.volume_db -= dt * 60.0             # solta a buzina (some rápido, sem estalo)
+			if d.hp.volume_db < -30.0:
+				d.hp.queue_free()
+				d.hp = null
 	# otimização: cada motorista decide a cada 2 quadros de física (metade num, metade no outro)
 	_tick += 1
 	_pp = main.player.vehicle.global_position if main.player.vehicle else main.player.global_position
 	var i := 0
-	for a in agents.duplicate():
+	var dead_a := false
+	for a in agents:
 		i += 1
 		var c = a.car
 		if not is_instance_valid(c) or c.dead:
-			agents.erase(a)
+			dead_a = true
 			continue
 		if c == main.player.vehicle:
 			continue
-		var fast: bool = a.get("mode", "") in ["ram", "chase", "flee"]
+		var fast: bool = a.get("mode", "") in ["ram", "chase", "flee", "run"]
 		# OTIMIZAÇÃO: longe (>220 m) e fora da vista o carro congela (sem física/IA); volta a andar a <200 m
 		var dh: float = c.global_position.distance_squared_to(_pp)
 		if (i + _tick) % 20 == 0:
-			if not c.hold_far and not fast and dh > 220.0 * 220.0 and main.police.hidden_from_player(c.global_position):
+			# Lote 50: fora da vista congela já a >150 m (antes 220); volta a <135 m (ou se aparecer na tela a <200 m)
+			if not c.hold_far and not fast and dh > 150.0 * 150.0 and c.resting() and main.police.hidden_from_player(c.global_position):
 				c.hold_far = true
-			elif c.hold_far and (dh < 200.0 * 200.0 or fast):
+			elif c.hold_far and (dh < 135.0 * 135.0 or fast or (dh < 200.0 * 200.0 and main.cam.is_position_in_frustum(c.global_position))):
 				c.hold_far = false
 				c.freeze = false
 		if c.hold_far:
 			continue
 		# longe do jogador decide com menos frequência (o carro segue com o último volante/acelerador)
+		# Lote 50: a cada 2 passos só perto (<60 m); 4 até 120 m; 8 além
 		var dv := 2
-		var d2: float = c.global_position.distance_squared_to(_pp)
-		if d2 > 250.0 * 250.0:
+		var d2: float = dh
+		if d2 > 120.0 * 120.0:
 			dv = 8
-		elif d2 > 120.0 * 120.0:
+		elif d2 > 60.0 * 60.0:
 			dv = 4
 		if (i + _tick) % dv == 0 or fast:
 			_drive(a, dt if fast else dt * float(dv))
+	if dead_a:
+		agents = agents.filter(func(x): return is_instance_valid(x.car) and not x.car.dead)
+	if _TPD: _t = _tpa("agents", _t)
 
 var _pp := Vector3.ZERO
 func _drive(a: Dictionary, dt: float) -> void:
@@ -525,6 +627,17 @@ func _drive(a: Dictionary, dt: float) -> void:
 		c.throttle = 0.0
 		c.brake_in = 1.0
 		return
+	elif md == "run":
+		# Lote 54: fuga da polícia PELAS RUAS (a IA normal de faixa e cruzamento, rápida, sem parar no
+		# vermelho e desviando dos carros) — antes "flee" ia em linha reta para longe e batia nos prédios
+		a.mode_t -= dt
+		if a.mode_t <= 0.0:
+			a.mode = ""
+			a.vlim = a.get("vlim0", 11.0)
+			c.max_engine = a.get("eng0", c.max_engine)
+		else:
+			a.vlim = 21.0
+			a.ghost = maxf(a.get("ghost", 0.0), 0.3) if a.get("blk_t", 0.0) > 0.6 else a.get("ghost", 0.0)
 	elif md == "chase" or md == "flee":
 		# batida: o motorista persegue (tenta bater de volta) ou foge a toda
 		a.mode_t -= dt
@@ -555,7 +668,7 @@ func _drive(a: Dictionary, dt: float) -> void:
 		a.wd_p = pos
 		if moved < 3.0:
 			a.wd_n = a.get("wd_n", 0) + 1
-			if a.wd_n >= 2 and (pos.distance_to(main.player.global_position) > 55.0 or not _in_view(pos)):
+			if a.wd_n >= 2 and a.get("mode", "") != "run" and (pos.distance_to(main.player.global_position) > 55.0 or not _in_view(pos)):
 				_respawn(a)
 				a.wd_n = 0
 				return
@@ -582,7 +695,7 @@ func _drive(a: Dictionary, dt: float) -> void:
 		var big: bool = c.body_size.z > 6.0
 		# semáforo: começa a frear com antecedência (distância de frenagem ~3,5 m/s²) e para na linha
 		var stop_d := along - 11.0
-		var red: bool = not green(axis, a.n) and stop_d > -0.5 and not (yellow(axis, a.n) and stop_d < 6.0) and _signal_ok(a.n)
+		var red: bool = a.get("mode", "") != "run" and not green(axis, a.n) and stop_d > -0.5 and not (yellow(axis, a.n) and stop_d < 6.0) and _signal_ok(a.n)
 		if red and along < 40.0:
 			vt = minf(vt, sqrt(2.0 * 3.5 * maxf(0.0, stop_d - 0.5)))
 			if stop_d < 1.0:
@@ -959,6 +1072,8 @@ func crash_mode(car, md: String, t: float) -> bool:
 	var a := _agent_of(car)
 	if a.is_empty() or a.bus:
 		return false
+	if md == "run" and a.get("mode", "") != "run":
+		a.vlim0 = a.vlim
 	a.mode = md
 	a.mode_t = t
 	a.eng0 = car.max_engine

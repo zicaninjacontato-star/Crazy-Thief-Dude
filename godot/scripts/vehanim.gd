@@ -55,6 +55,43 @@ func start_exit(c) -> void:
 		state = "x_kick"
 		dur = 1.2
 		seated.pose = "kick"
+		return
+	_flip_exit(c)
+
+## Lote 45: carro capotado. De lado com a porta do motorista no chão = passa para o banco do
+## passageiro e sai por cima; de cabeça para baixo (as duas portas presas) = sai pelo para-brisa,
+## chutando até quebrar se ainda estiver inteiro.
+var _kicks := 0
+func _flip_exit(c) -> void:
+	if not (c is VehicleBody3D) or _kind(c) in ["moto", "bus"]:
+		return
+	var up: Vector3 = c.global_transform.basis.y
+	if up.y > 0.4:
+		return
+	var sd: Vector3 = c.global_transform.basis.x       # lado da porta do motorista
+	if up.y < -0.45:
+		_kicks = 0
+		if seated:
+			seated.pose = "kick"
+		_go("x_wkick", 1.9 if _windshield_ok(c) else 0.3)
+	elif sd.y < -0.45:
+		_from = seated.position if seated else Vector3.ZERO
+		_to = _from + Vector3(-c.seat.x * 2.0 - 0.1, 0.25, 0.0)
+		_go("x_pass", 0.9)
+	else:
+		_go("x_up", 0.6)
+
+func _windshield_ok(c) -> bool:
+	return c.get("_glass_hits") != null and int(c._glass_hits) < 2
+
+## ponto no chão ao lado do carro capotado (dir = direção no mundo para onde sai)
+func _flip_out_pos(c, dir: Vector3, dist: float) -> Vector3:
+	dir.y = 0.0
+	if dir.length() < 0.1:
+		dir = Vector3.RIGHT
+	var p: Vector3 = c.global_position + dir.normalized() * dist
+	p.y = main.ground_at(p, [c.get_rid()], 2.0) + 0.6
+	return p
 
 ## pular do carro em movimento: abre a porta, se joga para fora e rola no chão
 func start_jump(c) -> void:
@@ -175,6 +212,41 @@ func tick(dt: float) -> void:
 				main.combat.knockdown(vel * 0.75 + side * 3.0 + Vector3(0, 2.2, 0), 2.6)
 				main.audio.play("door", c2.global_position, 2.0)
 				main.get_tree().create_timer(1.6).timeout.connect(func(): if is_instance_valid(c2) and c2 != main.player.vehicle: c2.set_door(0.0))
+		"x_wkick":
+			if seated:
+				seated.pose_t = fmod(k * 3.0, 1.0)
+				seated.animate(0, dt)
+			if _windshield_ok(car) and t > 0.55 * (_kicks + 1):
+				_kicks += 1
+				main.audio.play("kick", car.global_position, 4.0)
+				car.break_glass()
+			if t >= dur:
+				if seated:
+					seated.pose = ""
+				if _windshield_ok(car):
+					car.break_glass()
+					car.break_glass()
+				# rasteja pelo para-brisa para a frente do carro
+				var fw: Vector3 = car.global_transform.basis.z
+				main.finish_exit(car, _flip_out_pos(car, fw, car.body_size.z * 0.5 + 1.0))
+				if main.player.body:
+					main.player.body.crouching = true
+					main.get_tree().create_timer(0.7).timeout.connect(func(): if main.player.body: main.player.body.crouching = false)
+				state = ""
+		"x_pass":
+			if seated:
+				seated.position = _from.lerp(_to, k * k * (3.0 - 2.0 * k))
+			if t >= dur:
+				# porta do passageiro (virada para cima): sai por ela e desce do lado
+				main.audio.play("door", car.global_position, 2.0)
+				var sd2: Vector3 = -car.global_transform.basis.x
+				main.finish_exit(car, _flip_out_pos(car, car.global_transform.basis.y * -1.0 + sd2 * 0.2, car.body_size.y * 0.6 + 1.2))
+				state = ""
+		"x_up":
+			if t >= dur:
+				main.audio.play("door", car.global_position, 2.0)
+				main.finish_exit(car, _flip_out_pos(car, -car.global_transform.basis.y, car.body_size.y * 0.6 + 1.2))
+				state = ""
 		"x_kick":
 			seated.pose_t = k
 			seated.animate(0, dt)
@@ -228,6 +300,21 @@ func _at_door() -> void:
 	p.velocity = Vector3.ZERO
 	var dp: Vector3 = car.global_position - p.global_position
 	p.body.rotation.y = atan2(dp.x, dp.z)
+	# Lote 47: fala do roubo (carro raro / com gente dentro / vazio trancado)
+	# Lote 55: só na 1ª vez em cada veículo (entrar de novo no mesmo carro não repete a fala) e
+	# "com gente dentro" também quando o motorista não é do trânsito (carro parado no meio da rua
+	# com alguém sentado: eventos, batidas, carros de missão)
+	if main.pvoice and not car.has_meta("pv_said"):
+		car.set_meta("pv_said", true)
+		var dn = car.get_meta("drv_node") if car.has_meta("drv_node") else null
+		var occupied: bool = (not drv_info.is_empty() and is_instance_valid(drv_info.get("drv"))) \
+			or (dn != null and is_instance_valid(dn) and dn.is_visible_in_tree())
+		if car.has_meta("rare"):
+			main.pvoice.say("steal_rare")
+		elif occupied:
+			main.pvoice.say("steal_npc")
+		elif not car.get("unlocked") and car.get("police") != true:
+			main.pvoice.say("steal_empty")
 	var kind := _kind(car)
 	if kind == "moto":
 		if not drv_info.is_empty():

@@ -147,8 +147,8 @@ func hint(act: String) -> String:
 		"gym_hit": return "Toque quando o marcador passar no verde (%d/%d)" % [int(train.get("rep", 0)) + 1, GYM_REPS]
 		"bb_start": return "Quadra · 5 arremessos grátis, $20 por cesta (5 de 5 = +$100)"
 		"bb_shoot": return "Toque quando a barra estiver no verde"
-		"elev_up", "elev_down": return "Elevador da estação · aperte o botão"
-		"elev_call": return "Elevador da estação · ou suba pela escada"
+		"elev_up", "elev_down": return ("Elevador do shopping" if _mall_elev() else "Elevador da estação") + " · aperte o botão"
+		"elev_call": return "Elevador do shopping · ou use a escada rolante" if _mall_elev() else "Elevador da estação · ou suba pela escada"
 		"rail_on": return "Trem parado na estação · passagem $5"
 		"rail_off": return "Trem parado: desça nesta estação"
 	return ""
@@ -250,6 +250,7 @@ func gym_hit() -> void:
 		train.anim = 0.9
 		train.hit = 0.0
 		train.msg = "PERFEITO!"
+		main.pvoice.minigame(true)
 		main.audio.play("punch" if train.kind == "bag" else "step_road", pl.global_position, -2.0)
 	elif near:
 		train.good = float(train.get("good", 0.0)) + 0.5
@@ -257,6 +258,7 @@ func gym_hit() -> void:
 		train.msg = "QUASE"
 	else:
 		train.msg = "ERROU"
+		main.pvoice.minigame(false)
 		main.audio.play("click", pl.global_position, -6.0)
 	if train.kind == "curl" and train.anim > 0.0:
 		pl.body.arm_pose = "curl"
@@ -464,9 +466,12 @@ func _bb_tick(dt: float) -> void:
 				bb.made += 1
 				main.audio.play("cash", hz, -2.0)
 				main.hud.banner("CESTA! (%d)" % bb.made, Color(1.0, 0.7, 0.2), 1.2)
+				main.pvoice.minigame(true)
 			bb.prev_y = y
 			bb.mind = minf(bb.get("mind", 99.0), ball.global_position.distance_to(hz))
 		if bb.t > 3.2:
+			if not bb.scored:
+				main.pvoice.minigame(false)
 			bb.mind = 99.0
 			if is_instance_valid(ball):
 				ball.queue_free()
@@ -533,6 +538,7 @@ static func timing_bar(cv: Control, pw: float, zc: float, zw: float, title: Stri
 		cv.draw_string(ThemeDB.fallback_font, Vector2(r.position.x, r.position.y + 62), fb, HORIZONTAL_ALIGNMENT_CENTER, w, 34, col)
 
 # ---------------------------------------------------------------- trem
+const MCPU := preload("res://scripts/meshcpu.gd")
 func _build_train() -> void:
 	var rl: Dictionary = main.city.rail
 	if rl.is_empty():
@@ -548,7 +554,9 @@ func _build_train() -> void:
 	win.emission_enabled = true
 	win.emission = Color(0.9, 0.85, 0.6)
 	win.emission_energy_multiplier = 0.25
-	var dark := M_plain(Color(0.12, 0.12, 0.13))
+	var vcm := M_plain(Color.WHITE)
+	vcm.vertex_color_use_as_albedo = true
+	vcm.vertex_color_is_srgb = true
 	for k in 3:
 		var car := AnimatableBody3D.new()
 		car.sync_to_physics = false
@@ -558,33 +566,35 @@ func _build_train() -> void:
 		cs.shape = bx
 		cs.position = Vector3(0, 2.0, 0)
 		car.add_child(cs)
-		for part in [[Vector3(3.0, 3.0, 13.4), Vector3(0, 2.0, 0), body], [Vector3(3.02, 0.35, 13.42), Vector3(0, 1.0, 0), stripe],
-				[Vector3(3.04, 1.0, 12.0), Vector3(0, 2.4, 0), win], [Vector3(2.6, 0.4, 13.0), Vector3(0, 0.45, 0), dark],
-				[Vector3(2.8, 0.3, 13.4), Vector3(0, 3.6, 0), M_plain(Color(0.7, 0.72, 0.75))]]:
-			var mi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = part[0]
-			mi.mesh = bm
-			mi.position = part[1]
-			mi.material_override = part[2]
-			car.add_child(mi)
+		# (Lote 57) o vagão era ~10 malhas (10 draw calls); agora 2 superfícies: peças lisas com cor por
+		# vértice (mesma cor/aspereza) + janelas (material próprio, brilho)
+		var plain_parts: Array = [[Vector3(3.0, 3.0, 13.4), Vector3(0, 2.0, 0), Color(0.88, 0.9, 0.92)],
+			[Vector3(3.02, 0.35, 13.42), Vector3(0, 1.0, 0), Color(0.1, 0.45, 0.85)],
+			[Vector3(2.6, 0.4, 13.0), Vector3(0, 0.45, 0), Color(0.12, 0.12, 0.13)],
+			[Vector3(2.8, 0.3, 13.4), Vector3(0, 3.6, 0), Color(0.7, 0.72, 0.75)]]
 		for sx in [-1.0, 1.0]:
 			for dk in 2:
-				var dm := MeshInstance3D.new()
-				var dbm := BoxMesh.new()
-				dbm.size = Vector3(0.06, 2.3, 1.3)
-				dm.mesh = dbm
-				dm.position = Vector3(sx * 1.52, 1.75, -3.3 + dk * 6.6)
-				dm.material_override = M_plain(Color(0.5, 0.55, 0.6))
-				car.add_child(dm)
+				plain_parts.append([Vector3(0.06, 2.3, 1.3), Vector3(sx * 1.52, 1.75, -3.3 + dk * 6.6), Color(0.5, 0.55, 0.6)])
 		if k == 0:
-			var nose := MeshInstance3D.new()
-			var nb := BoxMesh.new()
-			nb.size = Vector3(2.8, 2.4, 1.2)
-			nose.mesh = nb
-			nose.position = Vector3(0, 1.7, 7.2)
-			nose.material_override = stripe
-			car.add_child(nose)
+			plain_parts.append([Vector3(2.8, 2.4, 1.2), Vector3(0, 1.7, 7.2), Color(0.1, 0.45, 0.85)])
+		var am := ArrayMesh.new()
+		var acc: Dictionary = MCPU.acc_new()
+		for pp in plain_parts:
+			var a: Array = MCPU.box(pp[0])
+			var cc := PackedColorArray()
+			cc.resize((a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+			cc.fill(pp[2])
+			a[Mesh.ARRAY_COLOR] = cc
+			MCPU.acc_add(acc, a, Transform3D(Basis(), pp[1]))
+		MCPU.acc_commit(acc, am)
+		am.surface_set_material(0, vcm)
+		var acw: Dictionary = MCPU.acc_new()
+		MCPU.acc_add(acw, MCPU.box(Vector3(3.04, 1.0, 12.0)), Transform3D(Basis(), Vector3(0, 2.4, 0)))
+		MCPU.acc_commit(acw, am)
+		am.surface_set_material(1, win)
+		var mi := MeshInstance3D.new()
+		mi.mesh = am
+		car.add_child(mi)
 		main.add_child(car)
 		_cars.append(car)
 	tr_x = rl.stations[0].s
@@ -623,6 +633,7 @@ func _train_move(dt: float) -> void:
 	var rl: Dictionary = main.city.rail
 	if rl.is_empty() or train_node == null:
 		return
+	_train_sound()
 	if tr_stop > 0.0:
 		tr_stop -= dt
 		if tr_stop <= 0.0:
@@ -647,6 +658,25 @@ func _train_move(dt: float) -> void:
 	else:
 		tr_x = fposmod(tr_x + step, L)
 	_place_train()
+
+## Lote 54: som do trem (laço 3D preso à composição; mais alto e "de dentro" quando você está nele)
+var _tsnd: AudioStreamPlayer3D
+func _train_sound() -> void:
+	if _tsnd == null:
+		if not main.audio.sounds.has("train_loop"):
+			return
+		_tsnd = main.audio.attach_loop(train_node, "train_loop", -60.0, 260.0)
+		if _tsnd == null:
+			return
+		_tsnd.unit_size = 18.0
+	var k := clampf(tr_v / 16.0, 0.0, 1.0)
+	var vol := linear_to_db(maxf(0.0008, 0.12 + k * 0.88)) - (2.0 if riding else 6.0)
+	_tsnd.volume_db = vol
+	_tsnd.pitch_scale = 0.7 + k * 0.45
+	if riding:
+		_tsnd.global_position = main.cam.global_position
+	else:
+		_tsnd.position = Vector3.ZERO
 
 func _get_on() -> void:
 	if main.money < 5:
@@ -761,6 +791,7 @@ func _build_elevators() -> void:
 		lamp.omni_range = 3.0
 		lamp.position = Vector3(0, 2.2, 0)
 		lamp.shadow_enabled = false
+		lamp.add_to_group("lim_light")
 		cab.add_child(lamp)
 		var y0: float = s.ground.y
 		var y1: float = rl.y
@@ -785,6 +816,75 @@ func _build_elevators() -> void:
 		elevs.append({"st": s, "base": base, "cab": cab, "y0": y0, "y1": y1, "y": y0, "to": y0, "wait": 0.0, "doors": doors, "lamp": lamp})
 	_elev_tick(0.0)
 
+## Lote 46: elevador avulso (Shopping): cabine com as duas portas na face +z (embaixo e em cima)
+func add_elevator(base: Transform3D, y0: float, y1: float, glass := false) -> void:
+	var cm := M_plain(Color(0.78, 0.8, 0.84))
+	var gm := M_plain(Color(0.55, 0.75, 0.85))
+	if glass:
+		gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		gm.albedo_color = Color(0.6, 0.8, 0.9, 0.35)
+	var dm := M_plain(Color(0.62, 0.64, 0.68))
+	var cab := AnimatableBody3D.new()
+	cab.sync_to_physics = false
+	main.add_child(cab)
+	for part in [[Vector3(2.7, 0.14, 2.7), Vector3(0, -0.07, 0), true, cm], [Vector3(0.08, 2.4, 2.7), Vector3(1.32, 1.2, 0), true, gm],
+			[Vector3(0.08, 2.4, 2.7), Vector3(-1.32, 1.2, 0), true, gm], [Vector3(2.7, 2.4, 0.08), Vector3(0, 1.2, -1.32), true, gm],
+			[Vector3(2.7, 0.1, 2.7), Vector3(0, 2.45, 0), false, cm], [Vector3(2.66, 0.06, 0.06), Vector3(0, 1.0, -1.26), false, cm]]:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = part[0]
+		mi.mesh = bm
+		mi.material_override = part[3]
+		mi.position = part[1]
+		cab.add_child(mi)
+		if part[2]:
+			var cs := CollisionShape3D.new()
+			var bx := BoxShape3D.new()
+			bx.size = part[0]
+			cs.shape = bx
+			cs.position = part[1]
+			cab.add_child(cs)
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color(1.0, 0.95, 0.85)
+	lamp.light_energy = 0.8
+	lamp.omni_range = 3.0
+	lamp.position = Vector3(0, 2.2, 0)
+	lamp.shadow_enabled = false
+	lamp.add_to_group("lim_light")
+	cab.add_child(lamp)
+	cab.global_transform = base * Transform3D(Basis(), Vector3(0, y0, 0))
+	var doors := []
+	for d in 2:
+		var db := StaticBody3D.new()
+		main.add_child(db)
+		var dmi := MeshInstance3D.new()
+		var dsz := Vector3(1.5, 2.4, 0.06)
+		var dbm := BoxMesh.new()
+		dbm.size = dsz
+		dmi.mesh = dbm
+		dmi.material_override = dm
+		db.add_child(dmi)
+		var dcs := CollisionShape3D.new()
+		var dbx := BoxShape3D.new()
+		dbx.size = dsz
+		dcs.shape = dbx
+		db.add_child(dcs)
+		doors.append({"b": db, "cs": dcs, "c": Vector3(0, (y0 if d == 0 else y1) + 1.2, 1.5), "sl": Vector3(1.2, 0, 0), "o": 0.0})
+	elevs.append({"st": {}, "base": base, "cab": cab, "y0": y0, "y1": y1, "y": y0, "to": y0, "wait": 0.0, "doors": doors, "lamp": lamp, "bl": Vector3(0, 0, 2.4), "tl": Vector3(0, 0, 2.4)})
+	_elev_tick(0.0)
+
+## o elevador mais perto é o do shopping (sem estação)?
+func _mall_elev() -> bool:
+	var p: Vector3 = main.player.global_position
+	var bd := 1e9
+	var res := false
+	for e in elevs:
+		var d: float = (e.base.origin * Vector3(1, 0, 1)).distance_to(p * Vector3(1, 0, 1))
+		if d < bd:
+			bd = d
+			res = e.st.is_empty()
+	return res
+
 ## jogador dentro da cabine?
 func _in_cab(e: Dictionary, p: Vector3) -> bool:
 	var lp: Vector3 = e.base.affine_inverse() * p
@@ -797,8 +897,8 @@ func _elev_action(p: Vector3) -> String:
 			if moving:
 				return ""
 			return "elev_down" if e.y > (e.y0 + e.y1) * 0.5 else "elev_up"
-		var bot: Vector3 = e.base * Vector3(0, e.y0, 2.4)
-		var top: Vector3 = e.base * Vector3(-2.3, e.y1, 0)
+		var bot: Vector3 = e.base * (e.get("bl", Vector3(0, 0, 2.4)) + Vector3(0, e.y0, 0))
+		var top: Vector3 = e.base * (e.get("tl", Vector3(-2.3, 0, 0)) + Vector3(0, e.y1, 0))
 		if p.distance_to(bot) < 1.8 and (e.y != e.y0 or moving):
 			return "elev_call"
 		if p.distance_to(top) < 1.8 and (e.y != e.y1 or moving):
@@ -812,8 +912,8 @@ func _elev_press(p: Vector3) -> void:
 			e.wait = 1.0          # fecha a porta antes de andar
 			main.audio.play("click")
 			return
-		var bot: Vector3 = e.base * Vector3(0, e.y0, 2.4)
-		var top: Vector3 = e.base * Vector3(-2.3, e.y1, 0)
+		var bot: Vector3 = e.base * (e.get("bl", Vector3(0, 0, 2.4)) + Vector3(0, e.y0, 0))
+		var top: Vector3 = e.base * (e.get("tl", Vector3(-2.3, 0, 0)) + Vector3(0, e.y1, 0))
 		if p.distance_to(bot) < 2.0:
 			e.to = e.y0
 			e.wait = 0.6

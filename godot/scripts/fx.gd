@@ -2,6 +2,7 @@ extends RefCounted
 ## Efeitos: sangue (jato de partículas, poça no chão, rastro de membro arrancado), faíscas de batida.
 
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 
 static var blood_on := true   # configuração "Sangue"
 static var _blood_mat: StandardMaterial3D
@@ -59,6 +60,11 @@ static func blood_mat() -> StandardMaterial3D:
 static func blood_burst(world: Node, pos: Vector3, dir: Vector3, amount := 20) -> void:
 	if not blood_on:
 		return
+	# (Lote 55) sangue no mar: mancha vermelha boiando que atrai tubarões
+	if world.is_inside_tree():
+		var mn = world.get_tree().current_scene
+		if mn and mn.has_method("blood_water"):
+			mn.blood_water(pos, float(amount))
 	var p := CPUParticles3D.new()
 	p.one_shot = true
 	p.emitting = false
@@ -267,7 +273,7 @@ static func _body_meshes(n: Node, inv: Transform3D, car: Node3D, out: Array) -> 
 		if ch is MeshInstance3D:
 			var mi: MeshInstance3D = ch
 			if mi.mesh != null and mi.is_visible_in_tree() and not (mi.material_override in _clamp_mats) and not (mi.material_override in _splat_mats):
-				var f: PackedVector3Array = mi.mesh.get_faces()
+				var f: PackedVector3Array = MCPU.faces(mi.mesh)
 				if f.size() > 0 and f.size() <= 60000:
 					var xf: Transform3D = inv * mi.global_transform
 					var fc := PackedVector3Array()
@@ -359,7 +365,7 @@ static func _conform(meshes: Array, c: Vector3, n: Vector3, sz: float, mat: Mate
 		if int(g2[2]) == 0:
 			continue
 		var mi := MeshInstance3D.new()
-		mi.mesh = (g2[0] as SurfaceTool).commit()
+		mi.mesh = MCPU.commit(g2[0])
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		(anc as Node3D).add_child(mi)

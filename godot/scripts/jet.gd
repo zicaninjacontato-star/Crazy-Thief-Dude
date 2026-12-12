@@ -1,4 +1,6 @@
 extends CharacterBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Caça do exército (5 estrelas): passa rasante sobre o jogador e dispara pares de mísseis.
 ## Dá para derrubar (bazuca ou muito tiro).
 
@@ -81,7 +83,16 @@ func take_damage(d: float) -> void:
 		_fall_v = _dir * 55.0
 		FX.smoke_emitter(self, Vector3.ZERO)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	_sound_tick(dt)
 	_missile_tick(dt)
 	if main == null:
@@ -109,10 +120,10 @@ func _physics_process(dt: float) -> void:
 	var alt: float = 55.0 if d > 160.0 else 38.0
 	var vy := clampf((pp.y + alt - global_position.y) * 0.6, -12.0, 12.0)
 	global_position += _dir * 62.0 * dt + Vector3(0, vy * dt, 0)
-	look_at(global_position + _dir, Vector3.UP)
+	look_at(global_position + _dir, Vector3.UP, true)     # Lote 55: o nariz do modelo é +Z (voava de ré)
 	rotation.z = -_turn * 0.9
 	_cool -= dt
-	if _cool <= 0.0 and d < 220.0 and d > 70.0 and to.normalized().dot(_dir) > 0.92:
+	if _cool <= 0.0 and d < 220.0 and get_tree().current_scene.get("ai_ignore") != true and d > 70.0 and to.normalized().dot(_dir) > 0.92:
 		_cool = rng.randf_range(6.0, 9.0)
 		for s in [-1.0, 1.0]:
 			_launch(global_transform * Vector3(2.8 * s, -0.4, 1.0), pp + Vector3(rng.randf_range(-5, 5), 0, rng.randf_range(-5, 5)))
@@ -139,7 +150,7 @@ func _missile_tick(dt: float) -> void:
 		var from := n.global_position
 		var to: Vector3 = from + m.v * dt
 		n.global_position = to
-		n.look_at(to + m.v, Vector3.UP if absf(m.v.normalized().y) < 0.98 else Vector3.RIGHT)
+		n.look_at(to + m.v, Vector3.UP if absf(m.v.normalized().y) < 0.98 else Vector3.RIGHT, true)
 		var q := PhysicsRayQueryParameters3D.create(from, to)
 		q.exclude = [get_rid()]
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)

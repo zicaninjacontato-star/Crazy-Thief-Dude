@@ -2,6 +2,7 @@ extends Node3D
 ## Fatia de teste: monta ambiente (céu, sol, sombras, tonemap), cidade, jogador, carros, pedestres e polícia.
 
 const City := preload("res://scripts/city.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 const Player := preload("res://scripts/player.gd")
 const Car := preload("res://scripts/car.gd")
 const Ped := preload("res://scripts/ped.gd")
@@ -48,7 +49,15 @@ var traffic: Array = []
 var police_car = null
 var my_car = null
 var seated: Node3D
-var wanted := 0
+var wanted := 0:
+	set(v):
+		# Lote 46: "Ignorado pela IA" vale para todos: nenhuma estrela nova (as que já existem ficam)
+		if ai_ignore and v > wanted:
+			return
+		var w0 := wanted
+		wanted = v
+		if pvoice:
+			pvoice.wanted_changed(w0, v)
 var wanted_timer := 0.0
 var bust_timer := 0.0
 var cam_yaw := PI
@@ -67,7 +76,15 @@ var msg_t := 0.0
 var build_id := "dev"
 var audio: Node
 var money := 600
-var hp := 100.0
+## vida infinita: com o código ligado a vida nunca cai (antes caía e voltava no quadro seguinte;
+## numa explosão o dano chegava a 0 antes de voltar e o personagem morria). Só kill_now mata.
+var hp := 100.0:
+	set(v):
+		if god and v < hp and not (combat != null and combat.force_dead):
+			return
+		if pvoice and v < hp:
+			pvoice.damage(hp - v)
+		hp = v
 var gore := true
 var _step_ph := 0.0
 var _lastv := Vector3.ZERO
@@ -89,6 +106,7 @@ var weather: Node3D
 var dogs: Node3D
 var music: Node
 var voices: Node
+var pvoice: Node      # Lote 47: falas gravadas do protagonista (pvoice.gd)
 var police: Node
 var world2: Node3D
 var missions: Node
@@ -220,6 +238,8 @@ func _ready() -> void:
 		await _lstep(0.76, "Trânsito, barcos e aeronaves")
 	_spawn_extras()
 	_lprof("extras (veiculos especiais, aeroporto, ilhotas, base)")
+	_split_shadows([city, world2, islets, airport])
+	_lprof("sombra em pedaços")
 	if async_load:
 		await _lstep(0.86, "Pessoas e carros")
 	_spawn_population()
@@ -242,6 +262,9 @@ func _ready() -> void:
 	voices = preload("res://scripts/voices.gd").new()
 	add_child(voices)
 	voices.setup(self)
+	pvoice = preload("res://scripts/pvoice.gd").new()
+	add_child(pvoice)
+	pvoice.setup(self)
 	music = preload("res://scripts/music.gd").new()
 	add_child(music)
 	music.setup(self)
@@ -259,6 +282,8 @@ func _ready() -> void:
 	ui.main = self
 	add_child(ui)
 	ui.apply_now()
+	cheats = preload("res://scripts/cheats.gd").new(self)
+	cheats.load_from(ui.settings)
 	while not audio.collect():
 		await get_tree().process_frame
 	if FX._splats.is_empty():
@@ -297,6 +322,14 @@ var collect = null     # coleções (Lote 28b)
 var jobs = null        # serviços de policial e socorrista (Lote 35)
 var minis = null       # minijogos: boliche, pênalti, fliperama, pesca, jet ski (Lote 35)
 var places = null      # posto, academia, quadra e trem (Lote 29b)
+var mall = null        # Shopping: escada rolante, elevador, joalheria (Lote 46)
+const MALL_ACTS := ["jewel_rob", "jewel_grab", "jewel_look"]
+var flyover = null
+var events = null      # Lote 45: eventos aleatórios (events.gd)
+var cheats = null      # Lote 55: códigos digitados (desbloqueados ficam salvos nas configurações)
+var director = null    # Lote 45: Modo Diretor e menu de spawn (códigos)
+var autobench = null   # Lote 51: teste automático com relatório (códigos)
+var ai_ignore := false  # Lote 45: inimigos/animais não atacam o jogador (brigam entre si)     # Lote 45: aviões/helicópteros passando no céu
 var vila = null        # Vila do Farol: luz do farol e fantasma das 03:33 (Lote 34)
 var fire = null        # molotov, gente e carros pegando fogo (Lote 32)
 const PLACE_ACTS := ["gym", "gym_hit", "mg_tap", "mg_bowl", "mg_pen", "mg_arc_meteor", "mg_arc_race", "mg_fish", "mg_boat", "bb_start", "bb_shoot", "elev_up", "elev_down", "elev_call", "rail_on", "rail_off"]
@@ -359,6 +392,7 @@ func _visits_tick(dt: float) -> void:
 		vs.t += dt
 		match vs.state:
 			"coming":
+				missions.replan(car, vs, vs.target)
 				var path: PackedVector3Array = vs.path
 				if vs.i < path.size():
 					missions.drive_to(car, path[vs.i], path[mini(vs.i + 1, path.size() - 1)], 15.0)
@@ -376,6 +410,8 @@ func _visits_tick(dt: float) -> void:
 				else:
 					_visit_medic(vs, dt)
 			"leaving":
+				if vs.path.size() > 0:
+					missions.replan(car, vs, vs.path[vs.path.size() - 1])
 				var lp: PackedVector3Array = vs.path
 				if vs.i < lp.size():
 					missions.drive_to(car, lp[vs.i], lp[mini(vs.i + 1, lp.size() - 1)], 13.0)
@@ -649,7 +685,6 @@ func _horror_tick(dt: float) -> void:
 		if t > 5.2 and t - dt <= 5.2:
 			# o ataque: puxa o jogador para baixo
 			_demon.global_position = player.global_position + Vector3(0, 0.2, 0) + (_demon.global_position - player.global_position).normalized() * 0.6
-			audio.play("scream", player.global_position, 6.0)
 			FX.blood_burst(self, player.global_position + Vector3(0, 1.2, 0), Vector3.UP, 40)
 			combat.kill_now()
 	if t > 6.5:
@@ -666,15 +701,110 @@ func _horror_tick(dt: float) -> void:
 
 var _lt := 0
 ## tempo gasto desde a última marca (só nos testes com LOADPROF=1)
+## Lote 52: com _lp_rec (Array) as etapas também são guardadas (teste automático no celular)
+var _lp_rec = null
+var _lp_stage := ""
 func _lprof(what: String) -> void:
-	if OS.get_environment("LOADPROF") == "":
+	var env := OS.get_environment("LOADPROF") != ""
+	if not env and _lp_rec == null:
 		return
 	var now := Time.get_ticks_msec()
 	if _lt > 0:
-		print("LDP ", what, " ", now - _lt, " ms")
+		if env:
+			print("LDP ", what, " ", now - _lt, " ms")
+		if _lp_rec != null:
+			_lp_rec.append("%s %d ms" % [what.strip_edges(), now - _lt])
+	_lp_stage = what.strip_edges()
 	_lt = now
 
 ## passo do carregamento: atualiza a barra e deixa a tela desenhar (2 quadros)
+## Lote 53: malhas fixas GRANDES (ilhotas, via expressa, túnel, faixas da praia, morros...) entravam
+## inteiras na sombra do sol em todo quadro (a caixa delas sempre encosta na área da sombra). Aqui elas
+## param de projetar sombra e ganham uma cópia SÓ DE SOMBRA cortada em pedaços de 64 m (mesmos
+## triângulos, material liso com o mesmo modo de face): a imagem fica igual e a GPU só desenha na sombra
+## os pedaços perto do jogador.
+const SH_BIG := 110.0
+func _split_shadows(roots: Array) -> void:
+	if not City.SH_SPLIT:
+		return
+	var mats := {}
+	var made := 0
+	var t0 := Time.get_ticks_usec()
+	for r in roots:
+		if r == null or not is_instance_valid(r):
+			continue
+		for n in r.find_children("*", "MeshInstance3D", true, false):
+			var mi: MeshInstance3D = n
+			if mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON or not (mi.mesh is ArrayMesh) or not mi.is_visible_in_tree():
+				continue
+			var ab: AABB = mi.global_transform * mi.get_aabb()
+			if maxf(ab.size.x, ab.size.z) < SH_BIG:
+				continue
+			var anc: Node = mi.get_parent()
+			var moving := false
+			while anc != null and anc != r:
+				if anc.get("model_root") != null or anc.has_method("set_far") or anc is RigidBody3D or anc is AnimatableBody3D or anc is CharacterBody3D:
+					moving = true
+					break
+				anc = anc.get_parent()
+			if moving:
+				continue
+			var am: ArrayMesh = mi.mesh
+			var ok := true
+			var culls := []
+			for si in am.get_surface_count():
+				var m: Material = mi.get_active_material(si)
+				if not City._sh_ok_s(m) or am.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+					ok = false
+					break
+				culls.append(int((m as BaseMaterial3D).cull_mode))
+			if not ok:
+				continue
+			var xf := mi.global_transform
+			var cells := {}
+			for si in am.get_surface_count():
+				var a: Array = MCPU.surf(am, si)
+				if a.is_empty():
+					continue
+				var vs: PackedVector3Array = xf * (a[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+				var ix = a[Mesh.ARRAY_INDEX]
+				var idx: PackedInt32Array = ix if ix != null and (ix as PackedInt32Array).size() > 0 else PackedInt32Array(range(vs.size()))
+				for t in range(0, idx.size() - 2, 3):
+					var p0 := vs[idx[t]]
+					var p1 := vs[idx[t + 1]]
+					var p2 := vs[idx[t + 2]]
+					var cx := (p0.x + p1.x + p2.x) / 3.0
+					var cz := (p0.z + p1.z + p2.z) / 3.0
+					var key := Vector3i(floori(cx / City.SH_CELL), floori(cz / City.SH_CELL), culls[si])
+					if not cells.has(key):
+						cells[key] = []
+					var pv: Array = cells[key]      # Array normal (referência): PackedArray copiaria a cada append
+					pv.append(p0)
+					pv.append(p1)
+					pv.append(p2)
+			if cells.is_empty():
+				continue
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for key in cells:
+				var arr := []
+				arr.resize(Mesh.ARRAY_MAX)
+				arr[Mesh.ARRAY_VERTEX] = PackedVector3Array(cells[key])
+				var sm := ArrayMesh.new()
+				sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+				if not mats.has(key.z):
+					var mm := StandardMaterial3D.new()
+					mm.cull_mode = key.z
+					mats[key.z] = mm
+				var smi := MeshInstance3D.new()
+				smi.name = "shadow"
+				smi.mesh = sm
+				smi.material_override = mats[key.z]
+				smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				r.add_child(smi)
+				made += 1
+	if shot != "":
+		print("SHSPLIT pedacos=", made, " ms=", (Time.get_ticks_usec() - t0) / 1000)
+
 func _lstep(p: float, what: String) -> void:
 	if title:
 		title.progress(p, what)
@@ -694,6 +824,8 @@ func new_game() -> void:
 	combat.wmods = {}
 	combat.vsel = {}
 	combat.vown = {}
+	combat.banana = 0
+	banana_reset()
 	combat.weapon = "fist"
 	tod = 10.0
 	play_s = 0.0
@@ -705,10 +837,13 @@ func new_game() -> void:
 		c.queue_free()
 	owned_cars = []
 	my_car_mods = {}
+	hud.map_pois.clear()
+	hud.map_waypoint = Vector3.INF
 	if my_car and is_instance_valid(my_car):
 		TUNING.apply(my_car, {})
 	if estate:
 		estate.reset()
+	_place_my_car()
 	if collect:
 		collect.reset()
 	if places:
@@ -740,6 +875,8 @@ func load_game() -> void:
 	combat.wmods = d.get("wmods", {}).duplicate(true)
 	combat.vsel = d.get("vsel", {}).duplicate(true)
 	combat.vown = d.get("vown", {}).duplicate(true)
+	combat.banana = int(d.get("banana", 0))
+	banana_reset()
 	var w: String = d.get("weapon", "fist")
 	combat.weapon = w if ow.has(w) else "fist"
 	tod = float(d.get("time", 10.0))
@@ -758,6 +895,9 @@ func load_game() -> void:
 		c.queue_free()
 	uber_pts = int(d.get("uber_pts", 0))
 	has_chute = bool(d.get("chute", false))
+	hud.map_pois.clear()
+	for q in d.get("pois", []):
+		hud.map_pois.append(Vector3(float(q[0]), 0, float(q[1])))
 	var mm = d.get("my_mods", {})
 	my_car_mods = mm if mm is Dictionary else {}
 	if my_car and is_instance_valid(my_car):
@@ -765,6 +905,7 @@ func load_game() -> void:
 	if estate:
 		estate.from_dict(d.get("estate", {}))
 		combat.reset_player_state(spawn_point())
+	_place_my_car()
 	if collect:
 		collect.from_dict(d.get("coll", {}))
 	if places:
@@ -773,6 +914,42 @@ func load_game() -> void:
 	for i in owned_cars.size():
 		var oc: Dictionary = owned_cars[i]
 		_place_owned(oc.get("kind", "sedan"), Color.html(oc.get("color", "#2244aa")), i)
+
+## Lote 45: carro inicial — carro velho na porta da casinha da vila (novo jogo) ou o esportivo
+## na garagem da casa segura (saves de antes do Lote 45)
+func _my_car_spec() -> Array:
+	var st: String = estate.start if estate else "vila"
+	var id := "safe" if st == "safe" else "vila"
+	if city.estates.has(id):
+		return [st, city.estates[id].garage[0]]
+	return ["safe", [city.safehouse.garage[0], city.safehouse.garage[1]]]
+
+func _make_old_car(c) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 4545
+	c.repaint(VILLAGE.old_color(r))
+	VILLAGE.make_old(c, r)
+	c.set_meta("paint0", c.paint_c.to_html())
+
+func _place_my_car() -> void:
+	var spec := _my_car_spec()
+	var old_car: bool = spec[0] != "safe"
+	var want := "hatch" if old_car else "sport"
+	var slot: Array = spec[1]
+	if my_car == null or not is_instance_valid(my_car) or my_car.dead or my_car.kind != want:
+		if my_car != null and is_instance_valid(my_car) and my_car != player.vehicle:
+			cars.erase(my_car)
+			my_car.queue_free()
+		my_car = _spawn_car(slot[0], slot[1], Color(0.06, 0.2, 0.55), false, want)
+		my_car.unlocked = true
+		if old_car:
+			_make_old_car(my_car)
+	elif my_car != player.vehicle:
+		my_car.global_transform = Transform3D(Basis(Vector3.UP, slot[1]), slot[0])
+		my_car.linear_velocity = Vector3.ZERO
+		my_car.angular_velocity = Vector3.ZERO
+	if not my_car_mods.is_empty():
+		TUNING.apply(my_car, my_car_mods)
 
 func _owned_nodes() -> Array:
 	return cars.filter(func(c): return is_instance_valid(c) and c.has_meta("owned"))
@@ -805,7 +982,196 @@ func _place_owned(kind: String, col: Color, i: int) -> void:
 		TUNING.apply(c, md)
 
 ## configurações do menu (sangue, gore, qualidade, contador)
+## Contador de FPS verdadeiro. Tempo real (não cai junto com a câmera lenta) e, além dos FPS que
+## aparecem na tela, quanto o aparelho gasta por quadro: CPU (scripts + física + montar o desenho)
+## e GPU (desenhar). Com vsync de 60 Hz o celular só mostra 60/30/20/15 FPS — "20 cravado" quer dizer
+## que o quadro leva entre 33 e 50 ms; "pode ~N" é quantos FPS daria sem essa trava.
+## Lote 49: top 3 de CPU no contador. Cada script pesado mede o próprio _process/_physics_process
+## (static prof_on/prof_us no script, só com o contador ligado); o main mede a si mesmo (main_phys,
+## main_proc), a polícia e as gangues (que ele chama) e o renascer (reset). "render" = montar o desenho
+## na CPU. Média por quadro na janela de 0,5 s; quadro >90 ms guarda os 3 maiores daquele quadro (PICO)
+## por 5 s.
+const PROF_SCRIPTS := {"carros": preload("res://scripts/car.gd"), "transito": preload("res://scripts/traffic.gd"),
+	"policiais": preload("res://scripts/cop.gd"), "pedestres": preload("res://scripts/ped.gd"),
+	"bonecos": preload("res://scripts/humanoid.gd"), "aero/barco": preload("res://scripts/arcade.gd"),
+	"caes": preload("res://scripts/dogs.gd"), "jogador": preload("res://scripts/player.gd"),
+	"ragdoll": preload("res://scripts/ragmuscle.gd"), "hud": preload("res://scripts/hud.gd"),
+	"combate": preload("res://scripts/combat.gd"), "clima": preload("res://scripts/weather.gd"),
+	"audio": preload("res://scripts/audio.gd"), "luzes": preload("res://scripts/daynight.gd"),
+	"mar": preload("res://scripts/sea.gd"), "vozes": preload("res://scripts/voices.gd"),
+	"musica": preload("res://scripts/music.gd"), "tanque": preload("res://scripts/tank.gd"),
+	"caca": preload("res://scripts/jet.gd"), "shopping": preload("res://scripts/mall.gd"),
+	"praia": preload("res://scripts/world2.gd"), "ilhotas": preload("res://scripts/islets.gd")}
+var _pk := {}            # tempos medidos pelo próprio main neste quadro (us)
+var _pk_on := false
+var _pk_win := {}        # soma da janela (us)
+var _pk_top := ""
+var _pk_spike := ""
+var _pk_spike_until := 0
+var _pk_in := false
+func _pk_add(k: String, us: int) -> void:
+	if _pk_on:
+		_pk[k] = _pk.get(k, 0) + us
+func _pk_set_on(on: bool) -> void:
+	if on == _pk_on:
+		return
+	_pk_on = on
+	for k in PROF_SCRIPTS:
+		PROF_SCRIPTS[k].prof_on = on
+		PROF_SCRIPTS[k].prof_us = 0
+	_pk.clear()
+	_pk_win.clear()
+## junta os tempos do quadro que acabou (d = duração dele em us)
+func _pk_fold(d: int, render_us: int) -> Dictionary:
+	var fr := _pk.duplicate()
+	_pk.clear()
+	for k in PROF_SCRIPTS:
+		var sc = PROF_SCRIPTS[k]
+		if sc.prof_us > 0:
+			fr[k] = fr.get(k, 0) + sc.prof_us
+			sc.prof_us = 0
+	fr["render"] = render_us
+	# Lote 52: partes dos carros (aparecem junto com "carros": dizem o que dentro dele pesou)
+	var CS = PROF_SCRIPTS["carros"]
+	if CS.prof_midb > 0: fr["carros>lodmedio_montar"] = CS.prof_midb
+	if CS.prof_mid - CS.prof_midb > 0: fr["carros>lodmedio_conferir"] = CS.prof_mid - CS.prof_midb
+	if CS.prof_def > 0: fr["carros>amassar"] = CS.prof_def
+	CS.prof_mid = 0
+	CS.prof_midb = 0
+	CS.prof_def = 0
+	for k in fr:
+		_pk_win[k] = _pk_win.get(k, 0) + fr[k]
+	if d > 90000:
+		_pk_spike = "PICO %d ms: %s" % [d / 1000, _pk_fmt(fr, 1.0)]
+		_pk_spike_until = Time.get_ticks_msec() + 5000
+	return fr
+static func _pk_fmt(t: Dictionary, n: float) -> String:
+	var ks: Array = t.keys()
+	ks.sort_custom(func(a, b): return t[a] > t[b])
+	var out: Array = []
+	for i in mini(3, ks.size()):
+		out.append("%s %.1f" % [ks[i], t[ks[i]] / 1000.0 / n])
+	return " · ".join(out)
+var fps_text := ""
+var _fps_last_us := 0
+var _fps_us := 0
+var _fps_frames := 0
+var _fps_worst := 0
+var _fps_cpu := 0.0
+var _fps_gpu := 0.0
+var _fps_meas := false
+func _fps_tick() -> void:
+	var vp := get_viewport().get_viewport_rid()
+	if not _fps_meas:
+		_fps_meas = true
+		RenderingServer.viewport_set_measure_render_time(vp, true)
+	var now := Time.get_ticks_usec()
+	if _fps_last_us == 0:
+		_fps_last_us = now
+		return
+	var d := now - _fps_last_us
+	_fps_last_us = now
+	_fps_us += d
+	_fps_frames += 1
+	_fps_worst = maxi(_fps_worst, d)
+	var cpu: float = (Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
+	var rcpu: float = RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+	cpu += rcpu
+	var gms := RenderingServer.viewport_get_measured_render_time_gpu(vp)
+	if _pk_on:
+		var frd := _pk_fold(d, int(rcpu * 1000.0))
+		# Lote 52: no celular TIME_PROCESS+TIME_PHYSICS dava 40–186 ms com quadros de 20–48 ms (não
+		# serve); com o perfil ligado a CPU passa a ser a soma medida dos scripts + montar o desenho
+		var scu := 0
+		for k in frd:
+			if k != "render" and not (k as String).contains(">"):
+				scu += frd[k]
+		cpu = scu / 1000.0 + rcpu
+		if autobench and autobench.rec:
+			autobench.frame(d, cpu, rcpu, gms, frd)
+	_fps_cpu += cpu
+	_fps_gpu += gms
+	if _fps_us >= 500000:
+		var n := float(_fps_frames)
+		fps_show = n / (_fps_us / 1000000.0)
+		var fm := _fps_us / 1000.0 / n
+		var c := _fps_cpu / n
+		var g := _fps_gpu / n
+		var need := maxf(c, g)
+		var pode := 1000.0 / maxf(need, 1.0)
+		var vs := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
+		_pk_set_on(autobench != null and autobench.running)
+		_pk_top = ""
+		if _pk_on and not _pk_win.is_empty():
+			_pk_top = " (" + _pk_fmt(_pk_win, n) + ")"
+		_pk_win.clear()
+		_dynres(g, c)
+		fps_text = "%d FPS · %.0f ms (pior %.0f) · CPU %.1f%s · GPU %.1f · pode ~%d%s%s · b%s" % [
+			roundi(fps_show), fm, _fps_worst / 1000.0, c, _pk_top, g, mini(roundi(pode), 999), " · vsync" if vs else "",
+			(" · res %d%%" % roundi(_res_cur * 100.0)) if _res_cur < _res_base - 0.01 else "", build_id]
+		if _pk_on and _pk_spike != "" and Time.get_ticks_msec() < _pk_spike_until:
+			fps_text += "\n" + _pk_spike
+		_fps_us = 0
+		_fps_frames = 0
+		_fps_worst = 0
+		_fps_cpu = 0.0
+		_fps_gpu = 0.0
+
+## Lote 50: resolução dinâmica (só no celular): a GPU passou de ~24 ms por quadro (abaixo de 40 FPS por
+## causa da GPU) = desce a escala 3D aos poucos até 60% da escolhida; folga (<14 ms) = sobe de volta.
+## Nada some da tela: só a nitidez muda enquanto a GPU estiver apertada.
+var _res_base := 1.0
+var _res_cur := 1.0
+var _res_ok := 0
+var _res_dyn := OS.has_feature("mobile") or OS.get_environment("DYNRES") == "1"
+var _res_wait := 0
+var _res_gpu_at := 0.0
+var _res_block := 0
+func _dynres(gpu: float, cpu: float) -> void:
+	if not _res_dyn or gpu <= 0.0:
+		return
+	var vp := get_viewport()
+	var lo := maxf(0.42, _res_base * 0.6)
+	# Lote 52: depois de baixar, confere 1 s depois se a GPU ficou mais rápida. No celular do usuário a
+	# GPU continuava em 33–43 ms com 42% (o peso é geometria/sombra, não pixel): a imagem piorava à toa.
+	# Sem ganho de pelo menos 7% = volta o degrau e não tenta de novo por 30 s.
+	if _res_wait > 0:
+		_res_wait -= 1
+		if _res_wait == 0 and gpu > _res_gpu_at * 0.93:
+			_res_cur = minf(_res_base, _res_cur + 0.06)
+			vp.scaling_3d_scale = _res_cur
+			_res_block = Time.get_ticks_msec() + 30000
+		return
+	if gpu > 24.0 and gpu > cpu * 0.7 and _res_cur > lo + 0.001 and Time.get_ticks_msec() > _res_block:
+		_res_gpu_at = gpu
+		_res_wait = 2
+		_res_cur = maxf(lo, _res_cur - 0.06)
+		_res_ok = 0
+		vp.scaling_3d_scale = _res_cur
+	elif gpu < 14.0 and _res_cur < _res_base - 0.001:
+		_res_ok += 1
+		if _res_ok >= 4:
+			_res_ok = 0
+			_res_cur = minf(_res_base, _res_cur + 0.04)
+			vp.scaling_3d_scale = _res_cur
+	else:
+		_res_ok = 0
+
+## vsync desligado: no Android alguns aparelhos não aceitam "imediato" e o Godot volta para FIFO
+## (trava em 60/30/20/15); aí tenta MAILBOX, que não segura o quadro esperando a tela
+func _set_vsync(on: bool) -> void:
+	if on:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_MAILBOX)
+
 func apply_settings(s: Dictionary) -> void:
+	# vsync: ligado = trava em 60/30/20/15; desligado = FPS livre (até 60)
+	var vsync_on: bool = s.get("vsync", false)
+	_set_vsync(vsync_on)
+	Engine.max_fps = 0 if vsync_on else 60
 	cam_mode = clampi(int(s.get("cam", 1)), 0, 2)
 	if hud:
 		# Lote 39: layout novo para todo mundo (o "hud_layout" antigo era relativo às posições velhas)
@@ -822,7 +1188,9 @@ func apply_settings(s: Dictionary) -> void:
 	var mobile := OS.has_feature("mobile")
 	# BAIXO = leve de verdade (texturas e luz continuam as mesmas): resolução menor, sem sombra/glow/FXAA,
 	# visão até 320 m, LOD mais perto e menos gente/carros na rua
-	get_viewport().scaling_3d_scale = ([0.5, 0.7, 0.9] if mobile else [0.7, 0.9, 1.0])[q]
+	_res_base = ([0.5, 0.7, 0.9] if mobile else [0.7, 0.9, 1.0])[q]
+	_res_cur = _res_base
+	get_viewport().scaling_3d_scale = _res_base
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q > 0 else Viewport.SCREEN_SPACE_AA_DISABLED
 	M.lod_k = [0.65, 0.85, 1.0][q]
 	# população (pedestres e trânsito; polícia e gangues não mudam): 0 muito baixo … 3 alto
@@ -838,7 +1206,8 @@ func apply_settings(s: Dictionary) -> void:
 		world_env.fog_density = base_fog
 		world_env.fog_sky_affect = [0.75, 0.45, 0.1][render_dist]
 	if sun:
-		sun.shadow_enabled = q > 0
+		sun.shadow_enabled = q > 0 and not _uw_fog
+		_uw_shadow = q > 0
 		sun.directional_shadow_max_distance = [0.0, 45.0, 75.0][q]
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	if world_env:
@@ -852,6 +1221,8 @@ func apply_settings(s: Dictionary) -> void:
 	if music:
 		music.enabled = bool(s.get("music", true))
 		music.radio_vol = float(s.get("radio_vol", 80)) / 100.0
+	if pvoice:
+		pvoice.set_volume(float(s.get("voice_vol", 100)) / 100.0)
 
 func _on_ped_died(p) -> void:
 	_drop_cash_later(p)
@@ -956,6 +1327,9 @@ func _spawn_extras() -> void:
 	places = preload("res://scripts/places.gd").new()
 	add_child(places)
 	places.setup(self)
+	mall = preload("res://scripts/mall.gd").new()
+	add_child(mall)
+	mall.setup(self)
 	minis = preload("res://scripts/minigames.gd").new()
 	add_child(minis)
 	minis.setup(self)
@@ -965,6 +1339,18 @@ func _spawn_extras() -> void:
 	vila = preload("res://scripts/vila.gd").new()
 	add_child(vila)
 	vila.setup(self)
+	events = preload("res://scripts/events.gd").new()
+	add_child(events)
+	events.setup(self)
+	director = preload("res://scripts/director.gd").new()
+	add_child(director)
+	autobench = preload("res://scripts/autobench.gd").new()
+	autobench.main = self
+	add_child(autobench)
+	director.setup(self)
+	flyover = preload("res://scripts/flyover.gd").new()
+	add_child(flyover)
+	flyover.setup(self)
 	fire = preload("res://scripts/fire.gd").new()
 	add_child(fire)
 	fire.setup(self)
@@ -982,13 +1368,14 @@ func _on_crash(c, dv: float) -> void:
 		FX.debris(self, pv + Vector3(0, 0.9, 0), c.paint_c, c.linear_velocity * 0.4 + Vector3(randf_range(-3, 3), 4, randf_range(-3, 3)))
 	if c.kind == "moto" and dv > 6.0 and traffic_sys.is_agent(c):
 		traffic_sys.eject_rider(c, false)
-	elif dv > 6.0 and player.vehicle and c != player.vehicle and traffic_sys.is_agent(c) and not c.has_meta("crash_react") and c.global_position.distance_to(player.vehicle.global_position) < 10.0:
+	elif dv > 6.0 and player.vehicle and c != player.vehicle and c.get("police") != true and traffic_sys.is_agent(c) and not c.has_meta("crash_react") and c.global_position.distance_to(player.vehicle.global_position) < 10.0:
 		_crash_reaction(c, dv)
 	# batida de frente muito forte: quem está dentro atravessa o para-brisa
 	var thru: bool = dv > 21.0 and c is VehicleBody3D and c.kind in CarModel.KINDS.keys() + ["police", "taxi"] and c.get("_dv_local") != null and c._dv_local.z < -absf(c._dv_local.x)
 	if thru and c != player.vehicle and traffic_sys.is_agent(c):
 		_windshield_npc(c)
 	if c == player.vehicle:
+		pvoice.car_crash(dv)
 		hp -= maxf(0.0, dv - 8.0) * (2.4 if c.kind == "moto" else 0.9)
 		hud.flash = 0.2
 		if thru and not god:
@@ -1084,13 +1471,16 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 			if d < radius:
 				var dir: Vector3 = (q.global_position - pos + Vector3(0, 0.5, 0)).normalized()
 				q.hit(null, dir * (16.0 - d), gore)
+				_blast_gore(q, d, radius)
 				combat.drop_cash(q.global_position)
 			elif d < radius * 2.5:
 				q.scare()
 	for c in police.cops + missions.hostiles():
 		if is_instance_valid(c) and not c.down and c.global_position.distance_to(pos) < radius:
 			var dir2: Vector3 = (c.global_position - pos + Vector3(0, 0.5, 0)).normalized()
-			c.hit(null, dir2 * (16.0 - c.global_position.distance_to(pos)), gore)
+			var d2: float = c.global_position.distance_to(pos)
+			c.hit(null, dir2 * (16.0 - d2), gore)
+			_blast_gore(c, d2, radius)
 			missions.on_kill(c)
 	for c in cars.duplicate():
 		if not is_instance_valid(c) or c.get("dead"):
@@ -1179,6 +1569,7 @@ func _on_vehicle_destroyed(c) -> void:
 const SHOP_NAMES := {"guns": "AMMU★NATION", "cars": "CONCESSIONÁRIA", "clothes": "LOJA DE ROUPAS"}
 var act_target = null      # corpo ou carro da ação atual
 func _shop_action() -> void:
+	_scan_actions()          # (Lote 48) o botão é calculado 10×/s: confere o estado de agora antes de agir
 	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
 		estate.do_action(shop_action, act_target)
 		return
@@ -1187,6 +1578,9 @@ func _shop_action() -> void:
 		return
 	if places and shop_action in PLACE_ACTS:
 		places.do_action(shop_action)
+		return
+	if mall and shop_action in MALL_ACTS:
+		mall.do_action(shop_action)
 		return
 	if jobs and shop_action.begins_with("job_"):
 		jobs.do_action(shop_action)
@@ -1201,7 +1595,7 @@ func _shop_action() -> void:
 		"exit":
 			ui.cinematic(SHOP_NAMES.get(interior, ""), "saindo...", leave_interior)
 		"buy":
-			ui.show_shop(shop_near.trim_prefix("v_") if interior == "" else interior)
+			ui.show_shop(stype(shop_near) if interior == "" else interior)
 		"eat":
 			if money >= 12:
 				money -= 12
@@ -1331,6 +1725,10 @@ func _water_tick(dt: float) -> void:
 			# boia alguns segundos e vai afundando devagar (quem fica dentro se afoga)
 			c.set_meta("sinking", true)
 			c.set_meta("sink_t", 0.0)
+			# Lote 54: caiu rápido (mergulhou fundo): continua afundando devagar de onde está, sem
+			# voltar à tona (antes subia de repente e depois afundava de novo)
+			if c.linear_velocity.length() > 7.0 or c.global_position.y < world2.WATER_Y - 1.4:
+				c.set_meta("sink_deep", true)
 			FX.extinguish(c)
 			FX.splash(self, c.global_position + Vector3(0, 0.8, 0), 1.6)
 			audio.play("splash", c.global_position, 4.0)
@@ -1343,15 +1741,17 @@ func _water_tick(dt: float) -> void:
 		elif c.has_meta("sink_t"):
 			var st: float = c.get_meta("sink_t") + dt
 			c.set_meta("sink_t", st)
-			if st < 5.0:
-				# flutuando, balançando
+			if st < 5.0 and not c.has_meta("sink_deep"):
+				# flutuando, balançando (sobe no máximo devagar)
 				var fy: float = world2.WATER_Y - 0.55 - st * 0.08
-				c.linear_velocity.y = (fy - c.global_position.y) * 2.0
+				c.linear_velocity.y = clampf((fy - c.global_position.y) * 2.0, -3.0, 0.45)
 				c.apply_torque(Vector3(sin(st * 2.0), 0, cos(st * 1.7)) * c.mass * 0.6)
 				if int(st * 4.0) != int((st - dt) * 4.0):
 					FX.splash(self, c.global_position + Vector3(0, 0.6, 0), 0.4)
 			else:
 				c.gravity_scale = 0.12
+				# afundando: nunca sobe e desce devagar (a água freia)
+				c.linear_velocity.y = clampf(c.linear_velocity.y, -2.2, 0.0)
 	# mergulho, fôlego e afogamento
 	player.diving = player.swimming and (hud.jump_held or Input.is_action_pressed("jump"))
 	player.rising = player.swimming and (hud.rise_held or Input.is_key_pressed(KEY_Q))
@@ -1385,21 +1785,35 @@ func _water_tick(dt: float) -> void:
 	if uw != _uw_fog:
 		_uw_fog = uw
 		_muffle(uw)
-		world_env.fog_density = 0.09 if uw else base_fog
+		world_env.fog_density = 0.055 if uw else base_fog
 		world_env.fog_light_color = Color(0.05, 0.25, 0.32) if uw else world_env.fog_light_color
+		# (Lote 55) debaixo d'água a névoa cobre também o céu (antes sobrava uma faixa clara no
+		# horizonte entre a superfície e o fundo: a "camada do meio")
+		world_env.fog_sky_affect = 1.0 if uw else [0.75, 0.45, 0.1][render_dist]
+		world_env.fog_aerial_perspective = 0.0 if uw else (0.4 if int(ui.settings.get("quality", 1)) > 0 else 0.0)
+		world_env.background_mode = Environment.BG_COLOR if uw else Environment.BG_SKY
+		# (Lote 56c) sem sombra do sol debaixo d'água: no fundo inclinado ela virava listras
+		# ("acne" da sombra); volta como estava ao sair
+		if uw:
+			_uw_shadow = sun.shadow_enabled
+			sun.shadow_enabled = false
+		else:
+			sun.shadow_enabled = _uw_shadow
 		if not uw:
 			daynight.apply(0.0, true)
 	if uw:
 		# quanto mais fundo, mais escuro (superfície azul-esverdeada clara → fundo quase preto)
 		var dep := clampf((world2.WATER_Y - cam.global_position.y) / 13.0, 0.0, 1.0)
-		world_env.fog_light_color = Color(0.1, 0.36, 0.42).lerp(Color(0.01, 0.05, 0.08), dep)
-		world_env.fog_density = lerpf(0.045, 0.12, dep)
+		world_env.fog_light_color = Color(0.05, 0.22, 0.28).lerp(Color(0.005, 0.03, 0.05), dep)
+		world_env.fog_density = lerpf(0.055, 0.09, dep)      # (Lote 56c) mar mais escuro: vê ~25–40 m
+		world_env.background_color = world_env.fog_light_color * 0.24
 	_shark_tick(dt)
 
 var _shk_spl := 0.0
 ## tubarão no fim do mar: ataca o barco até destruir (ou pula nele e come o jogador); quem está nadando é mordido
 ## tubarões (Lote 24): mais lentos e cada mordida tira ~35 de vida (3 mordidas matam); podem vir
 ## vários (mar muito fundo: motor morre, o barco afunda e chega um cardume de tubarões)
+var _uw_shadow := true
 var sharks: Array = []         # {n, hp, cd, t, jump, from}
 var deep_t := 0.0
 func _shark_tick(dt: float) -> void:
@@ -1428,22 +1842,106 @@ func _shark_tick(dt: float) -> void:
 			_add_shark(pp + Vector3(cos(a), 0, sin(a)) * 40.0)
 	else:
 		deep_t = 0.0
+	if not blood_spots.is_empty():
+		_blood_water_tick(dt, pp)
 	for sh in sharks.duplicate():
 		if not is_instance_valid(sh.n):
 			sharks.erase(sh)
 			continue
 		_one_shark(sh, dt, pp, boat)
 
+## (Lote 55) sangue no mar: quem leva tiro/morre/é mordido na água deixa uma nuvem vermelha que
+## boia, se espalha devagar, deriva e some em ~50 s; enquanto existe atrai tubarões para perto
+var blood_spots: Array = []     # {n, mat, t, pos, k}
+var _bw_mat_src: StandardMaterial3D = null
+func blood_water(pos: Vector3, amount: float) -> void:
+	if world2 == null or not world2.is_water(pos.x, pos.z) or pos.y > world2.WATER_Y + 1.6 or pos.y < world2.SEA_FLOOR - 1.0:
+		return
+	if world2.sea_dist(pos.x, pos.z) < 2.0:
+		return
+	var p2 := Vector3(pos.x, world2.WATER_Y + 0.03, pos.z)
+	for b in blood_spots:
+		if b.pos.distance_to(p2) < 3.5:
+			b.k = minf(b.k + amount / 40.0, 2.2)
+			b.t = minf(b.t, 6.0)
+			return
+	if blood_spots.size() >= 8:
+		var old = blood_spots.pop_front()
+		if is_instance_valid(old.n):
+			old.n.queue_free()
+	if _bw_mat_src == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		g.add_point(0.55, Color(1, 1, 1, 0.75))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(1.0, 0.5)
+		gt.width = 64
+		gt.height = 64
+		_bw_mat_src = StandardMaterial3D.new()
+		_bw_mat_src.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_bw_mat_src.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_bw_mat_src.albedo_texture = gt
+		_bw_mat_src.albedo_color = Color(0.5, 0.02, 0.02, 0.7)
+		_bw_mat_src.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_bw_mat_src.no_depth_test = false
+	var mat: StandardMaterial3D = _bw_mat_src.duplicate()
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1, 1)
+	mi.mesh = pm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.rotation.y = randf() * TAU
+	add_child(mi)
+	mi.add_to_group("tmp")
+	mi.global_position = p2
+	mi.scale = Vector3.ONE * 0.8
+	blood_spots.append({"n": mi, "mat": mat, "t": 0.0, "pos": p2, "k": clampf(amount / 30.0, 0.6, 1.6), "dr": Vector3(randf_range(-0.12, 0.12), 0, randf_range(-0.12, 0.12))})
+
+func _blood_water_tick(dt: float, pp: Vector3) -> void:
+	for b in blood_spots.duplicate():
+		if not is_instance_valid(b.n):
+			blood_spots.erase(b)
+			continue
+		b.t += dt
+		var life := 50.0
+		if b.t > life:
+			b.n.queue_free()
+			blood_spots.erase(b)
+			continue
+		b.pos += b.dr * dt
+		b.n.global_position = b.pos
+		var r: float = (1.0 + minf(b.t / 6.0, 1.0) * 5.0 + b.t * 0.06) * b.k
+		b.n.scale = Vector3(r, 1, r)
+		var a: float = 0.58 * clampf((life - b.t) / 18.0, 0.0, 1.0)
+		b.mat.albedo_color.a = a
+		# atrai tubarão: jogador na água (ou de barco) perto do sangue, mesmo perto da costa
+		if b.t > 2.0 and sharks.size() < 3 and (player.swimming or (player.vehicle and player.vehicle.kind == "boat")) \
+				and pp.distance_to(b.pos) < 90.0 and world2.sea_dist(b.pos.x, b.pos.z) > 25.0 and not combat.dead:
+			if not b.has("sh"):
+				b["sh"] = true
+				var a2 := randf() * TAU
+				_add_shark(b.pos + Vector3(cos(a2), 0, sin(a2)) * 55.0)
+				_msg("O sangue atraiu um tubarão!", true)
+
 func _add_shark(pos: Vector3) -> void:
 	var n := _make_shark()
-	n.global_position = Vector3(pos.x, world2.WATER_Y - 0.55, pos.z)
+	var sy: float = world2.WATER_Y - 0.55
+	if player.swimming and player.underwater:
+		sy = clampf(player.global_position.y + 0.3, world2.floor_y(pos.x) + 0.6, sy)   # já nasce na altura do mergulhador
+	n.global_position = Vector3(pos.x, sy, pos.z)
 	sharks.append({"n": n, "hp": 280.0, "cd": 1.5, "t": randf() * 5.0, "jump": -1.0, "from": Vector3.ZERO, "spl": 0.0})
 	shark = sharks[0].n
 
 func _shark_bite(dmg: float) -> void:
+	if ai_ignore:
+		return
 	var pp: Vector3 = player.global_position
 	FX.blood_burst(self, pp + Vector3(0, 0.9, 0), Vector3.UP, 40)
-	audio.play("scream", pp)
 	hud.flash = 0.35
 	if not god:
 		hp -= dmg
@@ -1507,11 +2005,16 @@ func _one_shark(sh: Dictionary, dt: float, pp: Vector3, boat) -> void:
 			sh.cd = 1.8
 			_shark_bite(35.0)
 	var dir := to.normalized() if d > 0.01 else Vector3.FORWARD
-	n.global_position += dir * (5.6 if hunting else 2.5) * dt
+	# (Lote 55) perto e esperando a próxima mordida: circula em volta (antes parava e ficava boiando)
+	if hunting and d < 4.5 and sh.cd > 0.0:
+		dir = dir.rotated(Vector3.UP, PI * 0.5 * (1.0 if int(sh.t) % 8 < 4 else -1.0))
+	var spd: float = 5.6 if hunting else 2.5
+	n.global_position += dir * spd * dt
 	var want_y: float = world2.WATER_Y - 0.55
-	if hunting and not boat and player.underwater:
-		want_y = clampf(pp.y + 0.3, world2.floor_y(n.global_position.x) + 0.6, world2.WATER_Y - 0.55)
-	n.global_position.y = move_toward(n.global_position.y, want_y, 3.2 * dt) + sin(sh.t * 3.0) * 0.02
+	# segue o mergulhador para baixo (qualquer profundidade abaixo da superfície, até o fundo)
+	if hunting and not boat and (player.underwater or pp.y < world2.WATER_Y - 0.6):
+		want_y = clampf(pp.y + 0.3, minf(world2.floor_y(n.global_position.x) + 0.6, world2.WATER_Y - 0.55), world2.WATER_Y - 0.55)
+	n.global_position.y = move_toward(n.global_position.y, want_y, 4.5 * dt) + sin(sh.t * 3.0) * 0.02
 	n.rotation.x = clampf(-(want_y - n.global_position.y) * 0.4, -0.6, 0.6)
 	n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.z), dt * 2.4)
 
@@ -1730,6 +2233,13 @@ func _steal(best) -> void:
 			best.npc_drv.queue_free()
 		best.npc_drv = null
 	var info: Dictionary = traffic_sys.release(best)
+	# Lote 55: carro parado com alguém sentado que não é do trânsito (evento, batida, missão):
+	# o motorista também é puxado para fora (antes o jogador "roubava um carro vazio")
+	if info.is_empty() and best.has_meta("drv_node") and best.get("police") != true:
+		var dn = best.get_meta("drv_node")
+		if dn != null and is_instance_valid(dn) and dn.is_visible_in_tree() and dn.get("sitting") == true:
+			best.remove_meta("drv_node")
+			info = {"drv": dn, "cols": best.get_meta("drv_cols", [Color(0.2, 0.35, 0.65), Color(0.12, 0.14, 0.2), Color(0.78, 0.56, 0.38), Color(0.08, 0.06, 0.05)]), "dead": dn.get("slumped") == true}
 	vehanim.start_enter(best, info)
 
 ## chamado pela animação quando o jogador chega à porta: ele passa a "estar" no veículo
@@ -1879,7 +2389,7 @@ func enter_as_passenger(car) -> void:
 	seated.sitting = true
 	seated.scale = Vector3.ONE * 0.85
 	var sp := seat_pos(car)
-	seated.position = Vector3(-absf(sp.x), sp.y, sp.z - 0.95)
+	seated.position = Vector3(-absf(sp.x), sp.y, sp.z)   # banco do carona (atrás caía no porta-malas em hatch/esportivo)
 	car.add_child(seated)
 	seated.animate(0, 0)
 
@@ -1904,6 +2414,16 @@ func finish_enter(best) -> Node3D:
 		has_chute = true        # toda aeronave tem um paraquedas a bordo (um por aeronave)
 		best.set_meta("chute_taken", true)
 		_msg("Paraquedas a bordo: pule e toque PARAQUEDAS", true)
+	if best.get("down") == true and best.has_method("stand_up"):
+		best.stand_up()
+	# Lote 46: carona da viatura desce (e parte para cima) quando o jogador entra
+	if best.has_meta("pas_node"):
+		var pn = best.get_meta("pas_node")
+		if is_instance_valid(pn) and pn.slumped:
+			pn.queue_free()
+			best.remove_meta("pas_node")
+		else:
+			police.partner_out(best, not (jobs and jobs.cop_ok(best)))
 	player.vehicle = best
 	player.visible = false
 	player.collision_layer = 0
@@ -1935,6 +2455,8 @@ func finish_enter(best) -> Node3D:
 			police.on_crime()
 		if best.kind in ["plane", "heli"]:
 			_msg("Aeronave militar roubada! Metralhadora: ATIRAR · Mísseis: botão do foguete")
+		elif best.kind == "tank":
+			_msg("Tanque roubado! Canhão: botão do foguete · Metralhadora: ATIRAR · a torre segue a câmera", true)
 	seated = player.make_body()
 	seated.sitting = true
 	seated.scale = Vector3.ONE * 0.85
@@ -2027,8 +2549,12 @@ func _on_flipped(c) -> void:
 		c._flip_sent = false      # no racha quem cuida é o "último ponto"/o próprio racha
 		return
 	if c == player.vehicle:
+		# Lote 45: sai pelo lado livre (porta do passageiro / para-brisa), com animação
 		vehanim.cancel()
-		finish_exit(c, c.global_position + Vector3(0, 0.4, 0) + c.global_transform.basis.x * (c.body_size.x * 0.5 + 1.0))
+		if seated != null and is_instance_valid(seated):
+			vehanim.start_exit(c)
+		else:
+			finish_exit(c, c.global_position + Vector3(0, 0.4, 0) + c.global_transform.basis.x * (c.body_size.x * 0.5 + 1.0))
 	elif traffic_sys.is_agent(c):
 		combat._driver_out(c)
 		var q = peds[-1] if peds.size() > 0 else null
@@ -2202,10 +2728,22 @@ func _unhandled_input(e: InputEvent) -> void:
 var _tp: Dictionary = {}       # perfil: grupo -> [nós]
 var _tp_acc: Dictionary = {}   # grupo -> [usec, chamadas]
 func _tp_run(phys: bool, dt: float) -> void:
-	for g in _tp:
+	for g in (_tp_order if not _tp_order.is_empty() else _tp.keys()):
+		if not _tp.has(g):
+			continue
 		var t0 := Time.get_ticks_usec()
 		for n in _tp[g]:
-			if is_instance_valid(n) and n.process_mode == Node.PROCESS_MODE_DISABLED and n.has_meta("tp"):
+			if not is_instance_valid(n):
+				continue
+			if n.has_meta("tpp"):
+				# perfil do celular (Lote 48): o nó teve o processamento desligado e é chamado aqui, cronometrado
+				if not n.is_inside_tree() or not n.can_process():
+					continue
+				var b: int = n.get_meta("tpp")
+				if phys:
+					if b & 2 and not n.is_physics_processing(): n._physics_process(dt)
+				elif b & 1 and not n.is_processing(): n._process(dt)
+			elif n.process_mode == Node.PROCESS_MODE_DISABLED and n.has_meta("tp"):
 				if phys and n.has_method("_physics_process"): n._physics_process(dt)
 				elif not phys and n.has_method("_process"): n._process(dt)
 		var e: Array = _tp_acc.get(g, [0, 0])
@@ -2214,6 +2752,149 @@ func _tp_run(phys: bool, dt: float) -> void:
 		_tp_acc[g] = e
 
 var _tp_in := false
+## ---------- (Lote 48) PERFIL DE CPU NO CELULAR: Pausa → CÓDIGOS → "Perfil de CPU" ----------
+## 1 = LEVE: só cronometra o main (MAIN_phys/MAIN_proc e os trechos P_*/M_*), sem mexer em nenhum outro nó.
+## 2 = POR SCRIPT: além disso desliga o _process/_physics_process de cada nó com script e chama todos daqui,
+##     cronometrando por arquivo (.gd). Os nós são recoletados a cada 4 s (essa recoleta custa alguns ms).
+## O quadro aparece no canto esquerdo e é refeito a cada 1 s (média em ms por quadro).
+var prof_mode := 0
+var _tp_order: Array = []
+var _pf_steps := 0
+var _pf_frames := 0
+var _pf_last := 0
+var _pf_win := 0
+var _pf_worst := 0
+var _pf_scan_us := 0
+var _pf_scan_at := 0
+var _pf_layer: CanvasLayer = null
+var _pf_lbl: Label = null
+
+func set_prof(m: int) -> void:
+	_prof_release()
+	prof_mode = m
+	_tp_acc.clear()
+	_pf_steps = 0
+	_pf_frames = 0
+	_pf_worst = 0
+	_pf_last = 0
+	_pf_win = Time.get_ticks_usec()
+	_pf_scan_at = 0
+	if m == 0:
+		if _pf_layer:
+			_pf_layer.visible = false
+		return
+	if _pf_layer == null:
+		_pf_layer = CanvasLayer.new()
+		_pf_layer.layer = 60
+		add_child(_pf_layer)
+		var bg := ColorRect.new()
+		bg.color = Color(0, 0, 0, 0.55)
+		bg.position = Vector2(8, 250)
+		bg.size = Vector2(600, 440)
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pf_layer.add_child(bg)
+		_pf_lbl = Label.new()
+		_pf_lbl.position = Vector2(16, 254)
+		_pf_lbl.size = Vector2(590, 430)
+		_pf_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ls := LabelSettings.new()
+		ls.font_size = 15
+		ls.outline_size = 3
+		ls.outline_color = Color(0, 0, 0)
+		ls.line_spacing = -2
+		_pf_lbl.label_settings = ls
+		_pf_layer.add_child(_pf_lbl)
+	_pf_layer.visible = true
+	_pf_lbl.text = "PERFIL DE CPU: medindo..."
+
+## devolve aos nós o processamento original (sai do modo POR SCRIPT)
+func _prof_release() -> void:
+	if shot_view == "tprof":
+		return
+	for g in _tp:
+		for n in _tp[g]:
+			if is_instance_valid(n) and n.has_meta("tpp"):
+				var b: int = n.get_meta("tpp")
+				n.remove_meta("tpp")
+				if b & 1: n.set_process(true)
+				if b & 2: n.set_physics_process(true)
+	_tp.clear()
+	_tp_order.clear()
+
+func _prof_scan() -> void:
+	var t0 := Time.get_ticks_usec()
+	_prof_release()
+	var prio := {}
+	for n in find_children("*", "", true, false):
+		if n == self or n == player or n.get_script() == null:
+			continue
+		if n.process_mode == Node.PROCESS_MODE_ALWAYS or n.process_mode == Node.PROCESS_MODE_WHEN_PAUSED or not n.can_process():
+			continue
+		var b := 0
+		if n.has_method("_process") and n.is_processing(): b |= 1
+		if n.has_method("_physics_process") and n.is_physics_processing(): b |= 2
+		if b == 0:
+			continue
+		var g: String = n.get_script().resource_path.get_file()
+		if n == player.body or (n is Humanoid and n.get_parent() == player):
+			g = "player_body"
+		if not _tp.has(g):
+			_tp[g] = []
+			prio[g] = n.process_priority
+		prio[g] = mini(prio[g], n.process_priority)
+		_tp[g].append(n)
+		n.set_meta("tpp", b)
+		if b & 1: n.set_process(false)
+		if b & 2: n.set_physics_process(false)
+	_tp_order = _tp.keys()
+	_tp_order.sort_custom(func(a, c): return prio[a] < prio[c])
+	_pf_scan_us = Time.get_ticks_usec() - t0
+
+## chamado 1× por quadro (fora do trecho cronometrado): conta o quadro e redesenha o quadro de 1 em 1 s
+func _prof_tick() -> void:
+	var now := Time.get_ticks_usec()
+	if _pf_last > 0:
+		_pf_worst = maxi(_pf_worst, now - _pf_last)
+	_pf_last = now
+	_pf_frames += 1
+	if prof_mode == 2 and (_pf_scan_at == 0 or now - _pf_scan_at > 4000000):
+		_prof_scan()
+		_pf_scan_at = Time.get_ticks_usec()
+		_pf_last = _pf_scan_at       # a recoleta não conta como quadro lento
+	if now - _pf_win < 1000000 or _pf_frames < 2:
+		return
+	var secs: float = (now - _pf_win) / 1000000.0
+	var fr: float = float(_pf_frames)
+	var ms := func(k: String) -> float: return float(_tp_acc.get(k, [0, 0])[0]) / 1000.0 / fr
+	var lines: Array = []
+	lines.append("PERFIL DE CPU  %s  (ms por quadro, média de %.1f s)" % ["LEVE" if prof_mode == 1 else "POR SCRIPT", secs])
+	lines.append("FPS %.0f · pior quadro %.0f ms · física %.2f passos/quadro · %d nós" % [fr / secs, _pf_worst / 1000.0, _pf_steps / fr, get_tree().get_node_count()])
+	lines.append("MAIN_phys %.2f · MAIN_proc %.2f" % [ms.call("MAIN_phys"), ms.call("MAIN_proc")])
+	if fps_text != "":
+		lines.append(fps_text.replace("\n", " · "))
+	var ks: Array = _tp_acc.keys().filter(func(k): return k != "MAIN_phys" and k != "MAIN_proc")
+	ks.sort_custom(func(a, c): return _tp_acc[a][0] > _tp_acc[c][0])
+	var shown := 0
+	for k in ks:
+		var v: float = ms.call(k)
+		if v < 0.02 or shown >= 18:
+			break
+		var nn: String = k
+		if _tp.has(k):
+			nn = "%s (%d)" % [k, _tp[k].size()]
+		lines.append("%6.2f  %s" % [v, nn])
+		shown += 1
+	if prof_mode == 2:
+		lines.append("recoleta dos nós: %.1f ms a cada 4 s" % (_pf_scan_us / 1000.0))
+	_pf_lbl.text = "\n".join(lines)
+	if shot != "":
+		print("PFUI ", _pf_lbl.text.replace("\n", " | "))
+	_tp_acc.clear()
+	_pf_steps = 0
+	_pf_frames = 0
+	_pf_worst = 0
+	_pf_win = now
+
 var _tsl := 0
 func _ts(n: String) -> void:
 	var now := Time.get_ticks_usec()
@@ -2223,7 +2904,8 @@ func _ts(n: String) -> void:
 		_tp_acc["P_" + n] = e
 	_tsl = now
 func _physics_process(dt: float) -> void:
-	if not _tp.is_empty() and not _tp_in:
+	if (prof_mode > 0 or not _tp.is_empty()) and not _tp_in:
+		_pf_steps += 1
 		_tp_run(true, dt)
 		if true:
 			_tp_in = true
@@ -2234,6 +2916,15 @@ func _physics_process(dt: float) -> void:
 			_tp_acc["MAIN_phys"] = e1
 			_tp_in = false
 			return
+	var _tpp0 := Time.get_ticks_usec()
+	_phys_main(dt)
+	if _pk_on:
+		var tot := Time.get_ticks_usec() - _tpp0 - _pk_pg
+		_pk_add("main_phys", maxi(tot, 0))
+	_pk_pg = 0
+
+var _pk_pg := 0          # polícia + gangues deste passo (descontado do main_phys)
+func _phys_main(dt: float) -> void:
 	var _tpp0 := Time.get_ticks_usec()
 	var k := Vector2(Input.get_axis("move_l", "move_r"), Input.get_axis("move_b", "move_f"))
 	var stick: Vector2 = hud.joy
@@ -2254,7 +2945,14 @@ func _physics_process(dt: float) -> void:
 		player.sprint = (hud.sprint or Input.is_action_pressed("sprint")) and (player.swimming or not _stam_out)
 	elif passenger_ride:
 		pass       # passageiro do Uber: quem dirige é o motorista
-	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"]:
+	elif combat.dead:
+		# Lote 45: morreu dirigindo: o corpo fica caído no banco e o veículo segue desgovernado até parar
+		var dc = player.vehicle
+		dc.throttle = 0.0
+		dc.brake_in = clampf(combat.dead_t * 0.25, 0.0, 1.0)
+		dc.steer_in = move_toward(dc.steer_in, 0.0, dt)
+		dc.handbrake = false
+	elif not shot_view in ["race", "airramp", "drive", "motoride", "planefly", "helifly", "jetfly", "attackheli", "wheelie", "crashreact", "bridgedrive", "viaductdrive", "tundrive", "runover", "prof2", "abprof", "tprof", "hillwalk", "tuning", "boatride", "busride", "motocrash", "props", "minis", "duty"] and not (autobench and autobench.drive_on):
 		var c = player.vehicle
 		var g := 1.0 if hud.gas else 0.0
 		var b := 1.0 if hud.brk else 0.0
@@ -2301,6 +2999,10 @@ func _physics_process(dt: float) -> void:
 	var _t6 := Time.get_ticks_usec()
 	_water_tick(dt)
 	var _t7 := Time.get_ticks_usec()
+	if _pk_on:
+		_pk_add("policia", _t4 - _t3)
+		_pk_add("gangues", _t5 - _t4)
+		_pk_pg += (_t4 - _t3) + (_t5 - _t4)
 	if _spk_on and _t7 - _tpp0 > 25000:
 		print("SPKP ", frames, " ", [["crimes+door", _t1 - _t0], ["props", _t2 - _t1], ["car_vs_player", _t3 - _t2], ["police", _t4 - _t3], ["gangs", _t5 - _t4], ["zones+missions", _t6 - _t5], ["water", _t7 - _t6], ["pre", _t0 - _tpp0]])
 	if _tp_in:
@@ -2496,6 +3198,8 @@ func _safe_door_tick(dt: float) -> void:
 		return
 	var hinge: Vector3 = city.safehouse.door_hinge
 	var near := player.vehicle == null and player.global_position.distance_to(hinge + Vector3(0.6, 0, 0)) < 3.2
+	if near and estate and not estate.owns_safe():
+		near = false        # Lote 45: a casa segura agora é vendida (trancada até comprar)
 	if not near:
 		for cp in police.cops:
 			if is_instance_valid(cp) and not cp.down and cp.global_position.distance_to(hinge + Vector3(0.6, 0, 0)) < 3.4:
@@ -2588,18 +3292,21 @@ func _crimes(dt: float) -> void:
 		else:
 			_runover_by(loose_car)
 
+## (Lote 48) caixa do veículo (frente/traseira inclusive) como função comum: antes era uma closure criada
+## a cada chamada de _runover_by (todo passo de física para cada veículo andando)
+func _in_veh_box(inv: Transform3D, hs: Vector3, air: bool, pos: Vector3) -> bool:
+	var lp: Vector3 = inv * pos
+	if air:
+		return lp.x * lp.x + lp.z * lp.z < maxf(hs.x, hs.z) * maxf(hs.x, hs.z) and lp.y > -1.9 - 0.9 and lp.y < 1.2
+	return absf(lp.x) < hs.x + 0.45 and absf(lp.z) < hs.z + 0.5 and lp.y > -1.9 and lp.y < hs.y * 2.0 + 0.3
+
 func _runover_by(vc) -> void:
-	if vc != null and vc.linear_velocity.length() > 3.0:
+	if vc != null and vc.linear_velocity.length_squared() > 9.0:
 		var inv: Transform3D = vc.global_transform.affine_inverse()
 		var hs: Vector3 = vc.body_size * 0.5
 		var air: bool = vc.kind in ["heli", "plane"]
 		# caixa do veículo (frente/traseira inclusive); antes era um raio de 2,2 m do centro e quem estava
 		# na frente do para-choque "escorregava" pelo carro sem ser atingido
-		var inside := func(pos: Vector3) -> bool:
-			var lp: Vector3 = inv * pos
-			if air:
-				return Vector2(lp.x, lp.z).length() < maxf(hs.x, hs.z) and lp.y > -1.9 - 0.9 and lp.y < 1.2
-			return absf(lp.x) < hs.x + 0.45 and absf(lp.z) < hs.z + 0.5 and lp.y > -1.9 and lp.y < hs.y * 2.0 + 0.3
 		# (Lote 36) só quem está perto do veículo passa pelo teste da caixa (antes todos os pedestres, todo passo)
 		var vp: Vector3 = vc.global_position
 		var rr: float = maxf(hs.x, hs.z) + 3.5
@@ -2607,29 +3314,34 @@ func _runover_by(vc) -> void:
 		for p in peds:
 			if not is_instance_valid(p) or p.down: continue
 			if p.global_position.distance_squared_to(vp) > rr2: continue
-			if inside.call(p.global_position + Vector3(0, 0.9, 0)):
+			if _in_veh_box(inv, hs, air, p.global_position + Vector3(0, 0.9, 0)):
 				var spd: float = vc.linear_velocity.length()
 				if spd < 8.0:
 					p.knock(vc.linear_velocity * 1.1, 30.0, vc)
 				else:
 					# nem todo atropelamento arranca membros: só batida muito forte, e nem sempre
 					p.hit(vc, vc.linear_velocity, gore and spd > 18.0 and randf() < 0.4)
+					if gore and spd > 24.0 and p.body:
+						p.body.gore_tear(1 if spd < 32.0 else 2)
 				run_over(vc, p.global_position, spd)
 				audio.play("hit", p.global_position, 4.0)
 				audio.play("scream", p.global_position, -2.0)
 				_add_wanted(1)
+				var pp0: Vector3 = p.global_position
 				for q in peds:
-					if q != p and q.global_position.distance_to(p.global_position) < 18.0:
+					if q != p and is_instance_valid(q) and q.global_position.distance_squared_to(pp0) < 324.0:     # 18 m
 						q.scare()
 		# policiais e capangas também (patrulha sem estrela inclusive): devagar derruba, rápido mata
-		if vc.linear_velocity.length() > 4.0:
+		if vc.linear_velocity.length_squared() > 16.0:
 			for c in combat.cops + missions.hostiles():
-				if is_instance_valid(c) and c.global_position.distance_squared_to(vp) < rr2 and not c.down and c.get("knocked") is float and c.knocked <= 0.0 and inside.call(c.global_position + Vector3(0, 0.9, 0)):
+				if is_instance_valid(c) and c.global_position.distance_squared_to(vp) < rr2 and not c.down and c.get("knocked") is float and c.knocked <= 0.0 and _in_veh_box(inv, hs, air, c.global_position + Vector3(0, 0.9, 0)):
 					var spd2: float = vc.linear_velocity.length()
 					if spd2 < 9.0 and c.has_method("knock"):
 						c.knock(vc.linear_velocity * 1.1 + Vector3(0, 1.5, 0), 0.0, vc)
 					else:
 						c.hit(vc, vc.linear_velocity, gore and spd2 > 18.0 and randf() < 0.4)
+						if gore and spd2 > 24.0 and c.get("body"):
+							c.body.gore_tear(1 if spd2 < 32.0 else 2)
 					run_over(vc, c.global_position, spd2)
 					audio.play("hit", c.global_position, 4.0)
 					if c in combat.cops:
@@ -2638,6 +3350,16 @@ func _runover_by(vc) -> void:
 						_add_wanted(0)
 
 ## atropelamento: o carro sente o impacto (amassa um pouco pela velocidade e fica com sangue onde bateu)
+## Lote 45: gore realista — explosão perto arranca membros (bem perto: vários e até a cabeça)
+func _blast_gore(q, d: float, radius: float) -> void:
+	if not gore or q == null or not is_instance_valid(q) or q.get("body") == null or not is_instance_valid(q.body):
+		return
+	var k := d / maxf(radius, 0.1)
+	if k > 0.65:
+		return
+	var n := 1 if k > 0.4 else (2 if k > 0.2 else 3)
+	q.body.gore_tear(n, "head" if k < 0.18 and randf() < 0.5 else "")
+
 func run_over(vc, pos: Vector3, spd: float) -> void:
 	if not is_instance_valid(vc):
 		return
@@ -2722,9 +3444,34 @@ func _stamina_tick(dt: float) -> void:
 	_was_foot = on_foot
 	hud.stamina = (stamina / mx) if stamina < mx - 0.5 and player.vehicle == null else -1.0
 
+## Lote 45: furtividade — agachado o jogador é visto de mais perto e a mira de quem olha vai na altura
+## do corpo agachado (atrás de mureta/carro/caixa o raio bate na cobertura = não vê)
+func stealth_k() -> float:
+	if player.vehicle == null and player.crouch and not player.swimming:
+		return 0.55 if hud.joy.length() < 0.1 else 0.7
+	return 1.0
+
+func eye_h() -> float:
+	return 0.7 if player.vehicle == null and player.crouch else 1.3
+
+func sees_player(from_eye: Vector3, r: float, ex: Array = []) -> bool:
+	var pp: Vector3 = player.global_position
+	if from_eye.distance_to(pp) > r * stealth_k():
+		return false
+	var q := PhysicsRayQueryParameters3D.create(from_eye, pp + Vector3(0, eye_h(), 0), 1)
+	var e: Array = [player.get_rid()]
+	if player.vehicle:
+		e.append(player.vehicle.get_rid())
+	for o in ex:
+		if o is CollisionObject3D:
+			e.append(o.get_rid())
+	q.exclude = e
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
 func _add_wanted(n: int) -> void:
-	if interior != "" or n <= 0:
+	if interior != "" or n <= 0 or ai_ignore:
 		return
+	_guards_react(player.global_position)
 	if jobs and jobs.excuse_crime():
 		return
 	var pos: Vector3 = player.global_position
@@ -2740,12 +3487,12 @@ func _add_wanted(n: int) -> void:
 		return
 	# testemunha: alguém perto que viu (não está caído); ela liga enquanto se afasta
 	var best = null
-	var bd := 42.0
+	var bd := 42.0 * stealth_k()
 	for q in peds:
 		if not is_instance_valid(q) or q.down or q.mode in ["hostage", "fish", "clerk"]:
 			continue
 		var d: float = q.global_position.distance_to(pos)
-		if d < bd:
+		if d < bd and (d < 6.0 or not player.crouch or sees_player(q.global_position + Vector3(0, 1.6, 0), 42.0, [q])):
 			bd = d
 			best = q
 	if best == null:
@@ -2760,7 +3507,7 @@ func _add_wanted(n: int) -> void:
 
 ## a testemunha terminou a ligação: estrelas + zona de busca amarela no local do crime
 func witness_report(q) -> void:
-	if crime_pending <= 0:
+	if crime_pending <= 0 or ai_ignore:
 		return
 	# de máscara: a testemunha muitas vezes não consegue descrever quem foi (mas nem sempre)
 	if masked and rng.randf() < 0.45:
@@ -2807,8 +3554,26 @@ var heat := 0.0
 var cop_kills := 0
 var _indoor := 0.0
 var _cam_allow := 1.0
+## (Lote 48) consultas de física da câmera reaproveitadas todo quadro
+var _cam_sph := _mk_cam_sphere()
+var _cam_sq := _mk_cam_sq()
+var _cam_uq := _mk_ray_q()
+var _cam_cq := _mk_ray_q()
+func _mk_cam_sphere() -> SphereShape3D:
+	var sp := SphereShape3D.new()
+	sp.radius = 0.28
+	return sp
+func _mk_cam_sq() -> PhysicsShapeQueryParameters3D:
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = _cam_sph
+	q.collision_mask = 1
+	return q
+func _mk_ray_q() -> PhysicsRayQueryParameters3D:
+	var q := PhysicsRayQueryParameters3D.new()
+	q.collision_mask = 1
+	return q
 func _raise_wanted(n: int) -> void:
-	if interior != "":
+	if interior != "" or ai_ignore:
 		return
 	# estrela que caiu (fuga) ou que foi posta direto: o calor acompanha
 	if wanted < 5:
@@ -2838,7 +3603,282 @@ var _spk_a: Node = null
 var _spk_rm: Array = []
 var _spk_ad: Array = []
 var _spk_b: Node = null
+## Lote 47: arma secreta BANANA na cabana do Mirante da Serra; pegou = some até morrer ou dormir
+var _banana_n: Node3D = null
+var _banana_taken := false
+func banana_reset() -> void:
+	_banana_taken = false
+	if _banana_n and is_instance_valid(_banana_n):
+		_banana_n.visible = true
+func _banana_tick(dt: float) -> void:
+	if city == null or city.get("banana_spot") == null or city.banana_spot == Vector3.INF:
+		return
+	if _banana_n == null:
+		_banana_n = Node3D.new()
+		add_child(_banana_n)
+		var g: Node3D = preload("res://scripts/weapons.gd").gun_mesh("pistol", {"v": "banana"})
+		g.rotation = Vector3(PI * 0.5, 0, 0)
+		g.scale = Vector3.ONE * 1.6
+		_banana_n.add_child(g)
+		var lt := OmniLight3D.new()
+		lt.light_color = Color(1.0, 0.9, 0.3)
+		lt.light_energy = 0.8
+		lt.omni_range = 2.2
+		_banana_n.add_child(lt)
+		_banana_n.global_position = city.banana_spot
+	_banana_n.visible = not _banana_taken
+	if _banana_taken:
+		return
+	_banana_n.rotate_y(dt * 1.6)
+	var pp: Vector3 = player.global_position
+	if player.vehicle == null and not combat.dead and pp.distance_to(city.banana_spot) < 1.7:
+		_banana_taken = true
+		combat.give_banana(25)
+		audio.play("cash", pp)
+		hud.banner("ARMA SECRETA: BANANA EXPLOSIVA", Color(1.0, 0.88, 0.2), 3.5)
+
+## (Lote 48) qual botão de ação aparece (lojas, porta-malas, corpos, baús, festa, imóveis, missões, serviços,
+## oficina) e se há veículo para entrar: 10×/s em vez de todo quadro. Refeito na hora quando o jogador entra/sai
+## de um veículo, morre ou entra num interior, e sempre antes de executar a ação (_shop_action).
+var _act_acc := 0.0
+var _act_veh := 0
+var _act_dead := false
+var _act_int := ""
+var _est_lbl := ""
+func _scan_actions() -> void:
+	_act_acc = 0.0
+	_act_veh = player.vehicle.get_instance_id() if player.vehicle else 0
+	_act_dead = combat.dead
+	_act_int = interior
+	shop_near = ""
+	shop_action = ""
+	if player.vehicle == null and not combat.dead and not vehanim.busy():
+		if interior != "":
+			var it: Dictionary = world2.interiors[interior]
+			shop_near = interior
+			if player.global_position.distance_to(it.exit) < 2.2:
+				shop_action = "exit"
+			elif player.global_position.distance_to(it.counter) < 2.6:
+				shop_action = "buy"
+		else:
+			# lojas de verdade: o atendimento é no balcão, dentro da loja
+			for sh in city.shops:
+				var cp: Vector3 = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3
+				if Vector2(cp.x - player.global_position.x, cp.z - player.global_position.z).length() < 1.9:
+					if absf(cp.y - player.global_position.y) > 2.0:
+						continue
+					shop_near = sh.type
+					match stype(sh.type):
+						"jewel": shop_action = ""
+						"food": shop_action = "eat"
+						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade", "molotov"] else "snack"
+						"tuning": shop_action = ""
+						"club": shop_action = "drink"
+						_: shop_action = "buy"
+					# Lote 55: qualquer outra loja com atendente (roupas, comida, armas, carros...) pode
+					# ser assaltada MIRANDO no caixa com uma arma de fogo (sem mirar continua a compra)
+					if shop_action in ["buy", "eat"] and stype(sh.type) not in ["jewel", "club", "tuning"] \
+							and combat.aim and combat.weapon not in ["fist", "grenade", "molotov", "harpoon"]:
+						shop_action = "rob"
+			# esconderijos das gangues: cofre, drogas, armas
+			loot_target = gangs.loot_near(player.global_position)
+			if loot_target != null:
+				shop_action = "loot" if gangs.loot_label(loot_target) != "" else ""
+				shop_near = "loot"
+			# casa segura: cama
+			if not city.safehouse.is_empty() and not city.estates.has("safe") and player.global_position.distance_to(city.safehouse.bed) < 2.0:
+				shop_action = "sleep"
+				shop_near = "safe"
+			# corpos e porta-malas
+			if shop_action == "" and combat.down_t <= 0.0:
+				act_target = null
+				for c in cars:
+					if is_instance_valid(c) and c is VehicleBody3D and not c.dead and (c.get("trunk_node") != null or c.kind == "pickup") and (combat.carrying != null or c.cargo > 0):
+						if c.trunk_world().distance_to(player.global_position) < 1.8:
+							shop_action = "trunk"
+							act_target = c
+				if shop_action == "" and combat.carrying != null:
+					shop_action = "drop"
+				elif shop_action == "":
+					for q in peds:
+						if is_instance_valid(q) and q.down and not q.body.parts.is_empty() and is_instance_valid(q.body.parts[0]) and q.body.parts[0].global_position.distance_squared_to(player.global_position + Vector3(0, 0.4, 0)) < 2.56:
+							shop_action = "carry"
+							act_target = q
+							break
+	# táxi: o serviço começa no botão (não ao entrar); Uber/táxi em serviço: botão para encerrar
+	if player.vehicle != null and not passenger_ride and not combat.dead:
+		if missions.active == "" and player.vehicle.get("kind") == "taxi":
+			shop_action = "fare_on"
+		elif missions.active in ["taxi", "uber"]:
+			shop_action = "fare_off"
+	# paraquedas: caindo do alto (pulou do prédio/aeronave) e com paraquedas → botão ABRIR
+	if player.vehicle == null and not combat.dead and has_chute and not player.chute and not player.is_on_floor() and not player.swimming and player.velocity.y < -3.0 and combat.down_t <= 0.0:
+		if height_above_ground() > 9.0:
+			shop_action = "chute"
+	if player.chute and not combat.dead:
+		shop_action = "chute_cut"
+	# ilhas: baú de tesouro (caverna / fundo do mar) e quiosque de mergulho na praia
+	if player.vehicle == null and not combat.dead and shop_action == "" and islets and islets.main:
+		var ch = islets.chest_near(player.global_position)
+		if ch != null:
+			shop_action = "chest"
+			act_target = ch
+		elif player.global_position.distance_to(islets.shop_pos) < 3.0:
+			shop_action = "beachshop"
+	# festa no terraço: portaria (paga a entrada) e porta da escada lá em cima
+	if player.vehicle == null and not combat.dead and shop_action == "":
+		for rt in city.rooftops:
+			if player.global_position.distance_to(rt.entry) < 2.6:
+				shop_action = "roof_in"
+				act_target = rt
+			elif player.global_position.distance_to(rt.exit) < 2.4:
+				shop_action = "roof_out"
+				act_target = rt
+	# posto/academia/quadra/trem (Lote 29b): no trem o botão também aparece "dirigindo"
+	if places and not combat.dead and interior == "" and (player.vehicle == null or places.riding):
+		var pa: String = places.action_at(player.global_position)
+		if pa != "":
+			shop_action = pa
+	if mall and player.vehicle == null and not combat.dead and interior == "" and shop_action == "":
+		var mla: String = mall.action_at(player.global_position)
+		if mla != "":
+			shop_action = mla
+	# boate: portaria, saída e pista de dança (Lote 28b)
+	if player.vehicle == null and not combat.dead and club_sys and interior == "" and shop_action in ["", "drink"]:
+		var ca: String = club_sys.action_at(player.global_position)
+		if ca != "" and not (shop_action == "drink" and ca == "dance"):
+			shop_action = ca
+	# imóveis à venda/comprados e cofres dos negócios (Lote 28)
+	if player.vehicle == null and not combat.dead and shop_action == "" and estate and interior == "":
+		var ea: Array = estate.action_at(player.global_position)
+		if ea[0] != "":
+			shop_action = ea[0]
+			act_target = ea[1]
+	# negócio próprio não se assalta
+	if shop_action == "rob" and estate and shop_near in estate.biz and estate.biz[shop_near].owned:
+		shop_action = "snack"
+	# no ônibus: SENTAR perto de um banco / LEVANTAR sentado
+	if not bus_ride.is_empty():
+		shop_action = "bus_stand" if bus_ride.sit >= 0 else ("bus_sit" if _bus_near_seat() >= 0 else "")
+	# marcador de missão: botão INICIAR (nunca começa sozinho); no racha, botão do menu da corrida
+	if not combat.dead and not passenger_ride:
+		if missions.active == "" and not missions.near_giver.is_empty():
+			shop_action = "mission"
+		elif missions.active == "race" and missions.race_t >= 0.0:
+			shop_action = "race_menu"
+	# serviços de policial/socorrista (Lote 35): PATRULHA/PLANTÃO na viatura/ambulância e ações do chamado
+	if jobs and not combat.dead and interior == "" and not passenger_ride and bus_ride.is_empty():
+		var ja: String = jobs.action_at()
+		if ja != "" and (shop_action == "" or player.vehicle != null or ja in ["job_cuff", "job_hold", "job_talk"]):
+			shop_action = ja
+	# oficina: entrar com o carro na frente da loja
+	if player.vehicle != null and interior == "" and not combat.dead:
+		for sh in city.shops:
+			if stype(sh.type) == "tuning" and Vector2(sh.pos.x - player.global_position.x, sh.pos.z - player.global_position.z).length() < 7.0 and player.vehicle is VehicleBody3D:
+				shop_action = "tune"
+				shop_near = "tuning"
+				tune_shop = sh
+	# botão do carro só aparece com um veículo por perto
+	var ce := false
+	if player.vehicle == null and interior == "" and not combat.dead:
+		for c in cars:
+			if not is_instance_valid(c) or c.get("dead"):
+				continue
+			var er: float = maxf(c.body_size.z, c.body_size.x) * 0.5 + 3.0
+			if c.global_position.distance_squared_to(player.global_position) < er * er and not police.is_unit_car(c) and (missions.active != "race" or c == missions.job_car) and _reachable(c):
+				ce = true
+				break
+	hud.can_enter = ce
+	var est_lbl: String = ""
+	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
+		est_lbl = estate.label(shop_action, act_target)
+	elif club_sys and shop_action in ["club_in", "club_out", "dance", "drink"]:
+		est_lbl = club_sys.label(shop_action)
+	elif places and shop_action in PLACE_ACTS:
+		est_lbl = places.label(shop_action)
+	elif mall and shop_action in MALL_ACTS:
+		est_lbl = mall.label(shop_action)
+	elif jobs and shop_action.begins_with("job_"):
+		est_lbl = jobs.label(shop_action)
+	_est_lbl = est_lbl
+	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "chute_cut": "SOLTAR", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
+
+## (Lote 48) textos fixos do HUD só são refeitos quando o valor muda (antes: 3 strings formatadas por quadro;
+## o rótulo da arma consultava a tabela de variantes, que monta um dicionário novo a cada chamada)
+var _h_wanted := -1
+var _h_money := -1
+var _h_w := "\u0001"
+var _h_vs := ""
+var _h_cl := -2
+var _h_am := -1
+var _h_rl := false
+var _h_bn := -1
+var _h_gm := -1
+func _hud_texts() -> void:
+	if wanted != _h_wanted:
+		_h_wanted = wanted
+		hud.stars.text = "★".repeat(wanted) + "☆".repeat(5 - wanted)
+	if money != _h_money:
+		_h_money = money
+		hud.money.text = "$%d,00" % money
+	var w: String = combat.weapon
+	var vs: String = str(combat.vsel.get(w, ""))
+	var cl: int = int(combat.clip.get(w, -1))
+	var am: int = int(combat.ammo.get(w, 0))
+	var rl: bool = combat.reload_t > 0.0
+	var bn: int = combat.banana
+	var gm: int = int(combat.ammo.get("grenade", 0)) * 1000 + int(combat.ammo.get("molotov", 0))
+	if w != _h_w or vs != _h_vs or cl != _h_cl or am != _h_am or rl != _h_rl or bn != _h_bn or gm != _h_gm or (cl < 0 and combat.MAG.has(w)):
+		_h_w = w
+		_h_vs = vs
+		_h_cl = cl
+		_h_am = am
+		_h_rl = rl
+		_h_bn = bn
+		_h_gm = gm
+		hud.weapon_text = combat.label()
+
+## (Lote 48) sistemas secundários a 10 Hz quando estão parados; todo quadro só quando têm algo
+## que se move na tela (carro dirigido por eles, trem, fogo preso ao corpo, relíquia girando, minijogo).
+## Cada sistema guarda o próprio acumulador, então nenhum tempo se perde ao trocar de ritmo.
+const SYS_DT := 0.1
+var _sys_acc := {}
+func _sys_run(key: String, sys, active: bool, dt: float) -> void:
+	if sys == null:
+		return
+	var a: float = _sys_acc.get(key, 0.0) + dt
+	if active or a >= SYS_DT:
+		_sys_acc[key] = 0.0
+		sys.tick(a)
+	else:
+		_sys_acc[key] = a
+
+func _systems_tick(dt: float) -> void:
+	if incidents:
+		_sys_run("inc", incidents, not incidents.cases.is_empty() or not incidents.tows.is_empty() or not incidents.gang_resp.is_empty(), dt)
+	if events:
+		_sys_run("ev", events, not events.list.is_empty(), dt)
+	if estate:
+		_sys_run("est", estate, not estate.ev.is_empty(), dt)
+	if club_sys:
+		var club_near := false
+		if not club_sys.c.is_empty():
+			var ce: Vector3 = club_sys.c.entry
+			club_near = Vector2(ce.x - player.global_position.x, ce.z - player.global_position.z).length_squared() < 100.0 * 100.0
+		_sys_run("club", club_sys, club_near or club_sys.bottle_t > 0.0 or club_sys.dancing > 0.0 or club_sys.drunk > 0.0, dt)
+	if collect:
+		_sys_run("coll", collect, not collect._near.is_empty() or (player.vehicle != null and player.vehicle.has_meta("rare")), dt)
+	if places:
+		places.tick(dt)          # trem, elevadores e câmera da viagem: sempre todo quadro
+	if minis:
+		_sys_run("mini", minis, minis.game != "", dt)
+	if jobs:
+		_sys_run("jobs", jobs, jobs.duty != "", dt)
+	if fire:
+		_sys_run("fire", fire, not fire.burning.is_empty() or not fire.patches.is_empty(), dt)
+
 func _process(dt: float) -> void:
+	_banana_tick(dt)
 	if _spk_on:
 		var now := Time.get_ticks_usec()
 		if _spk_last > 0 and now - _spk_last > int(OS.get_environment("SPIKE")) * 1000 and frames > 60:
@@ -2852,7 +3892,9 @@ func _process(dt: float) -> void:
 		_spk_rm.clear()
 		_spk_ad.clear()
 		_spk_last = now
-	if not _tp.is_empty() and not _tp_in:
+	if (prof_mode > 0 or not _tp.is_empty()) and not _tp_in:
+		if prof_mode > 0:
+			_prof_tick()
 		_tp_run(false, dt)
 		if true:
 			_tp_in = true
@@ -2863,8 +3905,15 @@ func _process(dt: float) -> void:
 			_tp_acc["MAIN_proc"] = e1
 			_tp_in = false
 			return
+	if _pk_on and not _pk_in:
+		_pk_in = true
+		var tq := Time.get_ticks_usec()
+		_process(dt)
+		_pk_add("main_proc", Time.get_ticks_usec() - tq)
+		_pk_in = false
+		return
 	# trava de segurança: câmera de cena só existe com a oficina ou o tubarão gigante ativos
-	if cine_cam and tune.is_empty() and (sea == null or sea.squid_t < 0.0) and _horror_t < 0.0 and not (places and places.riding):
+	if cine_cam and tune.is_empty() and (sea == null or sea.squid_t < 0.0) and _horror_t < 0.0 and not (places and places.riding) and not (director and director.active):
 		cine_cam = false
 		hud.input_block = false
 	hud.tuning = not tune.is_empty()
@@ -2873,24 +3922,11 @@ func _process(dt: float) -> void:
 	_upkeep(dt)
 	if _tp_in: _ts("b_upkeep")
 	frames += 1
+	if frames == 30 and shot != "" and OS.get_environment("PROFM") != "":
+		set_prof(int(OS.get_environment("PROFM")))     # teste: liga o perfil da tela
 	_visits_tick(dt)
 	_horror_tick(dt)
-	if incidents:
-		incidents.tick(dt)
-	if estate:
-		estate.tick(dt)
-	if club_sys:
-		club_sys.tick(dt)
-	if collect:
-		collect.tick(dt)
-	if places:
-		places.tick(dt)
-	if minis:
-		minis.tick(dt)
-	if jobs:
-		jobs.tick(dt)
-	if fire:
-		fire.tick(dt)
+	_systems_tick(dt)
 	if _tp_in: _ts("c_systems")
 	_enter_hold_tick(dt)
 	_bus_ride_tick(dt)
@@ -2969,7 +4005,9 @@ func _process(dt: float) -> void:
 	var space := get_world_3d().direct_space_state
 	# dentro de casa (teto logo acima, a pé): câmera mais perto e mais baixa
 	if player.vehicle == null and not aiming and not fp:
-		var uq := PhysicsRayQueryParameters3D.create(tgt.global_position + Vector3(0, 1.0, 0), tgt.global_position + Vector3(0, 5.0, 0), 1)
+		var uq := _cam_uq
+		uq.from = tgt.global_position + Vector3(0, 1.0, 0)
+		uq.to = tgt.global_position + Vector3(0, 5.0, 0)
 		uq.exclude = excl
 		var indoor_hit := not space.intersect_ray(uq).is_empty()
 		_indoor = lerpf(_indoor, 1.0 if indoor_hit else 0.0, minf(1.0, dt * 4.0))
@@ -2979,13 +4017,10 @@ func _process(dt: float) -> void:
 		_indoor = 0.0
 	var want_pos := focus + off
 	# esfera (não só um raio): o plano de corte da câmera não entra na parede pelos lados
-	var sph := SphereShape3D.new()
-	sph.radius = 0.28
-	var sq := PhysicsShapeQueryParameters3D.new()
-	sq.shape = sph
+	# (Lote 48) esfera e consultas criadas uma vez só (antes: SphereShape3D.new() e 3 objetos de consulta por quadro)
+	var sq := _cam_sq
 	sq.transform = Transform3D(Basis(), focus)
 	sq.motion = want_pos - focus
-	sq.collision_mask = 1
 	sq.exclude = excl
 	var fr: PackedFloat32Array = space.cast_motion(sq)
 	var allow := 1.0
@@ -2993,7 +4028,9 @@ func _process(dt: float) -> void:
 		allow = fr[0]
 	elif fr.size() == 2 and fr[0] <= 0.001:
 		# esfera já encostada em algo: volta ao raio simples
-		var cq := PhysicsRayQueryParameters3D.create(focus, want_pos, 1)
+		var cq := _cam_cq
+		cq.from = focus
+		cq.to = want_pos
 		cq.exclude = excl
 		var ch := space.intersect_ray(cq)
 		if not ch.is_empty():
@@ -3061,8 +4098,8 @@ func _process(dt: float) -> void:
 		for c in cars:
 			if not is_instance_valid(c) or c == player.vehicle:
 				continue
-			var cd: float = c.global_position.distance_to(player.global_position)
-			if cd < 9.0 and c.linear_velocity.length() > 8.0 and _snd_t.get(c.get_instance_id(), 0) < nowt:
+			var cd2: float = c.global_position.distance_squared_to(player.global_position)
+			if cd2 < 81.0 and c.linear_velocity.length_squared() > 64.0 and _snd_t.get(c.get_instance_id(), 0) < nowt:
 				_snd_t[c.get_instance_id()] = nowt + 4000
 				audio.play("whoosh", c.global_position, 0.0 if c.kind != "boat" else 3.0)
 	# sons contínuos
@@ -3096,7 +4133,8 @@ func _process(dt: float) -> void:
 		var hs := Vector2(player.velocity.x, player.velocity.z).length()
 		if player.ride != null:
 			hs = player.move_input.length() * 3.0       # em cima de um carro: passo só se andar de verdade
-		if hs > 0.5 and player.is_on_floor() and bus_ride.is_empty():
+		var ragd: bool = combat.down_t > 0.0 or (player.body != null and player.body.ragdolled) or combat.dead
+		if hs > 0.5 and player.is_on_floor() and bus_ride.is_empty() and not ragd and not (places != null and places.riding):
 			_step_ph += dt * (2.2 + hs * 1.65) / PI
 			if _step_ph >= 1.0:
 				_step_ph -= 1.0
@@ -3105,7 +4143,7 @@ func _process(dt: float) -> void:
 	var pv = player.vehicle
 	var own_siren: bool = pv != null and has_siren(pv) and pv.get("siren_on") == true
 	hud.siren_avail = pv != null and has_siren(pv)
-	hud.radio_avail = pv != null and pv.get("police") != true and pv is VehicleBody3D
+	hud.radio_avail = pv != null and pv.get("police") != true and pv.get("variant") != "bike"
 	hud.radio_on = music != null and music.station >= 0
 	hud.hbrake_avail = pv != null and pv is VehicleBody3D
 	hud.lights_avail = pv != null and pv is VehicleBody3D and pv.get("variant") != "bike"
@@ -3126,168 +4164,31 @@ func _process(dt: float) -> void:
 					if d2 < bd:
 						bd = d2
 						_sir_src = c
-		var sc_on: bool = _sir_src != null and is_instance_valid(_sir_src) and _sir_src.get("siren_on") == true
+		var sc_on: bool = _sir_src != null and is_instance_valid(_sir_src) and _sir_src.get("siren_on") == true and not _sir_src.get("dead")
 		audio.set_siren(sc_on, _sir_src.global_position.distance_to(player.global_position) if sc_on else 999.0)
 	if _tp_in: _ts("f_audio")
 	# HUD
-	fps_acc += dt
-	fps_n += 1
-	if fps_acc > 0.5:
-		fps_show = fps_n / fps_acc
-		fps_acc = 0
-		fps_n = 0
+	_fps_tick()
 	hud.driving = player.vehicle != null or not bus_ride.is_empty()
 	hud.arrows_ok = player.vehicle != null and not player.vehicle.get("kind") in ["plane", "heli"]
 	hud.minigame = places != null and places.in_minigame()
 	hud.passenger = passenger_ride or not bus_ride.is_empty() or (places != null and places.riding)
 	hud.reload_avail = combat.MAG.has(combat.weapon) and not combat.dead
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
-	hud.info.text = "%d FPS · %s · b%s · Fatia de teste Godot" % [round(fps_show), RenderingServer.get_video_adapter_name(), build_id]
-	hud.stars.text = "★".repeat(wanted) + "☆".repeat(5 - wanted)
-	hud.money.text = "$%d,00" % money
-	hud.weapon_text = combat.label()
+	if hud.info.visible:
+		hud.info.text = "%d FPS" % roundi(fps_show)
+	_hud_texts()
 	hud.hp = hp
 	hud.armor = armor
-	shop_near = ""
-	shop_action = ""
 	if _tp_in: _ts("g_hud1")
-	if player.vehicle == null and not combat.dead and not vehanim.busy():
-		if interior != "":
-			var it: Dictionary = world2.interiors[interior]
-			shop_near = interior
-			if player.global_position.distance_to(it.exit) < 2.2:
-				shop_action = "exit"
-			elif player.global_position.distance_to(it.counter) < 2.6:
-				shop_action = "buy"
-		else:
-			# lojas de verdade: o atendimento é no balcão, dentro da loja
-			for sh in city.shops:
-				var cp: Vector3 = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3
-				if Vector2(cp.x - player.global_position.x, cp.z - player.global_position.z).length() < 1.9:
-					shop_near = sh.type
-					match sh.type.trim_prefix("v_"):
-						"food": shop_action = "eat"
-						"shop24", "shop24b", "gas": shop_action = "rob" if combat.weapon not in ["fist", "grenade", "molotov"] else "snack"
-						"tuning": shop_action = ""
-						"club": shop_action = "drink"
-						_: shop_action = "buy"
-			# esconderijos das gangues: cofre, drogas, armas
-			loot_target = gangs.loot_near(player.global_position)
-			if loot_target != null:
-				shop_action = "loot" if gangs.loot_label(loot_target) != "" else ""
-				shop_near = "loot"
-			# casa segura: cama
-			if not city.safehouse.is_empty() and player.global_position.distance_to(city.safehouse.bed) < 2.0:
-				shop_action = "sleep"
-				shop_near = "safe"
-			# corpos e porta-malas
-			if shop_action == "" and combat.down_t <= 0.0:
-				act_target = null
-				for c in cars:
-					if is_instance_valid(c) and c is VehicleBody3D and not c.dead and (c.get("trunk_node") != null or c.kind == "pickup") and (combat.carrying != null or c.cargo > 0):
-						if c.trunk_world().distance_to(player.global_position) < 1.8:
-							shop_action = "trunk"
-							act_target = c
-				if shop_action == "" and combat.carrying != null:
-					shop_action = "drop"
-				elif shop_action == "":
-					for q in peds:
-						if is_instance_valid(q) and q.down and not q.body.parts.is_empty() and is_instance_valid(q.body.parts[0]) and q.body.parts[0].global_position.distance_to(player.global_position + Vector3(0, 0.4, 0)) < 1.6:
-							shop_action = "carry"
-							act_target = q
-							break
-	# táxi: o serviço começa no botão (não ao entrar); Uber/táxi em serviço: botão para encerrar
-	if player.vehicle != null and not passenger_ride and not combat.dead:
-		if missions.active == "" and player.vehicle.get("kind") == "taxi":
-			shop_action = "fare_on"
-		elif missions.active in ["taxi", "uber"]:
-			shop_action = "fare_off"
-	# paraquedas: caindo do alto (pulou do prédio/aeronave) e com paraquedas → botão ABRIR
-	if player.vehicle == null and not combat.dead and has_chute and not player.chute and not player.is_on_floor() and not player.swimming and player.velocity.y < -3.0 and combat.down_t <= 0.0:
-		if height_above_ground() > 9.0:
-			shop_action = "chute"
-	if player.chute and not combat.dead:
-		shop_action = "chute_cut"
-	# ilhas: baú de tesouro (caverna / fundo do mar) e quiosque de mergulho na praia
-	if player.vehicle == null and not combat.dead and shop_action == "" and islets and islets.main:
-		var ch = islets.chest_near(player.global_position)
-		if ch != null:
-			shop_action = "chest"
-			act_target = ch
-		elif player.global_position.distance_to(islets.shop_pos) < 3.0:
-			shop_action = "beachshop"
-	# festa no terraço: portaria (paga a entrada) e porta da escada lá em cima
-	if player.vehicle == null and not combat.dead and shop_action == "":
-		for rt in city.rooftops:
-			if player.global_position.distance_to(rt.entry) < 2.6:
-				shop_action = "roof_in"
-				act_target = rt
-			elif player.global_position.distance_to(rt.exit) < 2.4:
-				shop_action = "roof_out"
-				act_target = rt
-	# posto/academia/quadra/trem (Lote 29b): no trem o botão também aparece "dirigindo"
-	if places and not combat.dead and interior == "" and (player.vehicle == null or places.riding):
-		var pa: String = places.action_at(player.global_position)
-		if pa != "":
-			shop_action = pa
-	# boate: portaria, saída e pista de dança (Lote 28b)
-	if player.vehicle == null and not combat.dead and club_sys and interior == "" and shop_action in ["", "drink"]:
-		var ca: String = club_sys.action_at(player.global_position)
-		if ca != "" and not (shop_action == "drink" and ca == "dance"):
-			shop_action = ca
-	# imóveis à venda/comprados e cofres dos negócios (Lote 28)
-	if player.vehicle == null and not combat.dead and shop_action == "" and estate and interior == "":
-		var ea: Array = estate.action_at(player.global_position)
-		if ea[0] != "":
-			shop_action = ea[0]
-			act_target = ea[1]
-	# negócio próprio não se assalta
-	if shop_action == "rob" and estate and shop_near in estate.biz and estate.biz[shop_near].owned:
-		shop_action = "snack"
-	# no ônibus: SENTAR perto de um banco / LEVANTAR sentado
-	if not bus_ride.is_empty():
-		shop_action = "bus_stand" if bus_ride.sit >= 0 else ("bus_sit" if _bus_near_seat() >= 0 else "")
-	# marcador de missão: botão INICIAR (nunca começa sozinho); no racha, botão do menu da corrida
-	if not combat.dead and not passenger_ride:
-		if missions.active == "" and not missions.near_giver.is_empty():
-			shop_action = "mission"
-		elif missions.active == "race" and missions.race_t >= 0.0:
-			shop_action = "race_menu"
-	# serviços de policial/socorrista (Lote 35): PATRULHA/PLANTÃO na viatura/ambulância e ações do chamado
-	if jobs and not combat.dead and interior == "" and not passenger_ride and bus_ride.is_empty():
-		var ja: String = jobs.action_at()
-		if ja != "" and (shop_action == "" or player.vehicle != null or ja in ["job_cuff", "job_hold", "job_talk"]):
-			shop_action = ja
-	# oficina: entrar com o carro na frente da loja
-	if player.vehicle != null and interior == "" and not combat.dead:
-		for sh in city.shops:
-			if sh.type.trim_prefix("v_") == "tuning" and Vector2(sh.pos.x - player.global_position.x, sh.pos.z - player.global_position.z).length() < 7.0 and player.vehicle is VehicleBody3D:
-				shop_action = "tune"
-				shop_near = "tuning"
-				tune_shop = sh
+	_act_acc += dt
+	if _act_acc >= SYS_DT or (player.vehicle.get_instance_id() if player.vehicle else 0) != _act_veh or combat.dead != _act_dead or interior != _act_int:
+		_scan_actions()
 	if _tp_in: _ts("h_shops")
 	hud.action_kind = shop_action
 	hud.crouch_on = player.crouch
 	hud.weapon_kind = combat.weapon
 	hud.heli = player.vehicle != null and player.vehicle.kind == "heli"
-	# botão do carro só aparece com um veículo por perto
-	var ce := false
-	if player.vehicle == null and interior == "" and not combat.dead:
-		for c in cars:
-			if is_instance_valid(c) and not c.get("dead") and c.global_position.distance_to(player.global_position) < maxf(c.body_size.z, c.body_size.x) * 0.5 + 3.0 and not police.is_unit_car(c) and (missions.active != "race" or c == missions.job_car) and _reachable(c):
-				ce = true
-				break
-	hud.can_enter = ce
-	var est_lbl: String = ""
-	if estate and (shop_action.begins_with("estate") or shop_action.begins_with("biz") or shop_action.begins_with("pent")):
-		est_lbl = estate.label(shop_action, act_target)
-	elif club_sys and shop_action in ["club_in", "club_out", "dance", "drink"]:
-		est_lbl = club_sys.label(shop_action)
-	elif places and shop_action in PLACE_ACTS:
-		est_lbl = places.label(shop_action)
-	elif jobs and shop_action.begins_with("job_"):
-		est_lbl = jobs.label(shop_action)
-	hud.shop_label = est_lbl if est_lbl != "" else {"enter": "ENTRAR", "exit": "SAIR", "buy": "COMPRAR", "carry": "CARREGAR", "drop": "SOLTAR", "trunk": "PORTA-MALAS", "eat": "COMER", "rob": "ASSALTAR", "snack": "COMPRAR", "sleep": "DORMIR", "tune": "OFICINA", "fare_on": "SERVIÇO", "fare_off": "ENCERRAR", "mission": "INICIAR", "race_menu": "RACHA", "roof_in": "FESTA $50", "roof_out": "DESCER", "bus_sit": "SENTAR", "bus_stand": "LEVANTAR", "chest": "ABRIR", "beachshop": "LOJA", "chute": "PARAQUEDAS", "chute_cut": "SOLTAR", "loot": (gangs.loot_label(loot_target) if loot_target != null else "PEGAR")}.get(shop_action, "")
 	var pk: String = player.vehicle.kind if player.vehicle else ""
 	hud.gas_name = "SUBIR" if pk == "heli" else "ACEL"
 	hud.brk_name = "DESCER" if pk == "heli" else "FREIO"
@@ -3301,7 +4202,7 @@ func _process(dt: float) -> void:
 	if _tp_in: _ts("j_blips")
 	# rastro até o destino (missão/táxi tem prioridade sobre o ponto marcado no mapa)
 	_route_t -= dt
-	_route_tail(dt, est_lbl)
+	_route_tail(dt, _est_lbl)
 
 var _blip_t := 0.0
 func _make_blips() -> void:
@@ -3309,19 +4210,24 @@ func _make_blips() -> void:
 	var flash_c: Color = Color(0.2, 0.45, 1.0) if int(Time.get_ticks_msec() / 250) % 2 == 0 else Color(1, 0.15, 0.15)
 	if interior == "":
 		for sh in city.shops:
+			if sh.get("mall", false):
+				continue
 			bl.append({"pos": sh.pos, "col": sh.col.darkened(0.2), "icon": sh.type})
-		if not city.safehouse.is_empty():
+		if not city.mall.is_empty():
+			bl.append({"pos": city.mall.entry, "col": Color(0.85, 0.6, 0.2), "icon": "mall"})
+		if not city.safehouse.is_empty() and not city.estates.has("safe"):
 			bl.append({"pos": city.safehouse.door, "col": Color(0.2, 0.65, 0.3), "icon": "safe"})
 		bl.append({"pos": city.police_pos, "col": Color(0.15, 0.3, 0.75), "icon": "police"})
 		bl.append({"pos": city.hospital_pos, "col": Color(0.85, 0.15, 0.15), "icon": "hospital"})
 		bl.append({"pos": Vector3(world2.BASE.get_center().x, 0, world2.BASE.get_center().y), "col": Color(0.3, 0.38, 0.2), "icon": "base"})
 	for u in police.units:
-		if is_instance_valid(u.car):
+		# Lote 45: viatura explodida / moto caída sai do minimapa
+		if is_instance_valid(u.car) and not u.car.get("dead") and not u.get("fell", false):
 			bl.append({"pos": u.car.global_position, "col": flash_c, "near": true, "icon": {"car": "pcar", "moto": "pmoto", "swat": "pvan", "armored": "armored", "boat": "pboat"}.get(u.kind, "pcar")})
 	for cp in police.cops:
 		if is_instance_valid(cp) and not cp.down:
 			bl.append({"pos": cp.global_position, "col": flash_c, "near": true, "icon": "cop"})
-	if police.heli and is_instance_valid(police.heli):
+	if police.heli and is_instance_valid(police.heli) and not police.heli.get("dead"):
 		bl.append({"pos": police.heli.global_position, "col": flash_c, "near": true, "icon": "pheli"})
 	for a in police.army:
 		if is_instance_valid(a) and not a.dead:
@@ -3335,6 +4241,8 @@ func _make_blips() -> void:
 		bl.append_array(minis.blips())
 	if jobs and interior == "":
 		bl.append_array(jobs.blips())
+	if events and interior == "":
+		bl.append_array(events.blips())
 	used_cars = used_cars.filter(func(uc): return is_instance_valid(uc) and not uc.get("dead"))
 	for uc in used_cars:
 		if uc != player.vehicle:
@@ -3361,7 +4269,7 @@ func _route_tail(dt: float, est_lbl: String) -> void:
 		hud.map_route = route_path(player.global_position, rtgt) if rtgt != Vector3.INF and interior == "" else PackedVector3Array()
 	hud.clock.text = "%02d:%02d" % [int(tod), int(fmod(tod, 1.0) * 60.0)]
 	autosave_t += dt
-	if autosave_t > 60.0 and shot == "":
+	if autosave_t > 60.0 and shot == "" and not (autobench and autobench.running):
 		autosave_t = 0.0
 		ui.save_game()
 	hud.map_player = player.global_position
@@ -3380,12 +4288,14 @@ func _route_tail(dt: float, est_lbl: String) -> void:
 			hud.hint.text = club_sys.hint(shop_action)
 		elif shop_action in PLACE_ACTS:
 			hud.hint.text = places.hint(shop_action)
+		elif shop_action in MALL_ACTS:
+			hud.hint.text = mall.hint(shop_action)
 		elif shop_action.begins_with("job_"):
 			hud.hint.text = jobs.hint(shop_action)
 		else:
 			hud.hint.text = estate.hint(shop_action, act_target)
 	elif shop_action in ["enter", "exit", "buy", "eat", "rob", "snack", "sleep", "tune"]:
-		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(shop_near.trim_prefix("v_"), "") + (" (Vila do Farol)" if shop_near.begins_with("v_") else "") + " · toque em " + hud.shop_label
+		hud.hint.text = {"guns": "AMMU★NATION", "cars": "Concessionária", "clothes": "Loja de roupas", "food": "Lanchonete · lanche $12 (+50 de vida)", "shop24": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "shop24b": "Loja 24h" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)"), "safe": "Casa segura · dormir salva o jogo", "tuning": "Oficina tuning", "gas": "Posto · conveniência" + (" · ASSALTE o caixa" if shop_action == "rob" else " · salgadinho $5 (+15 de vida)")}.get(stype(shop_near), "") + (" · ASSALTE o caixa" if shop_action == "rob" and stype(shop_near) not in ["shop24", "shop24b", "gas"] else "") + (" (Vila do Farol)" if shop_near.begins_with("v_") else "") + (" (Shopping)" if shop_near.begins_with("mall_") else "") + " · toque em " + hud.shop_label
 	else:
 		hud.hint.text = ""
 	if _tp_in: _ts("k_route_text")
@@ -3450,6 +4360,92 @@ func _test9(v: String) -> void:
 	if v == "seatgrid":
 		_seatgrid()
 		return
+	if v == "pvoice":
+		# Lote 47: falas do protagonista — carregamento, prioridade, esperas, sorteio e ganchos
+		var pv = pvoice
+		if frames == 5:
+			set_meta("pv_t0", Time.get_ticks_msec())
+		if frames > 5 and not has_meta("pv_ready") and pv._streams.size() >= 34:
+			set_meta("pv_ready", frames)
+			print("PVO loaded=", pv._streams.size(), " ms=", Time.get_ticks_msec() - int(get_meta("pv_t0")), " frame=", frames)
+			# sorteio: 60 escolhas por categoria, nenhuma repetição seguida e distribuição igual
+			for c in ["hurt", "fall", "crash_npc", "mg_miss", "steal_empty"]:
+				var cnt := {}
+				var rep := 0
+				var prev := ""
+				for k in 60:
+					var f: String = pv._pick(c)
+					cnt[f] = cnt.get(f, 0) + 1
+					if f == prev:
+						rep += 1
+					prev = f
+				print("PVO bag ", c, " repeats=", rep, " counts=", cnt.values())
+			pv.log_lines.clear()
+			pv._p.stop()
+			pv._cur_pri = -1
+			pv._next_ok = 0.0
+			pv._cat_t.clear()
+			set_meta("pv_s", 0)
+		if has_meta("pv_ready"):
+			var st: int = get_meta("pv_s")
+			var ms: int = Time.get_ticks_msec()
+			if not has_meta("pv_ms"):
+				set_meta("pv_ms", ms)
+			var el: int = ms - int(get_meta("pv_ms"))
+			# passos por tempo real (o áudio anda em tempo real)
+			var steps := [
+				[0, func(): hp -= 20.0],                                  # dano forte → hurt
+				[150, func(): hp -= 25.0],                                # de novo: espera
+				[300, func(): pv.minigame(true)],                         # prioridade menor com voz tocando
+				[450, func(): pv.say("fall")],                            # mesma prioridade: não corta
+				[4500, func(): wanted = 1],                               # estrela acende → police
+				[4700, func(): wanted = 2],                               # subir de 1 p/ 2 não fala
+				[9000, func(): pv.car_hit_vehicle(11.0); pv.car_crash(12.0)],   # batida em carro → crash_npc (sem "parede")
+				[14000, func(): pv.car_crash(13.0)],                      # parede/poste
+				[14100, func(): pv.car_crash(13.0)],                      # batida contínua: barrada
+				[19000, func(): pv.say("mg_hit")],
+				[19100, func(): pv.say("fall")],                          # alta corta normal
+				[24000, func(): hp -= 3.0],                               # dano pequeno: nada
+				[24500, func(): wanted = 0; pv.idle_force()],
+			]
+			while st < steps.size() and el >= int(steps[st][0]):
+				steps[st][1].call()
+				st += 1
+				set_meta("pv_s", st)
+			if st >= steps.size() and el > 27000 and not has_meta("pv_done"):
+				set_meta("pv_done", 1)
+				for l in pv.log_lines:
+					print("PVO ", l)
+				get_tree().quit()
+		return
+	if v == "banana":
+		# Lote 47: pega a banana na cabana do mirante, atira, troca na roleta, morre/renasce e ela volta
+		if frames == 8:
+			combat.owned["pistol"] = true
+			combat.ammo["pistol"] = 24
+			player.global_position = city.banana_spot + Vector3(3.0, -0.5, 0)
+		if frames == 20:
+			player.global_position = city.banana_spot + Vector3(0, -0.9, 0)
+		if frames == 40:
+			print("BAN pick taken=", _banana_taken, " banana=", combat.banana, " w=", combat.weapon, " vid=", combat.vid("pistol"), " owned=", combat.owned_variants("pistol"), " label=", combat.label())
+			cam_yaw = 0.0
+			cam_pitch = -0.15
+		if frames >= 50 and frames <= 110 and frames % 20 == 10:
+			var nb: int = combat.banana
+			combat.cool = 0.0
+			combat.shoot()
+			print("BAN shot f=", frames, " ", nb, "->", combat.banana, " rockets=", combat.rockets.size())
+		if frames == 130:
+			print("BAN after rockets=", combat.rockets.size(), " label=", combat.label())
+			combat.cycle_variant("pistol", 1)
+			print("BAN cycle vid=", combat.vid("pistol"), " label=", combat.label())
+			combat.cycle_variant("pistol", 1)
+			print("BAN cycle2 vid=", combat.vid("pistol"), " label=", combat.label())
+		if frames == 150:
+			reset_world()
+			print("BAN reset taken=", _banana_taken, " vis=", _banana_n.visible)
+		if frames == 170:
+			get_viewport().get_texture().get_image().save_png(shot.get_base_dir() + "/banana_hand.png")
 	if v in ["swimpose", "gun1", "gun2", "gun3"]:
 		if frames == 4:
 			if v == "swimpose":
@@ -3591,7 +4587,7 @@ func _test9(v: String) -> void:
 	if v == "freedive":
 		if frames == 4:
 			player.global_position = Vector3(world2.SHORE_X + 60.0, 0.3, 30.0)
-		if frames > 6 and frames < 30:
+		if frames > 6 and frames < (int(OS.get_environment("FDDOWN")) if OS.get_environment("FDDOWN") != "" else 30):
 			hud.jump_held = true
 		if frames == 30:
 			hud.jump_held = false
@@ -3599,8 +4595,15 @@ func _test9(v: String) -> void:
 			hud.rise_held = true
 		if frames == 75:
 			hud.rise_held = false
+		if OS.get_environment("FDTOP") != "":
+			cam_pitch = -1.0
+			cam_mode = 2
+		if frames == 10 and OS.get_environment("FDSHARK") != "":
+			_add_shark(player.global_position + Vector3(25, 0, 0))
+		if frames % 6 == 0 and not sharks.is_empty():
+			print("FDS ", frames, " sy=", snappedf(sharks[0].n.global_position.y, 0.1), " sd=", snappedf(sharks[0].n.global_position.distance_to(player.global_position), 0.1), " hp=", snappedf(hp, 1))
 		if frames % 6 == 0:
-			print("FDV ", frames, " y=", snappedf(player.global_position.y, 0.1), " uw=", player.underwater, " btn=", hud.buttons.has("rise"))
+			print("FDV ", frames, " y=", snappedf(player.global_position.y, 0.1), " uw=", player.underwater, " btn=", hud.buttons.has("rise"), " cam=", snappedf(cam.global_position.y, 0.1), " d=", snappedf(cam.global_position.distance_to(player.global_position), 0.1), " swim=", player.swimming)
 	if v == "steps":
 		for spot in [Vector3(0, 0.3, 30), Vector3(200, 1.3, 0), Vector3(-300, 0.3, 120), world2.fish_spots[0][0], Vector3(world2.SHORE_X + 30, 0.3, 40)]:
 			if frames == 4:
@@ -3685,6 +4688,98 @@ func _test9(v: String) -> void:
 				if n.emitting:
 					parts += 1
 			print("SOAK ", frames, " nodes=", get_tree().get_node_count(), " tmp=", get_tree().get_nodes_in_group("tmp").size(), " rigid=", rb, " emit=", parts, " cars=", cars.filter(func(c): return is_instance_valid(c)).size(), " wrecks=", cars.filter(func(c): return is_instance_valid(c) and c.get("dead")).size(), " peds=", peds.filter(func(q): return is_instance_valid(q) and not q.down).size(), " agents=", traffic_sys.agents.size(), " props_down=", city.props.filter(func(x): return not x.alive).size(), " dc=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " dead=", combat.dead, " wanted=", wanted)
+	if v == "dcwho2" and frames == 14:
+		# (Lote 57) só o que a câmera vê (frustum + distância de visibilidade); conta superfícies = draw calls
+		var planes: Array = cam.get_frustum()
+		var cp: Vector3 = cam.global_position
+		var agg := {}
+		var shd := {}
+		var tot := 0
+		var tots := 0
+		for n in get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+			var gi: GeometryInstance3D = n
+			if not gi.is_visible_in_tree() or not (gi.layers & cam.cull_mask):
+				continue
+			var ab: AABB = gi.global_transform * gi.get_aabb()
+			var inside := true
+			for pl in planes:
+				var pp: Plane = pl
+				var c := ab.get_center()
+				var e := ab.size * 0.5
+				var r := absf(pp.normal.x) * e.x + absf(pp.normal.y) * e.y + absf(pp.normal.z) * e.z
+				if pp.distance_to(c) > r:
+					inside = false
+					break
+			var dd: float = cp.distance_to(ab.get_center()) - ab.size.length() * 0.5
+			if gi.visibility_range_end > 0.0 and dd > gi.visibility_range_end:
+				inside = false
+			if gi.visibility_range_begin > 0.0 and dd < gi.visibility_range_begin - 4.0:
+				inside = false
+			var surf := 1
+			if gi is MeshInstance3D and gi.mesh:
+				surf = gi.mesh.get_surface_count()
+			var o: Node = gi
+			var path := ""
+			while o != null and o != self and o != get_tree().root:
+				if o is Car or o.get_script() == Arcade:
+					path = "car"
+					break
+				if o is Humanoid:
+					path = "person"
+					break
+				o = o.get_parent()
+			if path == "":
+				path = str(gi.get_parent().name) + "/" + gi.get_class() + "/" + (str(gi.name).left(14))
+			var shadow_only: bool = gi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			if shadow_only:
+				if cp.distance_to(ab.get_center()) - ab.size.length() * 0.5 < 75.0:
+					shd[path] = shd.get(path, 0) + surf
+				continue
+			if not inside:
+				continue
+			agg[path] = agg.get(path, 0) + surf
+			tot += surf
+			if OS.get_environment("DCCITY") != "" and (gi.get_parent() == city or str(gi.get_parent().name).begins_with(OS.get_environment("DCCITY"))) and gi is MeshInstance3D:
+				var mn := ""
+				for si2 in surf:
+					var mm2: Material = gi.get_active_material(si2)
+					mn += (mm2.resource_name if mm2 else "null") + mm2.get_class().left(6) + ("" if not (mm2 is StandardMaterial3D) else ("/vc" if mm2.vertex_color_use_as_albedo else "") + ("/t" if mm2.albedo_texture else "")) + ","
+				print("DCC ", gi.get_parent().name, " sz=", ab.size.snapped(Vector3.ONE), " c=", ab.get_center().snapped(Vector3.ONE), " s=", surf, " ", gi.mesh.resource_name if gi.mesh else "", " m=", mn.left(160))
+		if OS.get_environment("DCMAT") != "":
+			var mt := {}
+			for n2 in city.get_children():
+				if n2 is MeshInstance3D and n2.mesh and n2.is_visible_in_tree() and n2.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+					for si in n2.mesh.get_surface_count():
+						var m2: Material = n2.get_active_material(si)
+						var k2 := "null"
+						if m2 is StandardMaterial3D:
+							var sm: StandardMaterial3D = m2
+							k2 = "%s tex=%s vc=%s a=%d emi=%s cull=%d tri=%s" % [sm.resource_name, sm.albedo_texture != null, sm.vertex_color_use_as_albedo, sm.transparency, sm.emission_enabled, sm.cull_mode, sm.uv1_triplanar]
+						elif m2:
+							k2 = m2.get_class()
+						mt[k2] = mt.get(k2, 0) + 1
+			var km: Array = mt.keys()
+			km.sort_custom(func(a, b): return mt[a] > mt[b])
+			print("DCM materials=", km.size())
+			for k in km:
+				print("DCM ", mt[k], " ", k)
+		print("DC2 visible_surfaces=", tot, " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		var ks: Array = agg.keys()
+		ks.sort_custom(func(a, b): return agg[a] > agg[b])
+		for k in ks.slice(0, 30):
+			print("DC2 ", k, " ", agg[k])
+		var ks2: Array = shd.keys()
+		ks2.sort_custom(func(a, b): return shd[a] > shd[b])
+		for k in ks2.slice(0, 10):
+			print("DC2SH ", k, " ", shd[k])
+	if v == "dcwho2" and frames == 10:
+		var sp9: Array = [Vector3(0, 0.3, -32), 0.0]
+		if OS.get_environment("DCPOS") != "":
+			var q9 := OS.get_environment("DCPOS").split(",")
+			sp9 = [Vector3(float(q9[0]), 0.3, float(q9[1])), float(q9[2]) if q9.size() > 2 else 0.0]
+		player.global_position = sp9[0]
+		cam_yaw = sp9[1]
+		cam_pitch = -0.15
 	if v == "dcwho" and frames == 14:
 		# quem são as instâncias visíveis (cada uma = 1+ draw call)
 		var cnt := {}
@@ -3893,7 +4988,7 @@ func _test9(v: String) -> void:
 			cam_yaw = 1.6
 			cam_pitch = -0.1
 			for i in 5:
-				var cs = _spawn_car(Vector3(-76.0 - i * 6.0, 0.8 + (1.2 if i == 4 else 0.0), 38.0), PI * 0.5, Color(0.7, 0.2, 0.2), false, "sedan")
+				var cs = _spawn_car(Vector3(-76.0 - i * 6.0, 0.8 + (1.2 if i == 4 else 0.0), 38.0), PI * 0.5, Color(0.7, 0.2, 0.2), false, OS.get_environment("SUSPK") if OS.get_environment("SUSPK") != "" else "sedan")
 				cs.set_meta("st", i)
 				if i < 4:
 					TUNING._susp(cs, i)
@@ -3902,7 +4997,12 @@ func _test9(v: String) -> void:
 			for cs2 in cars:
 				if is_instance_valid(cs2) and cs2.has_meta("st"):
 					var w0 = cs2.wheels[0]
-					line += " | %d y=%.3f vy=%.2f rest=%.2f k=%.0f c=%s" % [cs2.get_meta("st"), cs2.global_position.y, cs2.linear_velocity.y, w0.wheel_rest_length, w0.suspension_stiffness, w0.is_in_contact()]
+					var bmin := 99.0
+					for mi9 in cs2.model_root.find_children("*", "MeshInstance3D", true, false):
+						if mi9.visible and mi9.mesh != null and mi9.name != "lod":
+							var ab: AABB = mi9.global_transform * mi9.get_aabb()
+							bmin = minf(bmin, ab.position.y)
+					line += " | %d y=%.3f rest=%.2f c=%s body=%.3f wb=%.3f" % [cs2.get_meta("st"), cs2.global_position.y, w0.wheel_rest_length, w0.is_in_contact(), bmin, w0.global_position.y - w0.wheel_radius]
 			print(line)
 	if v == "midlod":
 		# LOD intermediário dos carros: mesma vista com e sem (draw calls + fotos para comparar)
@@ -4244,7 +5344,87 @@ func _test9(v: String) -> void:
 					"nocity": world2.visible = false
 	if v == "bench":
 		var spots := [[Vector3(0, 0.3, -32), 0.0], [Vector3(-64, 0.3, 40), 1.6], [Vector3(120, 0.3, -96), 3.1], [Vector3(250, 1.3, 30), -1.57], [Vector3(-40, 0.3, 230), 0.8], [Vector3(60, 0.3, 140), 2.4]]
+		if OS.get_environment("BVILA") != "":
+			spots = [[Vector3(205, 0.3, -542), 0.0], [Vector3(205, 0.3, -542), 1.57], [Vector3(205, 0.3, -542), 3.14], [Vector3(160, 0.3, -600), -1.57], [Vector3(250, 0.3, -620), 0.8], [Vector3(210, 0.3, -500), 0.0]]
+		if frames == 6 and OS.get_environment("BNOSH") == "1" and sun:
+			sun.shadow_enabled = false
+		if frames == 8 and OS.get_environment("BSHOFF") != "":
+			var cat := OS.get_environment("BSHOFF")
+			var cnt := 0
+			for gi in get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+				var a: Node = gi
+				var c := "other"
+				while a != null:
+					if a.get("model_root") != null:
+						c = "cars"; break
+					if a.has_method("set_far"):
+						c = "peds"; break
+					if a == city:
+						c = "city"; break
+					a = a.get_parent()
+				if c == cat:
+					gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					cnt += 1
+			print("BSHOFF ", cat, " ", cnt)
+		if frames >= 8 and OS.get_environment("BHIDE") != "" and frames % 7 == 1:
+			var hc := OS.get_environment("BHIDE")
+			for gi in get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+				var a: Node = gi
+				var c := "other"
+				while a != null:
+					if a.get("model_root") != null:
+						c = "cars"; break
+					if a.has_method("set_far"):
+						c = "peds"; break
+					if a == city:
+						c = "city"; break
+					if a == world2:
+						c = "world2"; break
+					a = a.get_parent()
+				if c == hc:
+					gi.visible = false
+		if frames == 9 and OS.get_environment("BSHLIST") == "1":
+			var cam3 := get_viewport().get_camera_3d()
+			var agg := {}
+			for gi in get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+				var mi: GeometryInstance3D = gi
+				var msh: Mesh = mi.mesh if mi is MeshInstance3D else (mi.multimesh.mesh if mi is MultiMeshInstance3D and mi.multimesh else null)
+				var mult: int = mi.multimesh.instance_count if mi is MultiMeshInstance3D and mi.multimesh else 1
+				if mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF or msh == null or not mi.is_visible_in_tree():
+					continue
+				var a: Node = mi
+				var top: Node = mi
+				var c := "other"
+				while a != null and a != self:
+					if a.get("model_root") != null:
+						c = "cars"; break
+					if a.has_method("set_far"):
+						c = "peds"; break
+					top = a
+					a = a.get_parent()
+				if c != "other":
+					continue
+				var aabb: AABB = mi.global_transform * mi.get_aabb()
+				var tri := 0
+				var am: ArrayMesh = msh as ArrayMesh
+				if am:
+					for si in am.get_surface_count():
+						tri += am.surface_get_array_index_len(si) / 3 if am.surface_get_array_index_len(si) > 0 else am.surface_get_array_len(si) / 3
+				tri *= mult
+				if cam3 and aabb.get_center().distance_to(cam3.global_position) > 120.0 + aabb.size.length() * 0.5:
+					continue
+				var scr = top.get_script()
+				var k: String = (scr.resource_path.get_file() if scr else str(top.name)) + "/" + str(mi.get_parent().name).left(14) + "/" + str(mi.name).left(12) + " " + (msh.resource_name if msh else "") + " " + str(msh.get_class()) + " y=" + str(int(aabb.position.y)) + ".." + str(int(aabb.end.y)) + " sz=" + str(int(aabb.size.x)) + "x" + str(int(aabb.size.z))
+				agg[k] = agg.get(k, 0) + tri
+			var ks := agg.keys()
+			ks.sort_custom(func(x, y): return agg[x] > agg[y])
+			for k in ks.slice(0, 30):
+				print("BSHL ", agg[k], " ", k)
 		var si: int = (frames - 10) / 14
+		if frames >= 10 and si < spots.size() and (frames - 10) % 14 == 13:
+			print("BSPOT ", si, " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " objs=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
+			var vpr := get_viewport().get_viewport_rid()
+			print("BSPLIT ", si, " vis_dc=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME), " vis_tri=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME), " sh_dc=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME), " sh_tri=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME), " sh_obj=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
 		if frames >= 10 and si < spots.size():
 			var f: int = (frames - 10) % 14
 			if f == 0:
@@ -4758,11 +5938,27 @@ func _test9(v: String) -> void:
 				hud.joy = Vector2(0, -0.45) if frames < int(OS.get_environment("WSTOP") if OS.get_environment("WSTOP") != "" else "9999") else Vector2.ZERO
 				if frames % 10 == 0:
 					print("WLK ", frames, " pos=", player.global_position.snapped(Vector3(0.1, 0.1, 0.1)), " stream=", player.in_stream, " flow=", city.stream_flow(player.global_position).snapped(Vector3(0.1, 0.1, 0.1)))
+			if OS.get_environment("BLITZT") != "" and frames % 40 == 0:
+				print("BLZ ", frames, " p=", player.global_position.snapped(Vector3.ONE * 0.1), " wanted=", wanted, " state=", armybase.state if armybase else "-")
+			if OS.get_environment("DRAGT") != "" and frames == 20:
+				combat.knockdown(Vector3(16, 1.5, 0), 3.0)
+			if OS.get_environment("BLOODW") != "":
+				if frames == 20:
+					blood_water(player.global_position, 40.0)
+				if frames % 40 == 0:
+					print("BLW ", frames, " spots=", blood_spots.size(), " sharks=", sharks.size(), " swim=", player.swimming, " sd=", snappedf(world2.sea_dist(player.global_position.x, player.global_position.z), 1), " r=", (snappedf(blood_spots[0].n.scale.x, 0.1) if not blood_spots.is_empty() else 0.0))
 			if OS.get_environment("CAM") != "":
 				var cs := OS.get_environment("CAM").split(",")
 				cine_cam = true
 				cam.global_position = Vector3(float(cs[0]), float(cs[1]), float(cs[2]))
 				cam.look_at(Vector3(tt.x, float(OS.get_environment("TY")), tt.z))
+			if OS.get_environment("BOAR") != "" and islets != null:
+				for a in islets.animals:
+					if is_instance_valid(a) and a.kind == "javali":
+						a.process_mode = Node.PROCESS_MODE_DISABLED
+						a.global_position = Vector3(tt.x, islets.ground_h(tt.x, tt.z), tt.z)
+						a.rotation.y = float(OS.get_environment("BOAR"))
+						break
 			if OS.get_environment("RAYY") != "" and frames == 25:
 				var cs2 := OS.get_environment("CAM").split(",")
 				var c0 := Vector3(float(cs2[0]), float(cs2[1]), float(cs2[2]))
@@ -6480,8 +7676,11 @@ func _test_views() -> void:
 		if frames == 4:
 			player.global_position = Vector3(city._center(3), 30.0, -0.5 * city.CELL)
 			cam_pitch = -0.5
-		if frames % 6 == 0 and frames < 90:
-			print("FALL ", frames, " y=", snappedf(player.global_position.y, 0.1), " rag=", player.body.ragdolled, " down=", snappedf(combat.down_t, 0.1), " hp=", snappedf(hp, 0.1), " pose=", player.body.pose, " wounds=", player.body.wounds)
+		if frames % 6 == 0 and frames < 300:
+			var _hy: float = player.body.parts[0].global_position.y if player.body.parts.size() > 0 and is_instance_valid(player.body.parts[0]) else 0.0
+			print("FALL ", frames, " y=", snappedf(player.global_position.y, 0.1), " hipy=", snappedf(_hy, 0.1), " rag=", player.body.ragdolled, " down=", snappedf(combat.down_t, 0.1), " hp=", snappedf(hp, 0.1), " pose=", player.body.pose, " wounds=", player.body.wounds)
+	if v == "autobench" and frames == 10:
+		autobench.start()
 	if v == "deathui":
 		if frames == 6:
 			hp = 0.0
@@ -6489,6 +7688,13 @@ func _test_views() -> void:
 			print("DTH ", frames, " ms=", Time.get_ticks_msec() - combat._dead_ms, " dead=", combat.dead, " ts=", snappedf(Engine.time_scale, 0.01), " btn=", ui._resp != null, " load=", ui._load != null)
 		if frames == 40 and ui._resp:
 			ui._resp.pressed.emit()
+		# Lote 49: tempo de cada quadro depois de renascer (com a tela de carregamento ou não)
+		if frames >= 38 and frames < 260:
+			var nowu := Time.get_ticks_usec()
+			var dq: int = nowu - int(get_meta("dfr", nowu))
+			set_meta("dfr", nowu)
+			if dq > 30000:
+				print("DFR ", frames, " ms=", dq / 1000, " load=", ui._load != null, " cars=", cars.size(), " peds=", peds.size(), " nodes=", get_tree().get_node_count())
 	if v == "safedoor":
 		var hg: Vector3 = city.safehouse.door_hinge
 		var outd := -signf(city.safehouse.spawn.z - hg.z)
@@ -6730,7 +7936,7 @@ func _test_views() -> void:
 			_shop_action()
 		if frames % 30 == 0:
 			print("TAXI ", frames, " veh=", player.vehicle.kind if player.vehicle else "-", " active=", missions.active, " st=", missions.taxi_state, " obj=", missions.obj_pos, " text=", missions.text)
-	if v in ["phone", "phonecam", "selfie", "fpphoto", "call190", "call192", "call666", "uber", "uberwork"]:
+	if v in ["phone", "phonecam", "selfie", "fpphoto", "call190", "call192", "call666", "uber", "uberwork", "uberwall"]:
 		if frames == 4:
 			player.global_position = city._center(3) * Vector3(1, 0, 0) + Vector3(0, 0.3, city._center(3) - city.BLOCK * 0.5 + 1.6)
 		if v == "phone" and frames == 10:
@@ -6786,6 +7992,16 @@ func _test_views() -> void:
 				tries += 1
 				call_666()
 			print("PHN 666 tries=", tries)
+		# (Lote 57) Uber com rota forçada atravessando a obra: tem que perceber o muro, dar ré e achar outra rua
+		if v == "uberwall" and frames == 10:
+			player.global_position = Vector3(32, 1.0, -345)
+			var cw = _spawn_car(Vector3(32, 0.8, -232), PI, Color(0.12, 0.12, 0.13), false, "sedan")
+			cw.set_meta("uber", true)
+			seat_npc(cw)
+			missions.ride = {"car": cw, "dest": Vector3(-50, 0, -345), "name": "teste", "path": PackedVector3Array([Vector3(32, 0, -232), Vector3(32, 0, -330), Vector3(32, 0, -345)]), "i": 1, "state": "coming", "fare": 0}
+		if v == "uberwall" and frames > 10 and frames % 80 == 0 and not missions.ride.is_empty():
+			var rw = missions.ride.car
+			print("UBW ", frames, " pos=", rw.global_position.snapped(Vector3.ONE), " v=", snappedf(rw.linear_velocity.length(), 0.1), " i=", missions.ride.i, "/", missions.ride.path.size(), " wall=", snappedf(rw.get_meta("dt_wall", 99.0), 0.1), " blocks=", rg_blocks.size(), " dpl=", snappedf(rw.global_position.distance_to(player.global_position), 1))
 		if v == "uber" and frames == 10:
 			missions.request_ride(city.hospital_pos, "Hospital")
 		if v == "uber" and frames > 10 and missions.ride_car() != null and player.vehicle == null:
@@ -6945,6 +8161,227 @@ func _test_views() -> void:
 			cam_yaw = get_meta("moto").rotation.y + PI * 0.5
 			cam_idle = 999.0
 			cam_pitch = -0.1
+	if v == "l45":
+		var sc := OS.get_environment("L45")
+		if frames == 4:
+			player.global_position = my_car.door_world()
+		if sc == "home":
+			if frames == 5:
+				new_game()
+			if frames == 25:
+				var hv: Dictionary = city.estates.get("vila", {})
+				print("L45 home vila=", hv.get("door", "-"), " spawn=", spawn_point().snapped(Vector3.ONE * 0.1), " owned=", estate.owned.keys(), " home=", estate.home, " start=", estate.start,
+					" car=", my_car.kind, " ", my_car.global_position.snapped(Vector3.ONE * 0.1), " old=", my_car.has_meta("old"), " safe_owned=", estate.owns_safe())
+				print("L45 act_safe=", estate.action_at(city.estates.safe.door), " act_bed=", estate.action_at(city.estates.vila.bed))
+			if frames >= 25 and city.estates.has("vila"):
+				var hv2: Dictionary = city.estates.vila
+				var outd: Vector3 = (hv2.door - hv2.spawn)
+				outd.y = 0
+				outd = outd.normalized()
+				var ppos: Vector3 = hv2.spawn + Vector3(0, 0.1, 0) if OS.get_environment("HOMEIN") != "" else hv2.door + outd * 7.0 + Vector3(0, 0.2, 0)
+				player.global_position = ppos
+				player.velocity = Vector3.ZERO
+				var lk: Vector3 = (hv2.bed if OS.get_environment("HOMEIN") != "" else hv2.door) - ppos
+				cam_yaw = atan2(lk.x, lk.z) + PI
+				cam_pitch = 0.15
+		if sc == "ev":
+			var ek := OS.get_environment("EV")
+			if frames == 3 and OS.get_environment("EVPOS") != "":
+				var ep := OS.get_environment("EVPOS").split(",")
+				player.global_position = Vector3(float(ep[0]), 0.3, float(ep[1]))
+				player.global_position.y = ground_at(player.global_position + Vector3(0, 3, 0), [], 5.0) + 0.1
+			if frames == 20:
+				print("L45 ev force ", ek, " -> ", events.force(ek))
+			if frames > 20 and frames % 20 == 0:
+				var ss := []
+				for e in events.list:
+					var info: String = "%s/%s t=%.0f d=%.0f" % [e.kind, e.state, e.t, player.global_position.distance_to(e.get("pos", Vector3.ZERO))]
+					if e.kind == "medic" and e.has("van") and is_instance_valid(e.van):
+						info += " van_d=%.0f crew=%d" % [e.van.global_position.distance_to(e.pos), e.crew.size()]
+					if e.kind in ["gangwar"]:
+						info += " a=%d b=%d" % [e.ga.filter(func(x): return is_instance_valid(x) and not x.down).size(), e.gb.filter(func(x): return is_instance_valid(x) and not x.down).size()]
+					if e.kind in ["gangcops"]:
+						info += " g=%d c=%d" % [e.gs.filter(func(x): return is_instance_valid(x) and not x.down).size(), e.cops.filter(func(x): return is_instance_valid(x) and not x.down).size()]
+					if e.kind == "race":
+						info += " idx=%s" % str(e.idx)
+					ss.append(info)
+				print("L45 evs ", frames, " ", ss, " cases=", incidents.cases.size(), " money=", money, " wanted=", wanted)
+			if frames == 60 and ek == "mug":
+				for e in events.list:
+					if e.kind == "mug":
+						e.robber.global_position = player.global_position + Vector3(4, 0.3, 0)
+		if frames == 6 and sc in ["side", "roof", "die"]:
+			_toggle_car()
+		if frames == 50 and sc in ["side", "roof"]:
+			var b := Basis(Vector3(0, 0, 1), -PI * 0.5 if sc == "side" else PI)
+			my_car.global_transform = Transform3D(b, my_car.global_position + Vector3(0, 1.2, 0))
+			my_car.linear_velocity = Vector3.ZERO
+			my_car.angular_velocity = Vector3.ZERO
+			_on_flipped(my_car)
+		if sc == "place":
+			if frames == 8:
+				print("L45 place start pp=", player.global_position, " r=", director.spawn("bld", "hut", "Casinha"))
+			if frames > 10 and frames < 70:
+				director.jv = Vector2(0.6, -1.0).limit_length(1.0)
+			if frames == 70:
+				director.jv = Vector2.ZERO
+				print("L45 place mpos=", director._mpos, " dist=", snappedf(director._mpos.distance_to(player.global_position), 0.1), " hud=", hud.visible, " placing=", director.placing)
+			if frames == 74:
+				var n0: int = director.spawned.size()
+				director.confirm_place()
+				print("L45 place done spawned=", director.spawned.size() - n0, " placing=", director.placing, " hud=", hud.visible, " pp=", player.global_position)
+			if frames == 80:
+				director.spawn("ene", "gang_g", "Gangue Verde")
+			if frames == 120:
+				director.cancel_place()
+				print("L45 place cancel placing=", director.placing, " hud=", hud.visible, " block=", hud.input_block)
+		if sc == "god":
+			if frames == 6:
+				god = true
+			if frames >= 20 and frames % 30 == 0 and frames < 200:
+				explode_at(player.global_position + Vector3(1.5, 0.3, 0), 8.0, 400.0)
+			if frames % 15 == 0:
+				print("L45 god ", frames, " hp=", hp, " dead=", combat.dead, " down=", snappedf(combat.down_t, 0.1))
+		if frames == 50 and sc == "die":
+			combat.kill_now()
+		if frames == 6 and sc == "cop":
+			wanted = 2
+			police._spawn_unit("moto", 1, player.global_position)
+			police._spawn_unit("car", 1, player.global_position)
+		if frames == 30 and sc == "cop":
+			for u in police.units.duplicate():
+				var hit: bool = police.shoot_driver(u.car, 60.0)
+				print("L45 shot kind=", u.kind, " handled=", hit)
+		# Lote 46: dupla na viatura (motorista + carona visíveis) e tiro que atravessa a lataria
+		if sc == "pcar":
+			if frames == 6:
+				wanted = 1
+				police.knows = true
+				police._spawn_unit("car", 1, player.global_position)
+			if frames == 10 and police.units.size() > 0:
+				var c = police.units[0].car
+				var f: Vector3 = -cam.global_transform.basis.z
+				f.y = 0
+				f = f.normalized()
+				c.global_transform = Transform3D(Basis(Vector3.UP, atan2(f.x, f.z) + PI * float(OS.get_environment("PCROT") if OS.get_environment("PCROT") != "" else "0.5")), player.global_position + f * float(OS.get_environment("PCD") if OS.get_environment("PCD") != "" else "26") + Vector3(0, 0.6, 0))
+				c.linear_velocity = Vector3.ZERO
+				c.freeze = true
+				print("L46 pcar drv=", c.has_meta("drv_node"), " pas=", c.has_meta("pas_node"), " crew=", police.units[0].crew)
+				print("L46 seats drv=", c.get_meta("drv_node").position, " pas=", c.get_meta("pas_node").position, " seat=", c.seat)
+			if frames == 40 and police.units.size() > 0:
+				var c = police.units[0].car
+				print("L46 car ", c.global_position, " frz=", c.freeze, " out=", police.units[0].out)
+				for key in ["pas_node", "drv_node"]:
+					if not c.has_meta(key):
+						continue
+					var tgt: Vector3 = c.get_meta(key).global_transform * Vector3(0, 0.9, 0)
+					var from: Vector3 = player.global_position + Vector3(0, 1.4, 0)
+					if OS.get_environment("PCFRONT") == "1":
+						from = c.global_position + c.global_transform.basis.z * float(OS.get_environment("PCZ") if OS.get_environment("PCZ") != "" else "9") + Vector3(0, 1.0, 0)
+					print("L46 dist ", key, " ", snappedf(from.distance_to(tgt), 0.01))
+					var dir: Vector3 = (tgt - from).normalized()
+					var h: Dictionary = combat._ray_hit(from, dir, 80.0)
+					var vh: Dictionary = combat._vehicle_parts(from, dir, from.distance_to(h.pos) + 0.3, h.get("car"))
+					print("L46 shot ", key, " ray_car=", h.get("car") == c, " part=", vh.get("kind", "-"), " hd=", snappedf(from.distance_to(h.pos), 0.01), " col=", h.get("col"), " who=", h.get("who"))
+					if not vh.is_empty():
+						combat._hit_vehicle_part(vh, 30.0)
+			if frames > 10 and frames < 80 and police.units.size() > 0:
+				police.units[0].car.freeze = true
+			if frames == 70:
+				print("L46 after units=", police.units.size(), " crew=", police.units[0].crew if police.units.size() > 0 else -1, " cops=", police.cops.size(), " wanted=", wanted, " kills=", cop_kills)
+		if sc == "mall":
+			var js: Dictionary = city.mall.jewel
+			var cpj: Vector3 = js.counter + (js.counter - js.clerk).normalized() * 1.3
+			if frames == 6:
+				combat.owned["pistol"] = true
+				combat.weapon = "pistol"
+				player.global_position = cpj + Vector3(0, 0.3, 0)
+			if frames == 12:
+				print("L46 mall act=", shop_action, " near=", shop_near, " lbl=", hud.shop_label)
+				if shop_action == "jewel_rob":
+					_shop_action()
+			if frames == 14:
+				print("L46 mall rob=", not mall.rob.is_empty(), " wanted=", wanted, " heat=", heat, " money=", money)
+			if frames >= 16 and frames < 16 + mall.VITRINES.size() * 3 and (frames - 16) % 3 == 0:
+				var vi: int = (frames - 16) / 3
+				player.global_position = mall.vits[vi].pos + Vector3(0, 0.3, 1.0)
+			if frames >= 17 and frames < 17 + mall.VITRINES.size() * 3 and (frames - 17) % 3 == 0:
+				print("L46 mall grab act=", shop_action, " money=", money)
+				if shop_action == "jewel_grab":
+					_shop_action()
+			if frames == 40:
+				print("L46 mall done money=", money, " wanted=", wanted, " left=", mall.vits.filter(func(x): return not x.taken).size())
+				var sh: Dictionary = shop_of("mall_clothes")
+				player.global_position = sh.counter + (sh.counter - sh.clerk).normalized() * 1.3 + Vector3(0, 0.3, 0)
+			if frames == 44:
+				print("L46 mall clothes act=", shop_action, " near=", shop_near)
+				var sf: Dictionary = shop_of("mall_food")
+				player.global_position = sf.counter + (sf.counter - sf.clerk).normalized() * 1.3 + Vector3(0, 0.3, 0)
+			if frames == 48:
+				print("L46 mall food act=", shop_action, " near=", shop_near)
+				wanted = 0
+				player.global_position = mall.ELEV + Vector3(0, 0.5, 0)
+			if frames == 52:
+				print("L46 mall elev act=", shop_action)
+				if shop_action in PLACE_ACTS:
+					_shop_action()
+			if frames == 120 or frames == 200:
+				print("L46 mall elev ", frames, " player_y=", snappedf(player.global_position.y, 0.01), " act=", shop_action)
+		if sc == "ign":
+			if frames == 6:
+				_raise_wanted(8)
+				police.knows = true
+				police._spawn_unit("car", 3, player.global_position + Vector3(20, 0, 0))
+				ai_ignore = true
+				_raise_wanted(8)
+			if frames % 60 == 0:
+				print("L46 ign ", frames, " wanted=", wanted, " hp=", hp, " cops=", police.cops.size())
+		if frames == 6 and sc == "fly":
+			flyover.spawn(true)
+			flyover.spawn(false)
+		if sc == "dirwant":
+			if frames == 8:
+				_raise_wanted(14)
+			if frames == 260:
+				print("L45 dw start=", director.start(), " wanted=", wanted, " pp=", player.global_position.snapped(Vector3.ONE * 0.1))
+			if frames > 262 and frames < 360:
+				director.jv = Vector2(0.0, -1.0)
+			if frames == 360:
+				director.jv = Vector2.ZERO
+			if frames % 40 == 0:
+				var hd := -1.0
+				var hc := -1.0
+				if police.heli and is_instance_valid(police.heli):
+					hd = police.heli.global_position.distance_to(player.global_position)
+					hc = police.heli.global_position.distance_to(cam.global_position)
+				print("L45 dw ", frames, " wanted=", wanted, " pp=", player.global_position.snapped(Vector3.ONE * 0.1), " cam=", cam.global_position.snapped(Vector3.ONE), " heli_pl=", snappedf(hd, 0.1), " heli_cam=", snappedf(hc, 0.1), " hp=", hp, " dead=", combat.dead)
+		if sc == "dir":
+			if frames == 10:
+				print("L45 dir start=", director.start())
+			if frames > 12 and frames < 70:
+				director.jv = Vector2(0.3, -1.0)
+			if frames == 70:
+				director.jv = Vector2.ZERO
+				director._pitch = -0.5
+			if frames == 75:
+				for it in [["veh", "sport"], ["ene", "gang_g"], ["ene", "gang_p"], ["ani", "javali"], ["obj", "stack"], ["bld", "hut"], ["wpn", "all"]]:
+					print("L45 spawn ", it, " -> ", director.spawn(it[0], it[1], str(it[1])))
+					if director.placing:
+						director.confirm_place()
+			if frames % 20 == 0 and frames > 75:
+				var info := []
+				for n in director.spawned:
+					if is_instance_valid(n) and n.has_meta("fac"):
+						info.append([n.get_meta("fac"), int(n.hp), n.get("down"), (n.alt_target != null) if "alt_target" in n else (n.foe != null)])
+				print("L45 dir ", frames, " cam=", cam.global_position.snapped(Vector3.ONE * 0.1), " hud=", hud.visible, " pl_vis=", player.visible, " hp=", hp, " ", info)
+		if sc == "fly" and frames % 10 == 0 and flyover.craft and is_instance_valid(flyover.craft):
+			print("L45 fly ", frames, " ", flyover.kind, " pos=", flyover.craft.global_position.snapped(Vector3.ONE * 0.1))
+			cam_pitch = 0.6
+		if sc == "die" and frames >= 50 and frames <= 60:
+			print("L45 die ", frames, " dead=", combat.dead, " veh=", player.vehicle != null, " seated=", is_instance_valid(seated), " slump=", seated.slumped if is_instance_valid(seated) else "-", " body_vis=", player.visible)
+		if frames % 10 == 0 and frames > 40:
+			var up: Vector3 = my_car.global_basis.y
+			print("L45 ", frames, " anim=", vehanim.state, " veh=", player.vehicle != null, " seated=", is_instance_valid(seated), " slump=", seated.slumped if is_instance_valid(seated) else "-", " dead=", combat.dead, " up=", up.snapped(Vector3.ONE * 0.01), " pp=", player.global_position.snapped(Vector3.ONE * 0.1), " units=", police.units.size(), " drift=", traffic_sys.drifting.size() if "drifting" in traffic_sys else "-", " fly=", get_tree().get_nodes_in_group("tmp").filter(func(n): return n.get_parent() == flyover).size())
 	if v == "exitcar":
 		if frames == 4:
 			player.global_position = my_car.door_world()
@@ -7222,6 +8659,9 @@ func _shot_tick() -> void:
 		if frames % 20 == 0 or (frames > 100 and frames < 130): print("MOTO ", frames, " down=", player.vehicle.down, " roll=", snappedf(player.vehicle.global_transform.basis.x.y, 0.02), " v=", snappedf(player.vehicle.speed_kmh(), 1), " up=", snappedf(player.vehicle.global_transform.basis.y.y, 0.01), " pos=", player.vehicle.global_position.snapped(Vector3.ONE))
 	if shot_view == "motoride" and frames > 8 and frames % 20 == 0:
 		print("MOTO2 ", frames, " veh=", player.vehicle != null, " rag=", player.body.ragdolled if player.body else false)
+		if player.vehicle:
+			var vv = player.vehicle
+			print("MOTO3 frz=", vv.freeze, " slp=", vv.sleeping, " ci=", vv.custom_integrator, " ef=", snappedf(vv.engine_force, 1), " brk=", snappedf(vv.brake, 1), " thr=", vv.throttle, " bin=", vv.brake_in, " hold=", vv.get("hold"), " pm=", vv.process_mode, " contacts=", vv.wheels.map(func(w): return w.is_in_contact()), " lv=", vv.linear_velocity.snapped(Vector3.ONE*0.01), " gp=", vv.global_position, " m=", vv.mass, " gs=", vv.gravity_scale, " lk=", [vv.axis_lock_linear_x, vv.axis_lock_linear_y, vv.axis_lock_linear_z], " tr=", vv.wheels.map(func(w): return [w.use_as_traction, w.wheel_friction_slip, w.engine_force, w.brake, snappedf(w.get_rpm(), 1)]), " st=", PhysicsServer3D.body_get_mode(vv.get_rid()), " pe=", vv.get_parent().name, " dm=", vv.disable_mode, " cnt=", vv.get_colliding_bodies().map(func(b): return b.name))
 	if shot_view == "chute":
 		if frames == 5:
 			has_chute = true
@@ -7410,8 +8850,32 @@ func _rg_attach(p: Vector2, y := 0.0) -> Array:
 			best = [i, (cp - sa).length() / maxf(0.001, (sb - sa).length()), cp, d]
 	return best
 
+## (Lote 57) trechos fechados (um carro da IA travou numa parede ali): o GPS evita por 90 s
+var rg_blocks: Array = []      # [Vector2, expira_ms]
+func rg_block(p: Vector3) -> void:
+	var now := Time.get_ticks_msec()
+	var q := Vector2(p.x, p.z)
+	for bk in rg_blocks:
+		if (bk[0] as Vector2).distance_to(q) < 8.0:
+			bk[1] = now + 90000
+			return
+	rg_blocks.append([q, now + 90000])
+	if rg_blocks.size() > 12:
+		rg_blocks.pop_front()
+
+func _rg_pen(u: Vector2, v: Vector2) -> float:
+	for bk in rg_blocks:
+		var cp := Geometry2D.get_closest_point_to_segment(bk[0], u, v)
+		if cp.distance_to(bk[0]) < 11.0:
+			return 2000.0
+	return 0.0
+
 func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 	var out := PackedVector3Array()
+	if not rg_blocks.is_empty():
+		var now := Time.get_ticks_msec()
+		rg_blocks = rg_blocks.filter(func(bk): return int(bk[1]) > now)
+	var pen_on := not rg_blocks.is_empty()
 	if _rg_pts.is_empty():
 		_rg_build()
 	var a2 := Vector2(a.x, a.z)
@@ -7496,6 +8960,8 @@ func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 			if done.has(v):
 				continue
 			var nd2: float = ud + float(e[1])
+			if pen_on:
+				nd2 += _rg_pen(pts[u], pts[v])
 			if not dist.has(v) or nd2 < dist[v]:
 				dist[v] = nd2
 				prev[v] = u
@@ -7585,8 +9051,12 @@ func _spawn_population(first := true) -> void:
 		rng.randomize()
 	# carro do jogador na garagem da casa segura; motos na calçada em frente
 	var sh: Dictionary = city.safehouse
-	my_car = _spawn_car(sh.garage[0], sh.garage[1], Color(0.06, 0.2, 0.55), false, "sport")
+	var spec := _my_car_spec()
+	var old_car: bool = spec[0] != "safe"
+	my_car = _spawn_car(spec[1][0], spec[1][1], Color(0.06, 0.2, 0.55), false, "hatch" if old_car else "sport")
 	my_car.unlocked = true
+	if old_car:
+		_make_old_car(my_car)
 	if not my_car_mods.is_empty():
 		TUNING.apply(my_car, my_car_mods)
 	var mcols := [Color(0.05, 0.05, 0.06), Color(0.95, 0.6, 0.05), Color(0.1, 0.3, 0.75)]
@@ -7611,6 +9081,7 @@ func _spawn_population(first := true) -> void:
 		var pc = _spawn_car(pos, yaw, palette[k % palette.size()])
 		pc.parked = true
 	_lprof("  pop: carros parados")
+	await _pop_step()
 	# pedestres
 	# muito baixo: os poucos pedestres nascem perto do jogador
 	var near_loops: Array = []
@@ -7638,8 +9109,10 @@ func _spawn_population(first := true) -> void:
 	for p in peds:
 		p.died.connect(_on_ped_died)
 	_lprof("  pop: pedestres")
-	_spawn_places()
+	await _pop_step()
+	await _spawn_places()
 	_lprof("  pop: lugares (hospital, festas, racha)")
+	await _pop_step()
 	if dogs == null:
 		dogs = preload("res://scripts/dogs.gd").new()
 		add_child(dogs)
@@ -7647,8 +9120,10 @@ func _spawn_population(first := true) -> void:
 	if dogs:
 		dogs.spawn(peds, city.walk_loops, 6, 7, 0 if first else randi())
 	_lprof("  pop: cachorros")
+	await _pop_step()
 	_spawn_vehicles2()
 	_lprof("  pop: veiculos/transito")
+	await _pop_step()
 	_spawn_bridge_traffic()
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
@@ -7910,6 +9385,8 @@ func _spawn_places() -> void:
 			v.parked = true
 			v.set_meta("amb", true)
 			v._light_bar()          # giroflex + sirene (o jogador liga ao dirigir)
+	_lprof("  lugares: hospital")
+	await _pop_step()
 	# trabalhadores: operários/segurança na obra, seguranças na porta das lojas (sorteio próprio: o mapa não muda)
 	var wr := RandomNumberGenerator.new()
 	wr.seed = 913
@@ -7917,6 +9394,8 @@ func _spawn_places() -> void:
 		var g := _static_ped(ws[0], ws[1], [Color.WHITE, Color.WHITE, skin[wr.randi() % 3], hair[wr.randi() % 3]], ws[2])
 		g.set_meta("work", ws[2])
 	# (seguranças na porta das lojas removidos a pedido do usuário; só a boate tem segurança)
+	_lprof("  lugares: trabalhadores")
+	await _pop_step()
 	# racha: carros modificados e rodinhas de conversa
 	var rl: Dictionary = city.race_lot
 	if not rl.is_empty():
@@ -7931,6 +9410,23 @@ func _spawn_places() -> void:
 			_static_ped(rl.people[k][0], rl.people[k][1], [shirts[k % shirts.size()], Color(0.15, 0.17, 0.25), skin[k % 3], hair[k % 3]])
 		_static_ped(rl.giver + Vector3(0, 0, 1.6), PI, [Color(0.05, 0.05, 0.05), Color(0.05, 0.05, 0.05), skin[0], hair[0]])
 	_spawn_roof_party()
+	_lprof("  lugares: racha/terraços")
+	await _pop_step()
+	# Shopping (Lote 46): carros no estacionamento e clientes parados (vitrines, mesas, 1º andar)
+	var ml: Dictionary = city.mall
+	if not ml.is_empty():
+		var mk := ["sedan", "hatch", "suv", "sport", "pickup", "van", "super", "sedan"]
+		for k in ml.cars.size():
+			var sp: Array = ml.cars[k]
+			var c = _spawn_car(sp[0], sp[1], Color.from_hsv(rng.randf(), rng.randf_range(0.0, 0.7), rng.randf_range(0.15, 0.95)), false, mk[rng.randi() % mk.size()])
+			c.parked = true
+		var mshirts := [Color(0.95, 0.95, 0.95), Color(0.1, 0.1, 0.12), Color(0.75, 0.15, 0.25), Color(0.2, 0.35, 0.7), Color(0.85, 0.75, 0.55)]
+		for k in ml.people.size():
+			var pr: Array = ml.people[k]
+			var sq := _static_ped(pr[0] + Vector3(0, 0.05, 0), pr[1], [mshirts[k % mshirts.size()], Color(0.15, 0.15, 0.2), skin[k % 3], hair[k % 3]])
+			sq.set_meta("shopper", Rect2(-57.0, -270.5, 22.0, 12.0))     # Lote 47: reage a briga/tiro
+	_lprof("  lugares: shopping")
+	await _pop_step()
 	# viela das gangues: 2 gangsters passando serviço
 	for g in city.gang_hq.keys():
 		var hq: Dictionary = city.gang_hq[g]
@@ -8027,6 +9523,11 @@ func _spawn_vehicles2() -> void:
 	mj.set_meta("military", true)
 	var ma = _spawn_arcade("attack", world2.base_heli + Vector3(0, 0.1, 0), 0.0, Color(0.3, 0.34, 0.24))
 	ma.set_meta("military", true)
+	# Lote 55: tanque estacionado na base (dirigível; roubar = 5 estrelas)
+	if not world2.tank_parked.is_empty():
+		var tk = _spawn_arcade("tank", world2.tank_parked[0], world2.tank_parked[1], Color(0.3, 0.34, 0.2))
+		tk.set_meta("military", true)
+		tk.parked = true
 	# veículos do exército estacionados na base (roubar = 5 estrelas)
 	for mv in world2.mil_vehicles:
 		var mc = _spawn_car(mv[0], mv[1], Color(0.3, 0.33, 0.2), false, mv[2])
@@ -8117,6 +9618,8 @@ func _spawn_vehicles2() -> void:
 			pc.make_police()
 		pc.siren_on = false
 		pc.set_meta("patrol", true)
+		if pk == "":
+			police.add_partner(pc)
 		traffic_sys.add_agent(pc, pdirs[k][0], pdirs[k][1])
 	for k in 3:
 		var cp = Cop.new()
@@ -8146,12 +9649,37 @@ func race_reset_world(pos: Vector3) -> void:
 	if player.vehicle != null:
 		eject_player(Vector3.ZERO)
 	combat.reset_player_state(pos + Vector3(0, 0.3, 3.0))
-	reset_world()
-	await get_tree().process_frame
+	await reset_world_staged()
 	ui.loading(false)
+
+## Lote 49: renascer/preso/fim do racha sem travar. O mundo é refeito em ETAPAS, um pedaço por quadro
+## (limpeza → carros parados → pedestres → lugares → cachorros → trânsito → pontes/aeroporto/base),
+## sempre atrás da tela de carregamento, e a tela só sai depois de alguns quadros de "aquecimento"
+## (o 1º desenho dos carros/pessoas novos, as malhas do LOD médio e a física assentando acontecem
+## ainda com a tela). Antes tudo acontecia num quadro só e o 1º quadro depois da tela pagava o resto.
+var _pop_async := false
+func _pop_step() -> void:
+	if _pop_async:
+		await get_tree().process_frame
+func reset_world_staged() -> void:
+	_pop_async = true
+	await reset_world()
+	_pop_async = false
+	var t0 := Time.get_ticks_msec()
+	for i in 30:
+		await get_tree().process_frame
+		if i >= 6 and Time.get_ticks_msec() - t0 > 450:
+			break
+	_lprof("reset: aquecimento (%d ms)" % (Time.get_ticks_msec() - t0))
 
 func reset_world() -> void:
 	_lt = Time.get_ticks_msec()
+	banana_reset()
+	if director:
+		director.stop()
+		director.spawned.clear()
+	if events:
+		events.reset()
 	vehanim.cancel()
 	combat.release_hostage()
 	combat._surrender.clear()
@@ -8167,6 +9695,8 @@ func reset_world() -> void:
 		minis.reset()
 	if jobs:
 		jobs.reset()
+	if mall:
+		mall.reset()
 	if places:
 		places.reset()
 		if vila:
@@ -8205,7 +9735,8 @@ func reset_world() -> void:
 	cop_kills = 0
 	breath = 100.0
 	_lprof("reset: limpeza")
-	_spawn_population(false)
+	await _pop_step()
+	await _spawn_population(false)
 	_lprof("reset: populacao")
 	if airport and airport.main:
 		airport.reset()          # cerca de pé, portão fechado, seguranças novos
@@ -8213,6 +9744,7 @@ func reset_world() -> void:
 		islets.spawn_animals()
 	if armybase and armybase.main:
 		armybase.spawn_soldiers()
+	_lprof("reset: aeroporto/ilhotas/base")
 
 ## manutenção (a cada 2 s): tira referências mortas, apaga o fogo e depois a carcaça dos veículos
 ## destruídos (longe e fora da tela) e repõe trânsito e pedestres que sumiram, sempre fora da vista
@@ -8272,6 +9804,7 @@ func _sleep_tick(dt: float) -> void:
 		return
 	_sleep_t = 0.4
 	var cp: Vector3 = cam.global_position if cam else player.global_position
+	var woke := 0
 	for q in peds:
 		if not is_instance_valid(q):
 			continue
@@ -8283,6 +9816,11 @@ func _sleep_tick(dt: float) -> void:
 			q.process_mode = Node.PROCESS_MODE_DISABLED
 			q.visible = q.mode in ["clerk", "party"] and d2 < SLEEP_D * SLEEP_D     # parado e meio perto: continua à vista
 		elif asleep and (d2 < (lim - 12.0) * (lim - 12.0) or not calm):
+			# Lote 49: chegando numa área cheia (entrar na cidade) acordavam dezenas no mesmo quadro;
+			# agora no máximo 6 por checagem (0,4 s), menos quem foi assustado ou está perto (<45 m)
+			if woke >= 6 and calm and d2 > 45.0 * 45.0:
+				continue
+			woke += 1
 			q.process_mode = Node.PROCESS_MODE_INHERIT
 			q.visible = true
 
@@ -8403,6 +9941,7 @@ func sleep_until(hour: float) -> void:
 		tod = hour
 		daynight.apply(0.0, true)
 		hp = 100.0
+		banana_reset()
 		ui.save_game()
 		_msg("Jogo salvo · %02d:00" % int(hour), true))
 
@@ -8416,6 +9955,10 @@ func spawn_point() -> Vector3:
 	if estate and estate.spawn() != Vector3.INF:
 		return estate.spawn()
 	return city.safehouse.get("spawn", player.global_position)
+
+## tipo "de verdade" da loja: tira o prefixo da vila (v_) e do shopping (mall_) e o sufixo _b
+static func stype(t: String) -> String:
+	return t.trim_prefix("v_").trim_prefix("mall_").trim_suffix("_b")
 
 func shop_of(t: String) -> Dictionary:
 	for sh in city.shops:
@@ -8494,8 +10037,23 @@ func _rob_clerk(t: String) -> void:
 		_msg("O caixa está vazio. Volte mais tarde")
 		return
 	_rob_cds[t] = now + 150.0
+	pvoice.say("rob_npc")
 	var cash := rng.randi_range(180, 650)
 	var r := rng.randi() % 6
+	# Lote 55: dono da loja de armas SEMPRE reage atirando (na hora, com espingarda)
+	if stype(t) == "guns":
+		police.on_crime()
+		wanted = maxi(wanted, 1)
+		_clerk_fight(q, 0.25)
+		_msg("O dono da loja de armas reagiu!", true)
+		return
+	match stype(t):
+		"food":
+			cash = rng.randi_range(90, 320)
+		"clothes", "clothes_b":
+			cash = rng.randi_range(250, 900)
+		"cars":
+			cash = rng.randi_range(600, 1800)
 	police.on_crime()
 	match r:
 		0:
@@ -8545,6 +10103,37 @@ func _alarm(q) -> void:
 	wanted = maxi(wanted, 2)
 	police.on_crime()
 
+## Lote 47: segurança (de preto: obra, boate) que vê um crime perto saca a arma e atira no jogador.
+## Vira um "Cop" hostil com a MESMA roupa (look) no mesmo lugar.
+func _guards_react(pos: Vector3) -> void:
+	if ai_ignore or (jobs and jobs.excuse_crime()):
+		return
+	for q in peds.duplicate():
+		if not is_instance_valid(q) or q.down or q.mode != "clerk" or str(q.vex.get("work", "")) != "guard":
+			continue
+		var d: float = q.global_position.distance_to(pos)
+		if d > 35.0 or absf(q.global_position.y - pos.y) > 4.0:
+			continue
+		if d > 8.0 and not sees_player(q.global_position + Vector3(0, 1.6, 0), 35.0, [q]):
+			continue
+		var gp: Vector3 = q.global_position
+		var lk: Array = q.body.build_args.duplicate() if q.body else []
+		peds.erase(q)
+		q.queue_free()
+		var cp = Cop.new()
+		cp.look = lk
+		add_child(cp)
+		cp.setup(rng.randi(), "thug")
+		cp.set_weapon("pistol")
+		cp.hp = 150.0
+		cp.global_position = gp
+		cp.target = player
+		cp.pref = 7.0
+		cp.shot_player.connect(combat._on_cop_shot)
+		missions.thugs.append(cp)
+		if voices:
+			voices.say(cp, "angry", 1.0)
+
 ## o caixa saca uma espingarda: vira um "capanga" hostil no mesmo lugar
 func _clerk_fight(q, delay: float) -> void:
 	get_tree().create_timer(delay).timeout.connect(func():
@@ -8552,9 +10141,11 @@ func _clerk_fight(q, delay: float) -> void:
 			return
 		var pos: Vector3 = q.global_position
 		var cols: Array = q._cols
+		var lk: Array = q.body.build_args.duplicate() if q.body else []
 		peds.erase(q)
 		q.queue_free()
 		var cp = Cop.new()
+		cp.look = lk                     # Lote 47: o caixa continua com a mesma roupa
 		add_child(cp)
 		cp.setup(rng.randi(), "thug")
 		cp.global_position = pos

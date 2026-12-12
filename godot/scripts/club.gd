@@ -132,9 +132,9 @@ func tick(dt: float) -> void:
 	var d: float = Vector2(pp.x - c.entry.x, pp.z - c.entry.z).length()
 	# luzes coloridas só existem com o jogador perto (economiza luz por pixel no resto do mapa)
 	var lon: bool = d < 90.0
-	if c.lights.size() > 0 and c.lights[0].visible != lon:
+	if c.lights.size() > 0 and c.lights[0].get_meta("want", true) != lon:
 		for li in c.lights:
-			li.visible = lon
+			li.set_meta("want", lon)   # o limitador de luzes (daynight) decide quais acendem
 	# ritmo: piso e luzes trocam de cor a cada batida (só perto)
 	if d < 80.0:
 		_beat += dt

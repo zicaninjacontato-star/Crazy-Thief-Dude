@@ -427,6 +427,8 @@ func _bowl_count() -> void:
 			msg = "%d PINOS" % down
 	g.score = int(g.score) + pts
 	main.hud.banner(msg, Color(1.0, 0.5, 0.9) if msg.ends_with("!") else Color(1, 1, 1), 1.3)
+	if msg.ends_with("!") or down == 0:
+		main.pvoice.minigame(msg.ends_with("!"))
 	# tira os pinos derrubados; frame acaba no strike ou na 2ª bola
 	if int(g.ball) == 0 and down < 10:
 		for pn in g.pins:
@@ -625,7 +627,7 @@ func _pen_tick(dt: float) -> void:
 				pl.body.punch_t = 0.35
 				var tx: float = gx + (float(g.ux) - 0.5) * 2.0 * (W + 0.9)
 				var ty: float = float(g.uy) * H * 1.35
-				g.tgt = Vector3(tx, 0.2 + maxf(0.11, ty), gz)
+				g.tgt = Vector3(tx, float(pen.get("base", 0.2)) + maxf(0.11, ty), gz)
 				var r := rng.randf()
 				g.dive = -1 if r < 0.35 else (0 if r < 0.65 else 1)
 				g.dive_t = 0.0
@@ -639,7 +641,7 @@ func _pen_tick(dt: float) -> void:
 				if is_instance_valid(n):
 					n.body.punch_kind = 2
 					n.body.punch_t = 0.35
-				g.tgt = Vector3(gx + float(g.side) * rng.randf_range(1.6, 2.7) if int(g.side) != 0 else gx + rng.randf_range(-0.6, 0.6), 0.2 + float(g.ty), gz)
+				g.tgt = Vector3(gx + float(g.side) * rng.randf_range(1.6, 2.7) if int(g.side) != 0 else gx + rng.randf_range(-0.6, 0.6), float(pen.get("base", 0.2)) + float(g.ty), gz)
 				_shot_start()
 		"fly":
 			var k := clampf(g.t / 0.7, 0.0, 1.0)
@@ -653,8 +655,9 @@ func _pen_tick(dt: float) -> void:
 				g.bv = Vector3.ZERO
 			g.ball.global_position += g.bv * dt
 			g.bv.y -= 9.8 * dt
-			if g.ball.global_position.y < 0.31:
-				g.ball.global_position.y = 0.31
+			var fy: float = float(pen.get("base", 0.2)) + 0.11
+			if g.ball.global_position.y < fy:
+				g.ball.global_position.y = fy
 				g.bv = g.bv * Vector3(0.5, -0.4, 0.5)
 			if g.t > 1.8:
 				g.kick = int(g.kick) + 1
@@ -714,7 +717,7 @@ func _shot_result() -> void:
 	var H: float = pen.h
 	var gx: float = pen.goal.x
 	var tx: float = g.tgt.x
-	var ty: float = g.tgt.y - 0.2
+	var ty: float = g.tgt.y - float(pen.get("base", 0.2))
 	var kx: float = gx + float(g.dive) * 1.5
 	var in_goal: bool = absf(tx - gx) < W - 0.1 and ty < H - 0.06
 	var post: bool = absf(absf(tx - gx) - W) < 0.14 and ty < H or (absf(ty - H) < 0.12 and absf(tx - gx) < W)
@@ -745,6 +748,7 @@ func _shot_result() -> void:
 			msg = ("ELE SEGUROU..." if catch else "ELE ESPALMOU...") if saved else ("NA TRAVE!" if post else "PRA FORA...")
 			col = Color(1.0, 0.4, 0.3)
 	main.hud.banner(msg, col, 1.3)
+	main.pvoice.minigame(col.g > col.r)
 	var dir: Vector3 = (g.tgt - g.from).normalized()
 	if goal:
 		g.bv = dir * 4.0 + Vector3(0, -1, 0)
@@ -1030,9 +1034,12 @@ func _fish_tap() -> void:
 				g.hits = int(g.hits) + 1
 				g.msg = "PERFEITO!"
 				main.audio.play("click", main.player.global_position, -8.0)
+				main.pvoice.minigame(true)
 			else:
 				g.miss = int(g.miss) + 1
 				g.msg = "QUASE" if absf(float(g.pw) - float(g.zc)) < 0.15 else "ERROU"
+				if g.msg == "ERROU":
+					main.pvoice.minigame(false)
 			g.fb = 0.6
 			g.zc = rng.randf_range(0.25, 0.8)
 			if int(g.hits) >= 4:

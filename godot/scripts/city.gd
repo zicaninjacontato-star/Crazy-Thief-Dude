@@ -19,6 +19,7 @@ const TUN_S0 := -292.0
 const EXP_X := 96.0
 const EXP_H := 9.0
 const ROADW := 14.0     # largura do asfalto entre quadras
+const MCPU := preload("res://scripts/meshcpu.gd")
 const SIDE := 4.0       # largura da calçada
 var BLOCK := CELL - ROADW   # lado da laje da quadra (calçada + lotes)
 
@@ -131,11 +132,16 @@ func _flush() -> void:
 			st[k] = st.get(k, 0) + 1
 		print("MATSTAT ", st, " total=", _batch.size())
 	for mat in _batch:
-		var mi := MeshInstance3D.new()
-		mi.mesh = _batch[mat].commit()
-		mi.material_override = mat
-		add_child(mi)
+		for ck in _batch[mat]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = _batch[mat][ck].commit()
+			mi.material_override = mat
+			if ck is Vector3i and ck.z == 1:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
 	_batch.clear()
+	_bcount.clear()
+	_sh_flush()
 
 func _center(i: int) -> float:
 	return (i - (N - 1) * 0.5) * CELL
@@ -175,31 +181,127 @@ func _vc_key(mat: Material):
 		_vc_mats[key] = vm
 	return key
 
+## Lote 45b: os lotes são separados também por pedaço do mapa (BATCH_CELL m). Antes cada material
+## era UMA malha cobrindo o mapa inteiro: a câmera e principalmente a SOMBRA desenhavam a cidade
+## toda (≈450 mil triângulos só na sombra). Mesmo material e mesma aparência; só dá para cortar.
+const BATCH_CELL := 256.0
+func _bst(mat: Material, at: Vector3, flat := false) -> SurfaceTool:
+	var ck := Vector3i(floori(at.x / BATCH_CELL), floori(at.z / BATCH_CELL), 1 if flat else 0)
+	if not _batch.has(mat):
+		_batch[mat] = {}
+	var d: Dictionary = _batch[mat]
+	if not d.has(ck):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		d[ck] = st
+	return d[ck]
+
+## Lote 52: peça rente ao chão (rua, calçada, faixa, grama, piso: topo ≤ 0,22 m e altura ≤ 0,3 m) vai num
+## lote à parte que NÃO projeta sombra — ela continua recebendo sombra. A sombra dela cairia no próprio
+## chão embaixo (invisível) e custava a GPU desenhar todo o piso de novo em cada divisão da sombra.
+func _is_flat(arr: Array, xf: Transform3D) -> bool:
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	if vs.size() == 0 or vs.size() > 64:
+		return false
+	var y0 := INF
+	var y1 := -INF
+	for v in vs:
+		var y: float = (xf * v).y
+		y0 = minf(y0, y)
+		y1 = maxf(y1, y)
+	return y1 <= 0.22 and y1 - y0 <= 0.3
+
+## Lote 53: SOMBRA em pedaços menores. Os lotes da cidade têm 256 m: a sombra do sol (45–75 m) desenhava
+## o lote inteiro em cada divisão (no celular ~140 mil triângulos só de sombra). Agora a peça opaca vai
+## para o lote normal SEM projetar sombra e uma cópia só de posições vai para um lote "só sombra" de
+## SH_CELL m (mesma geometria = mesma sombra; material liso com o mesmo modo de face).
+const SH_CELL := 64.0
+static var SH_SPLIT := OS.get_environment("NOSHSPLIT") != "1"
+var _sh := {}
+var _sh_mats := {}
+func _sh_ok(mat: Material) -> bool:
+	return _sh_ok_s(mat)
+
+static func _sh_ok_s(mat: Material) -> bool:
+	if not (mat is BaseMaterial3D):
+		return false
+	var m: BaseMaterial3D = mat
+	return m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not m.grow and m.billboard_mode == BaseMaterial3D.BILLBOARD_DISABLED
+
+func _sh_add(arr: Array, xf: Transform3D, mat: BaseMaterial3D) -> void:
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var key := Vector3i(floori(xf.origin.x / SH_CELL), floori(xf.origin.z / SH_CELL), int(mat.cull_mode))
+	if not _sh.has(key):
+		_sh[key] = [PackedVector3Array(), PackedInt32Array()]
+	var e: Array = _sh[key]
+	var pv: PackedVector3Array = e[0]
+	var pi: PackedInt32Array = e[1]
+	var base := pv.size()
+	pv.append_array(xf * vs)
+	var ix = arr[Mesh.ARRAY_INDEX]
+	if ix != null and (ix as PackedInt32Array).size() > 0:
+		var o := pi.size()
+		pi.append_array(ix)
+		if base != 0:
+			for k in (ix as PackedInt32Array).size():
+				pi[o + k] += base
+	else:
+		var o2 := pi.size()
+		pi.resize(o2 + vs.size())
+		for k in vs.size():
+			pi[o2 + k] = base + k
+	e[0] = pv
+	e[1] = pi
+
+func _sh_flush() -> void:
+	for key in _sh:
+		var e: Array = _sh[key]
+		if (e[0] as PackedVector3Array).is_empty():
+			continue
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = e[0]
+		arr[Mesh.ARRAY_INDEX] = e[1]
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		if not _sh_mats.has(key.z):
+			var sm := StandardMaterial3D.new()
+			sm.cull_mode = key.z
+			_sh_mats[key.z] = sm
+		var mi := MeshInstance3D.new()
+		mi.name = "shadow"
+		mi.mesh = am
+		mi.material_override = _sh_mats[key.z]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		add_child(mi)
+	_sh.clear()
+
 func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
+	_batch_arrays(MCPU.prim(mesh), xf, mat)
+
+## Lote 52 (vindo do Lote 42 da branch de diagnóstico): junta os vértices sem ler nada de volta da
+## GPU — no Vulkan do celular cada leitura faz a CPU esperar a placa (ver meshcpu.gd)
+var _bcount := {}
+func _batch_arrays(arr: Array, xf: Transform3D, mat: Material) -> void:
 	var key = _vc_key(mat)
+	var noc := _is_flat(arr, xf)
+	if not noc and SH_SPLIT and _sh_ok(mat):
+		_sh_add(arr, xf, mat)
+		noc = true
 	if key == null:
-		if not _batch.has(mat):
-			var st := SurfaceTool.new()
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-			_batch[mat] = st
-		_batch[mat].append_from(mesh, 0, xf)
+		MCPU.append(_bst(mat, xf.origin, noc), arr, xf, _bcount)
 		return
 	var vm: StandardMaterial3D = _vc_mats[key]
-	if not _batch.has(vm):
-		var st2 := SurfaceTool.new()
-		st2.begin(Mesh.PRIMITIVE_TRIANGLES)
-		_batch[vm] = st2
 	var col: Color = (mat as StandardMaterial3D).albedo_color
 	if key == "emi":
 		var sm: StandardMaterial3D = mat
 		col = sm.emission.lightened(clampf((sm.emission_energy_multiplier - 1.0) * 0.15, 0.0, 0.35))
-	var arr: Array = mesh.get_mesh_arrays()
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
 	var tg = arr[Mesh.ARRAY_TANGENT]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var stv: SurfaceTool = _batch[vm]
+	var stv: SurfaceTool = _bst(vm, xf.origin, noc)
 	var has_tg: bool = tg != null and tg.size() >= vs.size() * 4
 	for i in ix:
 		stv.set_color(col)
@@ -211,11 +313,11 @@ func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 		stv.add_vertex(xf * vs[i])
 
 func _box(size: Vector3, pos: Vector3, mat: Material, collide := true, parent: Node = self) -> void:
-	var bm := BoxMesh.new()
-	bm.size = size
 	if parent == self:
-		_batch_add(bm, Transform3D(Basis(), pos), mat)
+		_batch_arrays(MCPU.box(size), Transform3D(Basis(), pos), mat)
 	else:
+		var bm := BoxMesh.new()
+		bm.size = size
 		var mi := MeshInstance3D.new()
 		mi.mesh = bm
 		mi.material_override = mat
@@ -464,6 +566,7 @@ func _roof_party(c: Vector2, w: float, d: float, fy: float) -> void:
 	li.light_energy = 0.8
 	li.light_color = Color(1.0, 0.8, 0.6)
 	li.position = Vector3(c.x, fy + 3.5, c.y)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# gente: rodinhas de conversa no deque, churrasqueiro, gente na beira da piscina
 	var grill_man := gp + Vector3(-sd.x * 1.0, 0, -sd.y * 1.0)
@@ -546,6 +649,7 @@ func _penthouse(c: Vector2, w: float, d: float, fy: float) -> void:
 	li.light_energy = 0.6
 	li.light_color = Color(1.0, 0.85, 0.7)
 	li.position = base * Vector3(0, H - 0.4, (sz0 + sz1) * 0.5)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# jacuzzi e espreguiçadeiras no deque, vasos na borda
 	var jz := Vector3(-W * 0.22, 0, sz1 + 3.0)
@@ -624,6 +728,7 @@ func _beach_house(base: Transform3D) -> void:
 	li.light_energy = 0.5
 	li.light_color = Color(1.0, 0.85, 0.7)
 	li.position = base * Vector3(-2.0, H - 0.3, -2.0)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# garagem coberta ao lado (2 vagas em fila)
 	var gx := 6.6
@@ -663,6 +768,7 @@ func _garage_lot(cx: float, cz: float, inner: float) -> void:
 	li.omni_range = 22.0
 	li.light_energy = 0.7
 	li.position = Vector3(cx + 4.0, H - 1.0, (bz + bz1) * 0.5)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# 6 vagas (linhas amarelas), carros de frente para a porta
 	var gar: Array = []
@@ -689,6 +795,7 @@ func _garage_lot(cx: float, cz: float, inner: float) -> void:
 	li2.omni_range = 6.0
 	li2.light_energy = 0.5
 	li2.position = Vector3(ox0 + 4.0, 2.8, bz + 3.0)
+	li2.add_to_group("lim_light")
 	add_child(li2)
 	# bancada de ferramentas no fundo
 	_box(Vector3(3.0, 0.95, 0.8), Vector3(cx + W * 0.5 - 2.0, 0.68, bz1 - 0.7), M.wood(), true)
@@ -755,15 +862,24 @@ func _club(cx: float, cz: float, inner: float) -> void:
 		club_tiles.append(tm)
 	var dcx := cx
 	var dcz := z0 + 13.0
+	# (Lote 57) 1 MultiMesh por material (antes 30 malhas = 30 draw calls, visíveis de longe)
+	var tbm := BoxMesh.new()
+	tbm.size = Vector3(1.92, 0.05, 1.92)
+	var tpos: Array = [[], [], [], []]
 	for i in 6:
 		for j in 5:
-			var mi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(1.92, 0.05, 1.92)
-			mi.mesh = bm
-			mi.material_override = club_tiles[(i + j * 2) % 4]
-			mi.position = Vector3(dcx - 5.0 + i * 2.0, 0.29, dcz - 4.0 + j * 2.0)
-			add_child(mi)
+			tpos[(i + j * 2) % 4].append(Vector3(dcx - 5.0 + i * 2.0, 0.29, dcz - 4.0 + j * 2.0))
+	for k in 4:
+		var tmm := MultiMesh.new()
+		tmm.transform_format = MultiMesh.TRANSFORM_3D
+		tmm.mesh = tbm
+		tmm.instance_count = tpos[k].size()
+		for q in tpos[k].size():
+			tmm.set_instance_transform(q, Transform3D(Basis(), tpos[k][q]))
+		var tmi := MultiMeshInstance3D.new()
+		tmi.multimesh = tmm
+		tmi.material_override = club_tiles[k]
+		add_child(tmi)
 	# cabine do DJ (fundo), caixas de som, bola espelhada
 	_box(Vector3(5.0, 1.1, 1.4), Vector3(cx, 0.75, z1 - 3.2), M.plain(Color(0.08, 0.08, 0.1), 0.4, 0.5), true)
 	_box(Vector3(5.0, 0.12, 0.05), Vector3(cx, 0.9, z1 - 3.93), cya, false)
@@ -821,6 +937,7 @@ func _club(cx: float, cz: float, inner: float) -> void:
 		li.light_energy = 1.4
 		li.light_color = Color.from_hsv(k * 0.5, 0.8, 1.0)
 		li.position = Vector3(dcx + (k * 2 - 1) * 4.0, H - 1.5, dcz)
+		li.add_to_group("lim_light")
 		add_child(li)
 		lights.append(li)
 	var li2 := OmniLight3D.new()
@@ -828,6 +945,7 @@ func _club(cx: float, cz: float, inner: float) -> void:
 	li2.light_energy = 0.7
 	li2.light_color = Color(1.0, 0.7, 0.4)
 	li2.position = Vector3(bx + 1.0, 3.0, z0 + 12.0)
+	li2.add_to_group("lim_light")
 	add_child(li2)
 	club = {"entry": Vector3(cx, 0.3, z0 - 3.4), "in": Vector3(cx, 0.35, z0 + 2.2), "exit": Vector3(cx, 0.35, z0 + 1.0),
 		"floor": Rect2(dcx - 6.0, dcz - 5.0, 12.0, 10.0), "rect": Rect2(x0 + 0.5, z0 + 0.5, W - 1.0, D - 1.0), "lights": lights, "ball": ball,
@@ -925,16 +1043,20 @@ func _gas_station(cx: float, cz: float, inner: float) -> void:
 	var pole := Vector3(cx - h + 2.0, 0.2, cz - h + 2.0)
 	_box(Vector3(0.5, 9.0, 0.5), pole + Vector3(0, 4.5, 0), M.plain(Color(0.3, 0.3, 0.32), 0.4, 0.7), true)
 	_box(Vector3(3.6, 3.0, 0.4), pole + Vector3(0, 8.0, 0), red, false)
-	var pr := Label3D.new()
-	pr.text = "POSTO\nGASOLINA 5,99\nETANOL 3,89"
-	pr.font_size = 64
-	pr.pixel_size = 0.009
-	pr.modulate = Color(1, 1, 1)
-	pr.outline_size = 8
-	pr.shaded = false
-	pr.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	pr.position = pole + Vector3(0, 8.0, 0)
-	add_child(pr)
+	# Lote 47: texto fixo nas duas faces da placa (antes era um texto "virado para a câmera" no meio
+	# da caixa: a placa vermelha cortava as letras)
+	for sd in [1.0, -1.0]:
+		var pr := Label3D.new()
+		pr.text = "POSTO\nGASOLINA 5,99\nETANOL 3,89"
+		pr.font_size = 44
+		pr.pixel_size = 0.0085
+		pr.modulate = Color(1, 1, 1)
+		pr.outline_size = 6
+		pr.shaded = false
+		pr.double_sided = false
+		pr.rotation.y = 0.0 if sd > 0.0 else PI
+		pr.position = pole + Vector3(0, 8.0, sd * 0.215)
+		add_child(pr)
 	gas = {"pumps": pumps, "canopy": Vector3(cx, 0.3, ccz), "center": Vector3(cx, 0.3, cz)}
 	_store_info["gas"] = {"door": Vector3(cx, 0.3, zf - 1.2), "counter": cnt, "clerk": cnt + Vector3(0, 0, 1.0), "center": Vector3(cx, 0.3, (zf + zb) * 0.5),
 		"x0": x0, "x1": x1, "z0": zf, "z1": zb}
@@ -968,6 +1090,7 @@ func _sports(cx: float, cz: float, inner: float) -> void:
 	li.omni_range = 16.0
 	li.light_energy = 1.3
 	li.position = Vector3((x0 + x1) * 0.5, H - 0.6, (z0 + z1) * 0.5)
+	li.add_to_group("lim_light")
 	add_child(li)
 	var stations: Array = []
 	var dark := M.plain(Color(0.08, 0.08, 0.09), 0.5, 0.4)
@@ -1527,6 +1650,7 @@ func _store(r: Rect2, type: String) -> void:
 	l.omni_range = 12.0
 	l.light_energy = 1.6
 	l.position = Vector3(cx, H - 0.6, (z0 + z1) * 0.5)
+	l.add_to_group("lim_light")
 	add_child(l)
 
 var _store_cars: Array = []
@@ -1542,12 +1666,29 @@ func _park(cx: float, cz: float, inner: float) -> void:
 	_box(Vector3(6, 0.6, 6), Vector3(cx, 0.45, cz), M.concrete(Color(0.7, 0.7, 0.68)))
 	_box(Vector3(5, 0.2, 5), Vector3(cx, 0.8, cz), M.plain(Color(0.15, 0.3, 0.38), 0.05, 0.3), false)
 
+## Lote 47: praça (sem sorteio da cidade): gramado, fonte, caminhos em cruz, bancos e canteiros
+func _plaza(cx: float, cz: float, inner: float) -> void:
+	_park(cx, cz, inner)
+	var path := M.concrete(Color(0.72, 0.7, 0.66))
+	_box(Vector3(inner, 0.04, 3.2), Vector3(cx, 0.19, cz), path, false)
+	_box(Vector3(3.2, 0.04, inner), Vector3(cx, 0.19, cz), path, false)
+	var wood := M.plain(Color(0.5, 0.33, 0.2), 0.8)
+	var iron := M.plain(Color(0.15, 0.15, 0.16), 0.5, 0.6)
+	for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+		for k in [8.0, 15.0]:
+			var side := Vector2(-d.y, d.x) * 2.6
+			var bp := Vector3(cx + d.x * k + side.x, 0.18, cz + d.y * k + side.y)
+			var along_x: bool = absf(d.x) > 0.5
+			_box(Vector3(1.8 if along_x else 0.5, 0.08, 0.5 if along_x else 1.8), bp + Vector3(0, 0.45, 0), wood)
+			_box(Vector3(0.08, 0.45, 0.08), bp + Vector3(0, 0.22, 0), iron, false)
+			_plant(Vector3(cx + d.x * k - side.x * 1.4, 0.18, cz + d.y * k - side.y * 1.4))
+
 var _trees: Array = []
 var _lamps: Array = []
 var props: Array = []        # postes e árvores quebráveis
 var map_houses: Array = []   # plantas das casas fora da grade (minimapa/mapa)
 var _fallen: Array = []
-var pmm := {}                # MultiMeshInstance3D: pole, head, trunk, crown
+var pmm := {}                # pole, head, trunk, crown → {mesh, mat, cells: [MultiMeshInstance3D], map: [[célula, índice]]}
 var _pgrid := {}
 
 func _markings() -> void:
@@ -1573,12 +1714,15 @@ func _markings() -> void:
 		for q in N + 1:
 			var cross := (q - N * 0.5) * CELL
 			for side in [-1.0, 1.0]:
+				# Lote 45: na borda da grade a faixa ficava fora da rua (em cima da grama)
+				if absf(cross + side * (ROADW * 0.5 + 1.5)) > ext - ROADW * 0.5:
+					continue
 				for st in range(-5, 6):
 					zebra.append(Transform3D(Basis(), Vector3(road + st * 1.2, 0.012, cross + side * (ROADW * 0.5 + 1.5))))
 					zebra.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(cross + side * (ROADW * 0.5 + 1.5), 0.012, road + st * 1.2)))
 	# faixas pintadas: plano de 2 triângulos (antes caixa de 12)
-	_multimesh(_mesh_plane(Vector2(0.15, 3.0)), M.plain(Color(0.85, 0.75, 0.2), 0.6), dash).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_multimesh(_mesh_plane(Vector2(0.6, 2.6)), M.plain(Color(0.86, 0.86, 0.84), 0.6), zebra).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mm_cells(_mesh_plane(Vector2(0.15, 3.0)), M.plain(Color(0.85, 0.75, 0.2), 0.6), dash, false)
+	_mm_cells(_mesh_plane(Vector2(0.6, 2.6)), M.plain(Color(0.86, 0.86, 0.84), 0.6), zebra, false)
 
 func _props() -> void:
 	var lamps: Array = []
@@ -1624,23 +1768,22 @@ func _props() -> void:
 	pole.height = 7.0
 	pole.radial_segments = 8
 	pole.rings = 1
-	pmm["pole"] = _multimesh(pole, M.plain(Color(0.18, 0.19, 0.2), 0.4, 0.8), lamps)
+	pmm["pole"] = _mm_cells(pole, M.plain(Color(0.18, 0.19, 0.2), 0.4, 0.8), lamps)
 	lamp_mat = M.emissive(Color(1.0, 0.86, 0.62), 1.5).duplicate()
-	pmm["head"] = _multimesh(_mesh_box(Vector3(0.5, 0.18, 0.9)), lamp_mat, heads)
-	pmm["head"].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pmm["head"] = _mm_cells(_mesh_box(Vector3(0.5, 0.18, 0.9)), lamp_mat, heads, false)
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.14
 	trunk.bottom_radius = 0.22
 	trunk.height = 3.0
 	trunk.radial_segments = 8
 	trunk.rings = 1
-	pmm["trunk"] = _multimesh(trunk, M.bark(), trunks)
+	pmm["trunk"] = _mm_cells(trunk, M.bark(), trunks)
 	var crown := SphereMesh.new()
 	crown.radius = 2.2
 	crown.height = 3.6
 	crown.radial_segments = 8
 	crown.rings = 5
-	pmm["crown"] = _multimesh(crown, M.leaves(), crowns)
+	pmm["crown"] = _mm_cells(crown, M.leaves(), crowns)
 	for i in props.size():
 		var k := _pcell(props[i].pos)
 		if not _pgrid.has(k):
@@ -1700,21 +1843,21 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	if is_instance_valid(pr.shape):
 		pr.shape.queue_free()
 	if not pr.has("xf0"):
-		var a: MultiMesh = (pmm.pole if pr.type == "lamp" else pmm.trunk).multimesh
-		var b2: MultiMesh = (pmm.head if pr.type == "lamp" else pmm.crown).multimesh
-		pr.xf0 = [a.get_instance_transform(pr.idx), b2.get_instance_transform(pr.idx)]
+		var ka: String = "pole" if pr.type == "lamp" else "trunk"
+		var kb: String = "head" if pr.type == "lamp" else "crown"
+		pr.xf0 = [_pget(ka, pr.idx), _pget(kb, pr.idx)]
 	var zero := Transform3D(Basis().scaled(Vector3(0.001, 0.001, 0.001)), Vector3(0, -50, 0))
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 4
 	rb.collision_mask = 1
 	var p: Vector3 = pr.pos
 	if pr.type == "lamp":
-		pmm.pole.multimesh.set_instance_transform(pr.idx, zero)
-		pmm.head.multimesh.set_instance_transform(pr.idx, zero)
+		_pset("pole", pr.idx, zero)
+		_pset("head", pr.idx, zero)
 		_lamps.erase(p)
 		rb.mass = 90.0
-		_rb_part(rb, pmm.pole.multimesh.mesh, pmm.pole.material_override, Vector3(0, 3.5, 0), Basis())
-		_rb_part(rb, pmm.head.multimesh.mesh, pmm.head.material_override, Vector3(0, 7.0, 0), Basis())
+		_rb_part(rb, pmm.pole.mesh, pmm.pole.mat, Vector3(0, 3.5, 0), Basis())
+		_rb_part(rb, pmm.head.mesh, pmm.head.mat, Vector3(0, 7.0, 0), Basis())
 		var cs := CollisionShape3D.new()
 		var bx := BoxShape3D.new()
 		bx.size = Vector3(0.25, 7.0, 0.25)
@@ -1722,13 +1865,13 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 		cs.position = Vector3(0, 3.5, 0)
 		rb.add_child(cs)
 	else:
-		pmm.trunk.multimesh.set_instance_transform(pr.idx, zero)
-		pmm.crown.multimesh.set_instance_transform(pr.idx, zero)
+		_pset("trunk", pr.idx, zero)
+		_pset("crown", pr.idx, zero)
 		_trees.erase(p)
 		rb.mass = 350.0
 		var sc: float = pr.sc
-		_rb_part(rb, pmm.trunk.multimesh.mesh, pmm.trunk.material_override, Vector3(0, 1.5, 0), Basis())
-		_rb_part(rb, pmm.crown.multimesh.mesh, pmm.crown.material_override, Vector3(0, 4.2, 0), Basis().scaled(Vector3(sc, sc * 0.9, sc)))
+		_rb_part(rb, pmm.trunk.mesh, pmm.trunk.mat, Vector3(0, 1.5, 0), Basis())
+		_rb_part(rb, pmm.crown.mesh, pmm.crown.mat, Vector3(0, 4.2, 0), Basis().scaled(Vector3(sc, sc * 0.9, sc)))
 		var cs2 := CollisionShape3D.new()
 		var bx2 := BoxShape3D.new()
 		bx2.size = Vector3(0.45, 3.0, 0.45)
@@ -1770,7 +1913,7 @@ func break_prop(i: int, vel: Vector3, hitter: PhysicsBody3D = null) -> void:
 	cy.height = 0.45 if pr.type == "lamp" else 0.7
 	cy.radial_segments = 6
 	stump.mesh = cy
-	stump.material_override = pmm.pole.material_override if pr.type == "lamp" else pmm.trunk.material_override
+	stump.material_override = pmm.pole.mat if pr.type == "lamp" else pmm.trunk.mat
 	get_parent().add_child(stump)
 	stump.add_to_group("tmp")
 	stump.global_position = p + Vector3(0, cy.height * 0.5, 0)
@@ -1795,13 +1938,13 @@ func restore_props() -> void:
 			pr.stump.queue_free()
 		var p: Vector3 = pr.pos
 		if pr.type == "lamp":
-			pmm.pole.multimesh.set_instance_transform(pr.idx, pr.xf0[0])
-			pmm.head.multimesh.set_instance_transform(pr.idx, pr.xf0[1])
+			_pset("pole", pr.idx, pr.xf0[0])
+			_pset("head", pr.idx, pr.xf0[1])
 			_lamps.append(p)
 			pr.shape = _prop_shape(p, 0.15, 7.0)
 		else:
-			pmm.trunk.multimesh.set_instance_transform(pr.idx, pr.xf0[0])
-			pmm.crown.multimesh.set_instance_transform(pr.idx, pr.xf0[1])
+			_pset("trunk", pr.idx, pr.xf0[0])
+			_pset("crown", pr.idx, pr.xf0[1])
 			_trees.append(p)
 			pr.shape = _prop_shape(p, 0.25, 3.0)
 
@@ -1811,6 +1954,63 @@ func _rb_part(rb: RigidBody3D, mesh: Mesh, mat: Material, pos: Vector3, b: Basis
 	mi.material_override = mat
 	mi.transform = Transform3D(b, pos)
 	rb.add_child(mi)
+
+## Lote 46 (otimização): postes, árvores e faixas pintadas em MultiMesh por pedaço do mapa
+## (`BATCH_CELL`). Antes cada um era 1 MultiMesh cobrindo o mapa inteiro: a câmera e a sombra
+## nunca descartavam nada. Mesmas instâncias, mesmas transformações: visual igual.
+func _mm_cells(mesh: Mesh, mat: Material, xf: Array, shadow := true) -> Dictionary:
+	var groups := {}
+	var map: Array = []
+	map.resize(xf.size())
+	for k in xf.size():
+		var o: Vector3 = xf[k].origin
+		var key := Vector2i(floori(o.x / BATCH_CELL), floori(o.z / BATCH_CELL))
+		if not groups.has(key):
+			groups[key] = []
+		map[k] = [key, groups[key].size()]
+		groups[key].append(xf[k])
+	var cells := {}
+	var split := shadow and SH_SPLIT
+	for key in groups:
+		var mmi := _multimesh(mesh, mat, groups[key])
+		if not shadow or split:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cells[key] = mmi
+	# Lote 53: sombra em pedaços de SH_CELL m (mesmas instâncias, mesmo material; só a sombra)
+	var smap: Array = []
+	if split:
+		var sg := {}
+		smap.resize(xf.size())
+		for k in xf.size():
+			var o2: Vector3 = xf[k].origin
+			var key2 := Vector2i(floori(o2.x / SH_CELL), floori(o2.z / SH_CELL))
+			if not sg.has(key2):
+				sg[key2] = []
+			smap[k] = [key2, sg[key2].size()]
+			sg[key2].append(xf[k])
+		var scells := {}
+		for key2 in sg:
+			var smi := _multimesh(mesh, mat, sg[key2])
+			smi.name = "shadow"
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			scells[key2] = smi
+		for k in smap.size():
+			smap[k] = [scells[smap[k][0]], smap[k][1]]
+	for k in map.size():
+		map[k] = [cells[map[k][0]], map[k][1]]
+		if split:
+			map[k].append_array(smap[k])
+	return {"mesh": mesh, "mat": mat, "cells": cells.values(), "map": map}
+
+func _pget(key: String, idx: int) -> Transform3D:
+	var m: Array = pmm[key].map[idx]
+	return (m[0] as MultiMeshInstance3D).multimesh.get_instance_transform(m[1])
+
+func _pset(key: String, idx: int, xf: Transform3D) -> void:
+	var m: Array = pmm[key].map[idx]
+	(m[0] as MultiMeshInstance3D).multimesh.set_instance_transform(m[1], xf)
+	if m.size() > 2:
+		(m[2] as MultiMeshInstance3D).multimesh.set_instance_transform(m[3], xf)
 
 func _multimesh(mesh: Mesh, mat: Material, xf: Array) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
@@ -2046,6 +2246,7 @@ func _police_station(cx: float, cz: float) -> void:
 	li.omni_range = 14.0
 	li.light_energy = 1.0
 	li.position = Vector3(cx, H - 0.5, fz + 5.0)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# pátio (asfalto) entre o prédio e a garagem
 	_box(Vector3(2.0 * h, 0.05, 5.0), Vector3(cx, 0.18, cz), M.asphalt(), false)
@@ -2475,6 +2676,7 @@ func _hospital(cx: float, cz: float) -> void:
 	li.omni_range = 16.0
 	li.light_energy = 0.9
 	li.position = Vector3(cx, H - 0.6, fz + 6.0)
+	li.add_to_group("lim_light")
 	add_child(li)
 	# área de ambulâncias (atrás) e estacionamento
 	_box(Vector3(W + 8.0, 0.05, cz + h - bz), Vector3(cx, 0.18, (bz + cz + h) * 0.5), M.asphalt(), false)
@@ -2530,9 +2732,7 @@ func _race_lot() -> void:
 
 # ---------------------------------------------------------------- utilidades com rotação
 func _boxr(size: Vector3, xf: Transform3D, mat: Material, collide := true) -> void:
-	var bm := BoxMesh.new()
-	bm.size = size
-	_batch_add(bm, xf, mat)
+	_batch_arrays(MCPU.box(size), xf, mat)
 	if collide:
 		var cs := CollisionShape3D.new()
 		var sh := BoxShape3D.new()
@@ -2824,6 +3024,106 @@ func _gang_hq(cx: float, cz: float, inner: float, g: String, yaw: float) -> void
 		"alley_yaw": yaw,
 	}
 
+## Lote 54: esconderijo compacto (cabe num quarteirão da Vila do Farol). Mesmo contrato de `_gang_hq`
+## (cofre, drogas, armas, postos dentro/pátio/telhado, bilhetes, carros, "viela" = esquina do portão).
+## Sem sorteio: não muda o mapa. Frente (portão) virada para local +z.
+func _gang_den(cx: float, cz: float, g: String, yaw: float, spots: Array) -> void:
+	var base := Transform3D(Basis(Vector3.UP, yaw), Vector3(cx, 0.15, cz))
+	var h := 14.0
+	var gcol: Color = Color(0.15, 0.75, 0.3) if g == "g" else Color(0.95, 0.35, 0.7)
+	var wallm := M.plaster(Color(0.62, 0.6, 0.55))
+	var dark := M.brick()
+	var stripe := M.plain(gcol.darkened(0.15), 0.8)
+	var steel := M.plain(Color(0.3, 0.31, 0.33), 0.45, 0.7)
+	var zinc := M.zinc(Color(0.55, 0.56, 0.58))
+	_lb(base, Vector3(h * 2.0, 0.06, h * 2.0), Vector3(0, 0.03, 0), M.plain(Color(0.4, 0.37, 0.32), 0.95), false)
+	# muro de tijolo de 2,8 m com portão de 6 m na frente, faixa na cor da gangue
+	var WH := 2.8
+	_lb(base, Vector3(h * 2.0, WH, 0.3), Vector3(0, WH * 0.5, -h), wallm, true)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(0.3, WH, h * 2.0), Vector3(sx * h, WH * 0.5, 0), wallm, true)
+		_lb(base, Vector3(h - 3.0, WH, 0.3), Vector3(sx * (h + 3.0) * 0.5, WH * 0.5, h), wallm, true)
+		_lb(base, Vector3(0.6, WH + 0.5, 0.6), Vector3(sx * 3.2, (WH + 0.5) * 0.5, h), dark, true)
+	for side in [[Vector3(h * 2.0, 0.35, 0.34), Vector3(0, 1.5, -h)], [Vector3(0.34, 0.35, h * 2.0), Vector3(-h, 1.5, 0)], [Vector3(0.34, 0.35, h * 2.0), Vector3(h, 1.5, 0)]]:
+		_lb(base, side[0], side[1], stripe, false)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(h - 3.0, 0.35, 0.34), Vector3(sx * (h + 3.0) * 0.5, 1.5, h), stripe, false)
+	# grafite na frente do muro (na rua)
+	_lb(base, Vector3(4.0, 1.4, 0.05), Vector3(-8.5, 1.3, h + 0.17), M.emissive(gcol, 0.45), false)
+	_lb(base, Vector3(3.0, 1.0, 0.05), Vector3(8.0, 1.5, h + 0.17), M.emissive(gcol.lightened(0.3), 0.35), false)
+	# barracão de tijolo (bunker): sala da frente (drogas) e sala do cofre no fundo
+	var bw := 11.0
+	var bd := 8.0
+	var bz := -9.0
+	var H := 3.2
+	var t := 0.3
+	var fz := bz + bd * 0.5
+	var kz := bz - bd * 0.5
+	var dx := -2.5
+	_lb(base, Vector3(bw, H, t), Vector3(0, H * 0.5, kz), dark, true)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(t, H, bd), Vector3(sx * bw * 0.5, H * 0.5, bz), dark, true)
+	_lb(base, Vector3(dx - 0.9 + bw * 0.5, H, t), Vector3((-bw * 0.5 + dx - 0.9) * 0.5, H * 0.5, fz), dark, true)
+	_lb(base, Vector3(bw * 0.5 - dx - 0.9, H, t), Vector3((bw * 0.5 + dx + 0.9) * 0.5, H * 0.5, fz), dark, true)
+	_lb(base, Vector3(1.8, H - 2.3, t), Vector3(dx, H - (H - 2.3) * 0.5, fz), dark, true)
+	_lb(base, Vector3(bw + 0.8, 0.12, bd + 0.8), Vector3(0, H + 0.06, bz), zinc, true)
+	_lb(base, Vector3(bw - 0.2, 0.05, bd - 0.2), Vector3(0, 0.08, bz), M.plain(Color(0.3, 0.28, 0.26), 0.9), false)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(0.12, 2.3, 0.4), Vector3(dx + sx * 0.95, 1.15, fz), steel, false)
+	for wx in [-4.2, 1.5, 4.0]:
+		_lb(base, Vector3(1.2, 0.35, 0.36), Vector3(wx, 2.3, fz), M.plain(Color(0.05, 0.05, 0.06), 0.4), false)
+	_lb(base, Vector3(bw + 0.05, 0.35, bd + 0.05), Vector3(0, H - 0.35, bz), stripe, false)
+	# divisória com passagem (x = +3)
+	_lb(base, Vector3(7.6, H, 0.25), Vector3(-1.7, H * 0.5, bz), dark, true)
+	_lb(base, Vector3(1.6, H, 0.25), Vector3(4.7, H * 0.5, bz), dark, true)
+	_lb(base, Vector3(1.6, H - 2.3, 0.25), Vector3(3.1, H - (H - 2.3) * 0.5, bz), dark, true)
+	# sala da frente: mesa com drogas, sofá velho, TV; fundo: prateleiras
+	_lb(base, Vector3(2.2, 0.08, 1.0), Vector3(-3.0, 0.9, -6.6), M.wood(), true)
+	for lx in [-3.9, -2.1]:
+		for lz in [-7.0, -6.2]:
+			_lb(base, Vector3(0.08, 0.86, 0.08), Vector3(lx, 0.43, lz), steel, false)
+	_lb(base, Vector3(2.6, 0.5, 0.8), Vector3(1.5, 0.3, -7.8), M.plain(Color(0.3, 0.12, 0.1), 0.9), true)
+	_lb(base, Vector3(1.2, 0.7, 0.08), Vector3(1.5, 1.4, -5.3), M.plain(Color(0.02, 0.02, 0.03), 0.2, 0.5), false)
+	for lp in [Vector3(-2.0, H - 0.1, -7.0), Vector3(0.0, H - 0.1, -11.0)]:
+		_lb(base, Vector3(0.4, 0.06, 0.4), lp, M.emissive(Color(1.0, 0.85, 0.6), 1.5), false)
+	for k in 3:
+		_lb(base, Vector3(0.5, 0.06, 2.4), Vector3(-5.0, 0.6 + k * 0.7, -11.0), steel, false)
+		_lb(base, Vector3(0.4, 0.2, 2.0), Vector3(-5.0, 0.73 + k * 0.7, -11.0), M.plain(Color(0.35, 0.55, 0.3), 0.8), false)
+	# pátio: sacos de areia no portão, barris, contêiner, caixas (sobem no telhado do barracão)
+	for sx in [-1.0, 1.0]:
+		_lb(base, Vector3(2.6, 1.0, 0.8), Vector3(sx * 5.5, 0.5, h - 3.5), M.plain(Color(0.6, 0.53, 0.38), 0.95), true)
+	for bp in [Vector3(-11.5, 0, 4.0), Vector3(-10.8, 0, 4.6), Vector3(11.5, 0, -12.0), Vector3(10.8, 0, -12.6)]:
+		_lb(base, Vector3(0.7, 1.0, 0.7), bp + Vector3(0, 0.5, 0), M.plain(Color(0.2, 0.3, 0.5), 0.6, 0.3), true)
+	_lb(base, Vector3(5.5, 2.6, 2.4), Vector3(-9.5, 1.3, 9.5), M.plain(gcol.darkened(0.45), 0.6, 0.3), true)
+	_lb(base, Vector3(1.3, 1.1, 1.3), Vector3(7.0, 0.55, -6.0), M.wood(), true)
+	_lb(base, Vector3(1.3, 2.2, 1.3), Vector3(6.4, 1.1, -7.3), M.wood(), true)
+	# planta para o minimapa
+	var corners := PackedVector2Array()
+	for cc in [Vector3(-bw * 0.5, 0, kz), Vector3(bw * 0.5, 0, kz), Vector3(bw * 0.5, 0, fz), Vector3(-bw * 0.5, 0, fz)]:
+		var wp: Vector3 = base * cc
+		corners.append(Vector2(wp.x, wp.z))
+	map_houses.append(corners)
+	var fwd: Vector3 = base.basis * Vector3(0, 0, 1)
+	gang_hq[g] = {
+		"c": Vector3(cx, 0, cz),
+		"yaw": yaw,
+		"safe": base * Vector3(0, 0.0, kz + 0.95),
+		"drugs": base * Vector3(-3.0, 0.94, -6.6),
+		"guns": base * Vector3(3.6, 0.0, -6.4),
+		"door": base * Vector3(dx, 0.0, fz + 1.2),
+		"inside": [base * Vector3(-1.0, 0, -6.5), base * Vector3(3.5, 0, -6.8), base * Vector3(-3.0, 0, -11.0), base * Vector3(2.5, 0, -11.2)],
+		"yard": [base * Vector3(-4.5, 0, h - 5.0), base * Vector3(4.5, 0, h - 5.0), base * Vector3(-10.5, 0, 1.0), base * Vector3(10.5, 0, 1.0), base * Vector3(-10.5, 0, -11.0), base * Vector3(10.5, 0, -9.0), base * Vector3(0.0, 0, 3.0)],
+		"roof": base * Vector3(2.0, H + 0.3, -10.0),
+		"gate_out": base * Vector3(0, 0, h + 6.0),
+		"fwd": fwd,
+		"notes": [base * Vector3(-9.5, 2.62, 9.5), base * Vector3(3.5, H + 0.2, -11.0), base * Vector3(0.0, 0.0, kz - 1.0), base * Vector3(12.6, 0.0, 12.6), base * Vector3(-12.6, 0.0, -12.6)],
+		"cars": [[base * Vector3(8.5, 0.7, 6.5), yaw], [base * Vector3(-9.5, 0.7, -3.0), yaw]],
+		"alley": base * Vector3(7.5, 0.0, h + 1.6),
+		"alley_men": [base * Vector3(6.5, 0.0, h + 1.2), base * Vector3(8.6, 0.0, h + 1.3)],
+		"alley_yaw": yaw + PI,
+		"spots": spots,
+	}
+
 # ---------------------------------------------------------------- casa segura (casa de verdade)
 ## Casa térrea com porta que abre, sala (sofá, TV, rack), cozinha (geladeira, fogão, pia, mesa),
 ## banheiro (vaso, pia, box), quarto (cama, guarda-roupa, criado-mudo) e garagem ao lado.
@@ -2942,6 +3242,7 @@ func _safehouse(cx: float, cz: float, inner: float, downtown: float) -> void:
 	li.omni_range = 10.0
 	li.light_energy = 0.9
 	li.position = Vector3((x0 + x1) * 0.5, H - 0.4, (fz + bz) * 0.5)
+	li.add_to_group("lim_light")
 	add_child(li)
 	safehouse = {"spawn": Vector3(x0 + 2.4, 0.3, mz - 1.6), "bed": bed + Vector3(-1.4, 0.1, 0.6), "door": Vector3(cx - 3.0, 0.3, fz - 1.5), "garage": [Vector3(x1 + 3.0, 0.7, fz + 4.5), PI], "door_hinge": Vector3(dx0, 0.15, fz), "rect": [x0, x1, fz, bz, H]}
 
@@ -2950,9 +3251,12 @@ func _safehouse(cx: float, cz: float, inner: float, downtown: float) -> void:
 ## Sul: rua sob um viaduto (rua elevada com rampas), obra grande, galpões, casas e a ponte para a ilha.
 ## Ilha ao sul: estrada de terra, morro, casas de praia e o farol.
 var extra_roads: Array = []      # [a, b, largura, cor] para o minimapa/mapa
+var army_bridge: Array = []      # Lote 55: [cabeceira da ilha, cabeceira da base]
 var hills: Array = []            # [centro (x,z), raio, altura]
 const VILLAGE := preload("res://scripts/village.gd")
 const LEISURE := preload("res://scripts/leisure.gd")
+const MALL := preload("res://scripts/mall.gd")
+var mall := {}                   # Lote 46: {entry, cars, people, rect, elev, jewel}
 var leisure := {}                # Lote 35: {bowl, pen, arcade}
 var village := {}                # Lote 34: vila do farol (clinic, police, lh)
 var village_loops: Array = []    # índices em walk_loops das calçadas da vila
@@ -3117,14 +3421,22 @@ func _districts() -> void:
 	# ---- NORTE: ruas só de casas
 	# (Lote 35) sem pontas soltas: a rua z=300 começa na saída do túnel (x −128), a z=378 numa travessa
 	# em x −52, e as duas terminam no travessa da praia (x 246)
-	_road(Vector3(-128, 0, 300), Vector3(246, 0, 300), 12.0)
-	_road(Vector3(-52, 0, 378), Vector3(246, 0, 378), 12.0)
+	# (Lote 45) terminam na rua x=224 (que segue até z=378): a travessa em x=246 ficava debaixo da areia
+	# da praia (aparecia no minimapa, mas não no jogo)
+	_road(Vector3(-128, 0, 300), Vector3(224, 0, 300), 12.0)
+	_road(Vector3(-52, 0, 378), Vector3(224, 0, 378), 12.0)
 	_road(Vector3(-52, 0, 300), Vector3(-52, 0, 378), 11.0)
-	_road(Vector3(246, 0, 300), Vector3(246, 0, 378), 11.0)
 	for x in [-96.0, 224.0]:
 		_road(Vector3(x, 0, e), Vector3(x, 0, 378.0 if x > 0.0 else 300.0), 12.0)
 	# x = 96: a rampa da via expressa ocupa o trecho até z = 284; a rua continua depois da rua de casas
 	_road(Vector3(96.0, 0, 300.0), Vector3(96.0, 0, 378.0), 12.0)
+	# (Lote 55) acesso à base do exército: a x=96 segue até a beira-mar, vira para oeste e a ponte
+	# (com a blitz na cabeceira da ilha) atravessa o mar até o portão da base
+	var bgx: float = W2.BASE.end.x - 22.0
+	_road(Vector3(96.0, 0, 378.0), Vector3(96.0, 0, 422.0), 12.0)
+	_road(Vector3(96.0, 0, 422.0), Vector3(bgx, 0, 422.0), 12.0)
+	_bridge(Vector3(bgx, 0, 422.0), Vector3(bgx, 0, W2.BASE.position.y + 1.5), 4.0)
+	army_bridge = [Vector3(bgx, 0, 422.0), Vector3(bgx, 0, W2.BASE.position.y + 1.5)]
 	for street in [[300.0, -30.0, 232.0, true, true], [378.0, -20.0, 232.0, true, true]]:
 		var zz: float = street[0]
 		var xx: float = street[1]
@@ -3160,14 +3472,15 @@ func _districts() -> void:
 	# ---- SUL: rua sob o viaduto, viaduto com rampas, obra, galpões, casas
 	# (Lote 35) as duas ruas do sul vão de x −160 até a rua da ponte (x 210): sem pontas soltas
 	_road(Vector3(-160, 0, -330), Vector3(210, 0, -330), 12.0)
-	for x in [-160.0, 32.0, 210.0]:
+	for x in [-160.0, 210.0]:      # (Lote 57) sem a x=32: atravessava a obra (Uber batia na parede)
 		_road(Vector3(x, 0, -e), Vector3(x, 0, -436.0 if x == 210.0 else -330.0), 12.0)
 	_road(Vector3(-160, 0, -400), Vector3(210, 0, -400), 11.0)      # chega até a ponte (acesso pelos dois lados)
 	_road(Vector3(-160, 0, -330), Vector3(-160, 0, -400), 11.0)
 	_expressway()
 	_tunnel()
 	_construction(40.0, -282.0, 42.0)
-	_gang_hq(-90.0, -282.0, 42.0, "g", 0.0)
+	# Lote 47: a Gangue Verde saiu (ficava colada no Shopping): no lugar do esconderijo, uma praça
+	_plaza(-90.0, -282.0, 42.0)
 	_warehouses(150.0, -282.0, 42.0)
 	var xx2 := -190.0
 	while xx2 < 160.0:
@@ -3185,8 +3498,19 @@ func _districts() -> void:
 	# para a areia, ao lado do quiosque de praia)
 	_beach_house(Transform3D(Basis(Vector3.UP, PI * 0.5), W2.BEACH_HOUSE))
 	village = VILLAGE.new().build(self)
+	# Lote 45: o novo jogo começa na casinha da vila (de graça); a casa segura antiga vira imóvel à venda
+	if village.has("home_info"):
+		var hi: Dictionary = village.home_info
+		estates["vila"] = {"name": "Casa na Vila", "price": 0, "door": hi.door, "sign": hi.sign, "sign_yaw": hi.sign_yaw,
+			"bed": hi.bed, "spawn": hi.spawn, "garage": hi.garage, "icon": "home"}
+	if not safehouse.is_empty():
+		var sd: Vector3 = safehouse.door
+		estates["safe"] = {"name": "Casa Segura", "price": 9000, "door": sd, "sign": sd + Vector3(1.6, 2.2, 1.3), "sign_yaw": PI,
+			"bed": safehouse.bed, "spawn": safehouse.spawn, "garage": [[safehouse.garage[0], safehouse.garage[1]]], "icon": "home"}
 	# ---- CENTRO DE LAZER (Lote 35): boliche, campinho de pênalti e fliperama do posto (sem sorteio)
 	leisure = LEISURE.new().build(self)
+	# ---- SHOPPING (Lote 46): o boliche e o pênalti ficam no 1º andar (sem sorteio)
+	mall = MALL.build(self)
 
 ## SERRA (noroeste): trilhas (faixa de terra pintada sobre o relevo, sem caixas), um riacho que nasce
 ## num laguinho e desce até o mar ao norte (a leste da base do exército), com margens de terra e água
@@ -3553,6 +3877,7 @@ func _footbridge(c: Vector3, dir: Vector3) -> void:
 		_boxr(Vector3(3.0, hh, 0.8), Transform3D(b, Vector3(m.x, gy - 0.3 + hh * 0.5, m.z)), M.rock(), true)
 
 ## MIRANTE no alto do morro maior: deque com guarda-corpo, quiosque coberto, bancos, luneta e placa
+var banana_spot := Vector3.INF
 func _lookout(top: Vector3) -> void:
 	var wd := M.wood()
 	_box(Vector3(12.0, 0.35, 12.0), top + Vector3(0, 0.2, 0), wd, true)
@@ -3580,6 +3905,7 @@ func _lookout(top: Vector3) -> void:
 	_box(Vector3(0.12, 1.2, 0.12), top + Vector3(0, 0.95, -4.6), M.plain(Color(0.2, 0.2, 0.22), 0.4, 0.8), false)
 	_boxr(Vector3(0.18, 0.18, 0.7), Transform3D(Basis(Vector3.RIGHT, 0.2), top + Vector3(0, 1.6, -4.7)), M.plain(Color(0.15, 0.3, 0.6), 0.3, 0.7), false)
 	_sign("MIRANTE DA SERRA", top + Vector3(0, 4.6, -4.2), PI, Color(1.0, 0.85, 0.3), 90)
+	banana_spot = top + Vector3(-2.0, 1.15, 1.5)      # arma secreta em cima do banco da cabana (main._banana_tick)
 
 ## VIA EXPRESSA: avenida elevada que atravessa a cidade inteira de norte a sul por cima da rua x = 96
 ## (pilares no canteiro central, fora dos cruzamentos), com rampas que descem até as ruas de casas

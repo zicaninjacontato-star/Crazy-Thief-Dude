@@ -1,4 +1,6 @@
 extends CharacterBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Policial a pé (também usado para capangas de missão com 'hostile_skin').
 ## Corpo físico (não atravessa paredes), mantém distância preferida do alvo, anda de lado (strafe),
 ## só atira com linha de visão. Com 'arrest_only' corre para prender sem atirar.
@@ -9,6 +11,10 @@ const W := preload("res://scripts/weapons.gd")
 const FX := preload("res://scripts/fx.gd")
 
 signal shot_player(dmg: float, from: Vector3)
+
+const LAW_KINDS := ["cop", "swat", "heavy", "rural", "soldier", "ally", "army"]
+func is_law() -> bool:
+	return kind in LAW_KINDS
 signal died(cop)
 signal hurt(cop)
 var gang := ""             # "g" verde / "p" rosa (membro de gangue)
@@ -63,6 +69,7 @@ func setup(seed: int, kind := "cop") -> void:
 	_strafe = 1.0 if rng.randf() < 0.5 else -1.0
 
 var _skin := Color.WHITE
+var look: Array = []          # [camisa, calça, pele, cabelo, ex] (Humanoid.build_args); vazio = roupa do tipo
 func _rebuild_body(first := false) -> void:
 	body = Humanoid.new()
 	var skin := _skin
@@ -114,6 +121,14 @@ func _rebuild_body(first := false) -> void:
 				dmg = 6.0 if weapon == "smg" else 8.0
 		_:
 			body.build(Color(0.12, 0.2, 0.42), Color(0.08, 0.1, 0.2), skin, Color(0.05, 0.06, 0.12), {"hat": 1, "hat_c": Color(0.08, 0.1, 0.22)})
+	# Lote 47: NPC comum que ficou hostil (motorista que sai atirando, caixa que reage, segurança)
+	# mantém a MESMA roupa — antes virava o "capanga" de jaqueta vermelha
+	if look.size() >= 5:
+		body.free()
+		body = Humanoid.new()
+		var ex: Dictionary = (look[4] as Dictionary).duplicate()
+		ex.erase("prop")
+		body.build(look[0], look[1], look[2], look[3], ex)
 	add_child(body)
 	body.set_far(80.0)
 	body.give_gun(W.gun_mesh(weapon))
@@ -406,7 +421,7 @@ func _rescue_tick(dt: float) -> void:
 	if to_b.length() > 1.3 and body.pose != "drag":
 		velocity = Vector3(to_b.normalized().x * speed, velocity.y, to_b.normalized().z * speed)
 		body.rotation.y = atan2(to_b.x, to_b.z)
-		move_and_slide()
+		_mslide()
 		body.animate(speed, dt)
 		return
 	body.pose = "drag"
@@ -418,7 +433,7 @@ func _rescue_tick(dt: float) -> void:
 		return
 	var mv := to_d.normalized() * 1.7
 	velocity = Vector3(mv.x, velocity.y, mv.z)
-	move_and_slide()
+	_mslide()
 	# anda de costas, de frente para o corpo, e puxa o corpo junto
 	body.rotation.y = atan2(-mv.x, -mv.z)
 	var hand: Vector3 = global_position - mv.normalized() * 0.9 + Vector3(0, 0.5, 0)
@@ -575,7 +590,45 @@ func _climb_dir(tp: Vector3, dt: float) -> Vector3:
 	body.rotation.y = lerp_angle(body.rotation.y, atan2(v.x, v.z), 0.3)
 	return v
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
+## Lote 49: policial (ou capanga/soldado) longe da câmera (>30 m) ou fora da tela (>12 m) pensa e anda
+## a ~13 Hz (1 passo de física em 3, com o dt somado; a velocidade é multiplicada na hora do
+## move_and_slide para andar a mesma distância). Perto e na tela continua a 40 Hz (sem tremer).
+var _slow_acc := 0.0
+var _slow_n := -1
+var _mk := 1.0
+func _mslide() -> void:
+	if _mk == 1.0:
+		move_and_slide()
+		return
+	velocity *= _mk
+	move_and_slide()
+	velocity /= _mk
+
 func _physics_process(dt: float) -> void:
+	if _slow_n < 0:
+		_slow_n = get_instance_id() % 3
+	_mk = 1.0
+	if not down and anim == "" and rescue_rb == null:
+		var cam: Camera3D = get_viewport().get_camera_3d()
+		if cam != null:
+			var dc: float = cam.global_position.distance_squared_to(global_position)
+			if dc > 30.0 * 30.0 or (dc > 12.0 * 12.0 and (cam.is_position_behind(global_position) or not cam.is_position_in_frustum(global_position + Vector3(0, 1, 0)))):
+				_slow_acc += dt
+				_slow_n += 1
+				if _slow_n % 3 != 0:
+					return
+				_mk = _slow_acc / dt
+				dt = _slow_acc
+		_slow_acc = 0.0
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	if down:
 		return
 	if knocked > 0.0:
@@ -646,12 +699,12 @@ func _physics_process(dt: float) -> void:
 			velocity.x = v.x
 			velocity.z = v.z
 			body.rotation.y = lerp_angle(body.rotation.y, atan2(v.x, v.z), minf(1.0, dt * 6.0))
-			move_and_slide()
+			_mslide()
 			body.animate(1.35, dt)
 			return
 		velocity.x = 0
 		velocity.z = 0
-		move_and_slide()
+		_mslide()
 		body.animate(0.0, dt)
 		return
 	if alt_target != null and (not is_instance_valid(alt_target) or alt_target.get("down") == true):
@@ -667,6 +720,14 @@ func _physics_process(dt: float) -> void:
 		target = _main_target if (_main_target != null and is_instance_valid(_main_target)) else target
 		_main_target = null
 	if target == null or not is_instance_valid(target):
+		return
+	# Lote 45: "ignorado pela IA" (códigos/Modo Diretor): fica parado em guarda em vez de vir atrás do jogador
+	# (Lote 46: vale para TODOS — polícia, exército, gangues, seguranças)
+	if not _alt_on and target is CharacterBody3D and target.get("crouch") != null and get_tree().current_scene.get("ai_ignore") == true:
+		velocity.x = 0
+		velocity.z = 0
+		_mslide()
+		body.animate(0.0, dt)
 		return
 	var tp: Vector3 = target.global_position
 	if kind != "thug" and kind.begins_with("gang") == false:
@@ -800,7 +861,7 @@ func _physics_process(dt: float) -> void:
 	var hv := Vector3(velocity.x, 0, velocity.z).move_toward(want, 18.0 * dt)
 	velocity.x = hv.x
 	velocity.z = hv.z
-	move_and_slide()
+	_mslide()
 	_step_up(want)
 	if not in_cover and body.pose == "cover":
 		body.pose = ""

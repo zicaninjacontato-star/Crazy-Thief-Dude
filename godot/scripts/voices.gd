@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Item 2b — falas dos NPCs e rádio da polícia.
 ## - Vozes em "embromation" sintetizadas (pulso glotal + formantes) por humor: raiva, medo, conversa;
 ##   rádio da polícia com chiado. Banco de clipes gerado numa thread logo depois do carregamento.
@@ -154,7 +156,16 @@ func setup(m: Node3D) -> void:
 	_panel.draw.connect(_draw_radio)
 	main.hud.add_child(_panel)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if main == null or get_tree().paused:
 		return
 	_radio_fx_tick(dt)
