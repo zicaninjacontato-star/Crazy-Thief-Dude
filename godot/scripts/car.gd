@@ -246,6 +246,7 @@ func setup(kind: String, paint: Color) -> void:
 				n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				n.visibility_range_end = 110.0
 	_make_lod()
+	_cache_deform_parts()
 
 ## peças pequenas não projetam sombra e somem de longe (vidro, faróis, detalhes); a carroceria fica
 static func optimize_visuals(root: Node, far := 150.0) -> void:
@@ -833,6 +834,17 @@ func _wreck_bike() -> void:
 	if mn and mn.get("audio"):
 		mn.audio.play("hit", global_position, 0.0)
 
+var _deform_parts: Array[MeshInstance3D] = []
+
+## Cache das peças do modelo: evita percorrer toda a árvore do carro a cada colisão.
+func _cache_deform_parts() -> void:
+	_deform_parts.clear()
+	if model_root == null:
+		return
+	for n in model_root.find_children("*", "MeshInstance3D", true, false):
+		if n is MeshInstance3D:
+			_deform_parts.append(n)
+
 var _lastv_prev := Vector3.INF
 var _dv_local := Vector3.ZERO
 
@@ -1063,13 +1075,18 @@ static func _deform_queue() -> void:
 			return
 
 func _deform_now(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
-	for n in root.find_children("*", "MeshInstance3D", true, false):
-		_deform_mesh(n as MeshInstance3D, root, pt, dir, depth, radius, stretch)
+	var parts: Array = _deform_parts if root == model_root else root.find_children("*", "MeshInstance3D", true, false)
+	for n in parts:
+		if is_instance_valid(n):
+			_deform_mesh(n as MeshInstance3D, root, pt, dir, depth, radius, stretch)
 
 ## Lote 53: fila por PEÇA (não por carro): cada passo de física amassa uma malha só. Antes uma batida
 ## amassava todas as peças do carro no mesmo quadro (12–20 ms no celular).
 func _deform_split(root: Node, pt: Vector3, dir: Vector3, depth: float, radius: float, stretch := Vector3.ONE) -> void:
-	for n in root.find_children("*", "MeshInstance3D", true, false):
+	var parts: Array = _deform_parts if root == model_root else root.find_children("*", "MeshInstance3D", true, false)
+	for n in parts:
+		if not is_instance_valid(n):
+			continue
 		var mi := n as MeshInstance3D
 		if mi.mesh == null or not (mi.mesh is ArrayMesh) or mi.get_parent() is VehicleWheel3D or mi.name == "lod" or mi.name == "mid" or not mi.visible:
 			continue
