@@ -552,7 +552,8 @@ func _phys_cap(dt: float, pp: Vector3) -> void:
 		return
 	_cap_t = 0.5
 	var land: Array = []
-	for u in units:
+	for k in range(units.size()):
+		var u: Dictionary = units[k]
 		var c = u.car
 		if u.out or u.kind == "boat" or not is_instance_valid(c) or c.dead or c == main.player.vehicle or not (c is VehicleBody3D):
 			if is_instance_valid(c) and c.get("hold_pol") == true:
@@ -611,7 +612,6 @@ func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 			c.ai_target = null
 			if not u.has("nav"):
 				u.nav = {}
-			var k: int = units.find(u)
 			var lead: Vector3 = pp + pv * clampf(d / 22.0, 0.0, 1.1)
 			if pv.length() > 3.0 and d > 10.0:
 				var side := Vector3(-pv.z, 0, pv.x).normalized()
