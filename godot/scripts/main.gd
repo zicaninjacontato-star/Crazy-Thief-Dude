@@ -5366,6 +5366,23 @@ func _test9(v: String) -> void:
 					gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					cnt += 1
 			print("BSHOFF ", cat, " ", cnt)
+		if frames >= 8 and OS.get_environment("BHIDE") != "" and frames % 7 == 1:
+			var hc := OS.get_environment("BHIDE")
+			for gi in get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+				var a: Node = gi
+				var c := "other"
+				while a != null:
+					if a.get("model_root") != null:
+						c = "cars"; break
+					if a.has_method("set_far"):
+						c = "peds"; break
+					if a == city:
+						c = "city"; break
+					if a == world2:
+						c = "world2"; break
+					a = a.get_parent()
+				if c == hc:
+					gi.visible = false
 		if frames == 9 and OS.get_environment("BSHLIST") == "1":
 			var cam3 := get_viewport().get_camera_3d()
 			var agg := {}
@@ -5406,6 +5423,8 @@ func _test9(v: String) -> void:
 		var si: int = (frames - 10) / 14
 		if frames >= 10 and si < spots.size() and (frames - 10) % 14 == 13:
 			print("BSPOT ", si, " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " objs=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
+			var vpr := get_viewport().get_viewport_rid()
+			print("BSPLIT ", si, " vis_dc=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME), " vis_tri=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME), " sh_dc=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME), " sh_tri=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME), " sh_obj=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
 		if frames >= 10 and si < spots.size():
 			var f: int = (frames - 10) % 14
 			if f == 0:

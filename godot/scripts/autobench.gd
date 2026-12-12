@@ -27,10 +27,14 @@ var _rcpu := 0.0
 var _n := 0
 var _dc := 0
 var _tri := 0
+var _vdc := 0
+var _sdc := 0
+var _stri := 0
 var _scr := {}                 # soma por script (us)
 var _spikes: Array = []        # [ms, texto] dos piores quadros
 var results: Array = []
 
+var _total := 19
 var SC_SECS := 20.0
 var SETTLE := 4.0
 const AV_START := Vector3(-230.0, 0.8, -332.6)
@@ -54,6 +58,10 @@ func frame(d_us: int, cpu: float, rcpu: float, gpu: float, fr: Dictionary) -> vo
 	_n += 1
 	_dc += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 	_tri += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+	var vpr := get_viewport().get_viewport_rid()
+	_vdc += RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME)
+	_sdc += RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME)
+	_stri += RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)
 	for k in fr:
 		_scr[k] = _scr.get(k, 0) + fr[k]
 	if d_us > 150000 and main._lp_rec != null:
@@ -138,13 +146,16 @@ func _scene(name: String) -> void:
 	_n = 0
 	_dc = 0
 	_tri = 0
+	_vdc = 0
+	_sdc = 0
+	_stri = 0
 	_scr = {}
 	_spikes = []
 	_mb0 = Car.mid_builds
 	rec = true
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < int(SC_SECS * 1000.0) and not _cancel:
-		_status.text = "TESTE AUTOMÁTICO  %d/10 · %s · %d s\nNão toque na tela (CANCELAR no canto)" % [results.size() + 1, name, int(SC_SECS - (Time.get_ticks_msec() - t0) / 1000.0)]
+		_status.text = "TESTE AUTOMÁTICO  %d/%d · %s · %d s\nNão toque na tela (CANCELAR no canto)" % [results.size() + 1, _total, name, int(SC_SECS - (Time.get_ticks_msec() - t0) / 1000.0)]
 		await get_tree().process_frame
 	rec = false
 	results.append(_summary(name))
@@ -171,8 +182,9 @@ func _summary(name: String) -> Dictionary:
 	var r := {"name": name, "fps": n / maxf(0.001, tot / 1000000.0), "ms": tot / 1000.0 / n,
 		"p95": _pct(_fr, 0.95), "worst": _pct(_fr, 1.0), "b50": b50, "b100": b100,
 		"cpu": _cpu / n, "gpu": _gpu / n, "rcpu": _rcpu / n, "dc": _dc / n, "tri": _tri / n,
+		"vdc": _vdc / n, "sdc": _sdc / n, "stri": _stri / n,
 		"cars": main.cars.size(), "peds": main.peds.size(), "cops": cops,
-		"nodes": get_tree().get_node_count(), "res": main._res_cur, "spikes": _spikes.duplicate(),
+		"nodes": get_tree().get_node_count(), "res": get_viewport().scaling_3d_scale, "spikes": _spikes.duplicate(),
 		"midb": Car.mid_builds - _mb0}
 	var ks: Array = _scr.keys()
 	ks.sort_custom(func(a, b): return _scr[a] > _scr[b])
@@ -240,7 +252,10 @@ func _run() -> void:
 		_boom_on = true
 		await _scene("Explosões perto + polícia")
 		_boom_on = false
-	# 10. morrer e renascer
+	# 10. Lote 58: custo de cada efeito na GPU (mesmo lugar, um efeito desligado por vez; tudo volta no fim)
+	if not _cancel:
+		await _gpu_ab()
+	# 11. morrer e renascer
 	if not _cancel:
 		resp = await _respawn_test()
 	var total := (Time.get_ticks_msec() - t_start) / 1000.0
@@ -254,6 +269,69 @@ func _run() -> void:
 		print("ABR\n", report)
 		get_tree().quit()
 	_show_report()
+
+## Lote 58: com a resolução dinâmica travada na escolhida, mede o mesmo ponto de vista com um efeito
+## diferente desligado em cada cena. A diferença de GPU para a "base" = custo daquele efeito no aparelho.
+func _gpu_ab() -> void:
+	await _put_on_foot(CITY, PI)
+	_boom_on = false
+	var vp := get_viewport()
+	var env: Environment = main.world_env
+	var sun: DirectionalLight3D = main.sun
+	var dyn0: bool = main._res_dyn
+	main._res_dyn = false
+	var res0: float = main._res_base
+	vp.scaling_3d_scale = res0
+	main._res_cur = res0
+	var sh0: bool = sun.shadow_enabled
+	var mode0 := sun.directional_shadow_mode
+	var glow0: bool = env.glow_enabled
+	var aa0 := vp.screen_space_aa
+	var aer0: float = env.fog_aerial_perspective
+	var fog0: bool = env.fog_enabled
+	var adj0: bool = env.adjustment_enabled
+	var cases := [
+		["GPU base (tudo como está)", func(): pass],
+		["GPU sem sombras", func(): sun.shadow_enabled = false],
+		["GPU sombra 1 divisão (não 2)", func(): sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL],
+		["GPU sem glow", func(): env.glow_enabled = false],
+		["GPU sem FXAA", func(): vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED],
+		["GPU sem neblina", func(): env.fog_enabled = false; env.fog_aerial_perspective = 0.0],
+		["GPU sem ajuste de cor", func(): env.adjustment_enabled = false],
+		["GPU resolução 3D 40%", func(): vp.scaling_3d_scale = 0.4],
+		["GPU sem a cidade (prédios/ruas)", func(): main.city.visible = false],
+	]
+	var secs0 := SC_SECS
+	var set0 := SETTLE
+	SC_SECS = minf(SC_SECS, 8.0)
+	SETTLE = minf(SETTLE, 2.0)
+	for cs in cases:
+		if _cancel:
+			break
+		sun.shadow_enabled = sh0
+		sun.directional_shadow_mode = mode0
+		env.glow_enabled = glow0
+		vp.screen_space_aa = aa0
+		env.fog_enabled = fog0
+		env.fog_aerial_perspective = aer0
+		env.adjustment_enabled = adj0
+		vp.scaling_3d_scale = res0
+		main.city.visible = true
+		cs[1].call()
+		main.hud.joy = Vector2.ZERO
+		await _scene(cs[0])
+	sun.shadow_enabled = sh0
+	sun.directional_shadow_mode = mode0
+	env.glow_enabled = glow0
+	vp.screen_space_aa = aa0
+	env.fog_enabled = fog0
+	env.fog_aerial_perspective = aer0
+	env.adjustment_enabled = adj0
+	vp.scaling_3d_scale = res0
+	main.city.visible = true
+	main._res_dyn = dyn0
+	SC_SECS = secs0
+	SETTLE = set0
 
 var _boom_on := false
 var _boom_t := 0.0
@@ -273,7 +351,7 @@ func _respawn_test() -> Dictionary:
 	main.hp = 0.0
 	var t0 := Time.get_ticks_msec()
 	while (main.ui._resp == null or not is_instance_valid(main.ui._resp)) and Time.get_ticks_msec() - t0 < 20000 and not _cancel:
-		_status.text = "TESTE AUTOMÁTICO 10/10 · morrer e renascer"
+		_status.text = "TESTE AUTOMÁTICO %d/%d · morrer e renascer" % [_total, _total] + ""
 		await get_tree().process_frame
 	main._lp_rec = []
 	main._lp_stage = "tela de morte"
@@ -289,6 +367,9 @@ func _respawn_test() -> Dictionary:
 	_n = 0
 	_dc = 0
 	_tri = 0
+	_vdc = 0
+	_sdc = 0
+	_stri = 0
 	rec = true
 	var t1 := Time.get_ticks_msec()
 	var load_ms := -1
@@ -339,6 +420,7 @@ func _build(resp: Dictionary, total: float) -> String:
 		out.append("%d) %s" % [i, r.name])
 		out.append("  %.0f FPS · quadro %.1f ms (p95 %.0f, pior %.0f) · >50ms: %d · >100ms: %d" % [r.fps, r.ms, r.p95, r.worst, r.b50, r.b100])
 		out.append("  CPU %.1f · GPU %.1f · render(CPU) %.1f · DC %d · tri %dk · res %.0f%%" % [r.cpu, r.gpu, r.rcpu, r.dc, r.tri / 1000, r.res * 100.0])
+		out.append("  draw calls: tela %d · sombra %d (tri da sombra %dk)" % [r.get("vdc", 0), r.get("sdc", 0), r.get("stri", 0) / 1000])
 		out.append("  carros %d · pessoas %d · policiais %d · nós %d" % [r.cars, r.peds, r.cops, r.nodes])
 		out.append("  top: " + r.top)
 		out.append("  malhas do LOD médio montadas: %d" % r.get("midb", 0))
@@ -349,6 +431,16 @@ func _build(resp: Dictionary, total: float) -> String:
 		for sp in r.spikes:
 			out.append("  PICO %d ms: %s" % [sp[0], sp[1]])
 		i += 1
+	var gb := -1.0
+	for r in results:
+		if str(r.name).begins_with("GPU base"):
+			gb = r.gpu
+	if gb > 0.0:
+		out.append("")
+		out.append("== CUSTO DE CADA EFEITO NA GPU (base %.1f ms; positivo = quanto o efeito custa) ==" % gb)
+		for r in results:
+			if str(r.name).begins_with("GPU ") and not str(r.name).begins_with("GPU base"):
+				out.append("  %s: GPU %.1f ms → %+.1f ms · DC tela %d / sombra %d" % [str(r.name).substr(4), r.gpu, gb - r.gpu, r.get("vdc", 0), r.get("sdc", 0)])
 	var verdict := _verdict()
 	if verdict != "":
 		out.append("")
@@ -358,13 +450,17 @@ func _build(resp: Dictionary, total: float) -> String:
 func _verdict() -> String:
 	var cpu := 0.0
 	var gpu := 0.0
+	var nn := 0
 	for r in results:
+		if str(r.name).begins_with("GPU "):
+			continue
 		cpu += r.cpu
 		gpu += r.gpu
-	if results.is_empty():
+		nn += 1
+	if nn == 0:
 		return ""
-	cpu /= results.size()
-	gpu /= results.size()
+	cpu /= nn
+	gpu /= nn
 	return "Resumo: CPU média %.1f ms · GPU média %.1f ms → gargalo principal: %s" % [cpu, gpu, "CPU (scripts/física)" if cpu > gpu else "GPU (pixels/sombras/efeitos)"]
 
 func _save_file() -> void:

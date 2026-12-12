@@ -1050,6 +1050,12 @@ func show_cheats(msg := "", mc := Color(0.85, 0.85, 0.88)) -> void:
 	le.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
 	row.add_child(le)
 	var go := func(t: String):
+		# Lote 58: código escondido (não aparece nas anotações) = teste automático de desempenho
+		if preload("res://scripts/cheats.gd").norm(t) == "testededesempenho" and main.autobench:
+			_close()
+			get_tree().paused = false
+			main.autobench.start()
+			return
 		var c: Dictionary = ch.enter(t)
 		if c.is_empty():
 			main.audio.play("swoosh", null, -4.0)
