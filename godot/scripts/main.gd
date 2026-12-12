@@ -242,7 +242,7 @@ func _ready() -> void:
 	_lprof("sombra em pedaços")
 	if async_load:
 		await _lstep(0.86, "Pessoas e carros")
-	await _spawn_population()
+	_spawn_population()
 	_lprof("populacao")
 	if async_load:
 		await _lstep(0.95, "Últimos detalhes")
@@ -9134,10 +9134,10 @@ func _spawn_population(first := true) -> void:
 		dogs.spawn(peds, city.walk_loops, 6, 7, 0 if first else randi())
 	_lprof("  pop: cachorros")
 	await _pop_step()
-	await _spawn_vehicles2()
+	_spawn_vehicles2()
 	_lprof("  pop: veiculos/transito")
 	await _pop_step()
-	await _spawn_bridge_traffic()
+	_spawn_bridge_traffic()
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
 const BRIDGE_ROUTES := [
