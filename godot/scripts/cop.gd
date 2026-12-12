@@ -339,16 +339,18 @@ func _see(ss: PhysicsDirectSpaceState3D, eye: Vector3, p: Vector3) -> bool:
 func _steer(want: Vector3, dt: float) -> Vector3:
 	_steer_t -= dt
 	if _steer_t <= 0.0:
-		_steer_t = 0.12
+		# Lote 59: evita recalcular o leque de desvio a cada 0,12 s para cada policial.
+		# 0,18 s mantém reação rápida, reduzindo consultas de física durante perseguições.
+		_steer_t = 0.18
 		var ss := get_world_3d().direct_space_state
 		var dir := Vector3(want.x, 0, want.z).normalized()
 		var from := global_position + Vector3(0, 0.8, 0)
 		var best := 0.0
 		var found := false
-		# o último desvio vem primeiro (não fica trocando de lado a cada quadro)
-		var angs: Array = [0.0, _steer_a, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.75, -1.75]
+		# O último desvio vem primeiro; 8 direções cobrem frente, diagonais e laterais.
+		var angs: Array = [0.0, _steer_a, 0.55, -0.55, 1.1, -1.1, 1.7, -1.7]
 		if _steer_a < 0.0:
-			angs = [0.0, _steer_a, -0.45, 0.45, -0.9, 0.9, -1.35, 1.35, -1.75, 1.75]
+			angs = [0.0, _steer_a, -0.55, 0.55, -1.1, 1.1, -1.7, 1.7]
 		for a in angs:
 			var dv := dir.rotated(Vector3.UP, a)
 			# 3 raios (centro e as duas laterais do corpo): o do meio passa pelo vão da porta,
