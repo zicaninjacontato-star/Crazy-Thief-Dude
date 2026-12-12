@@ -34,7 +34,7 @@ var _scr := {}                 # soma por script (us)
 var _spikes: Array = []        # [ms, texto] dos piores quadros
 var results: Array = []
 
-var _total := 19
+var _total := 23
 var SC_SECS := 20.0
 var SETTLE := 4.0
 const AV_START := Vector3(-230.0, 0.8, -332.6)
@@ -238,24 +238,58 @@ func _run() -> void:
 		await _scene("Andando na vila")
 		_walk = false
 		main.hud.joy = Vector2.ZERO
-	# 8. perseguição 3★
+	# 8–9. alta velocidade atravessando o miolo da cidade (100 e 120 km/h)
+	# O trecho começa na rua oeste da malha e segue pelo corredor z=-96, sem reduzir o limite do carro.
+	if not _cancel:
+		SC_SECS = 12.0
+		await _drive_from(Vector3(-224.0, 0.8, -96.0), 27.8)
+		await _scene("Cidade a 100 km/h (trecho reto)")
+	if not _cancel:
+		await _drive_from(Vector3(-224.0, 0.8, -96.0), 33.3)
+		await _scene("Cidade a 120 km/h (trecho reto)")
+	SC_SECS = 20.0
+	# 10. corrida real: jogador + três adversários com IA, rota e checkpoints
+	if not _cancel:
+		await _drive_from(AV_START, 18.0)
+		main.missions.rent_i = -1
+		main.missions._start("race")
+		await _wait(6.0) # prepara a largada e deixa os três adversários entrarem em pista
+		SC_SECS = 12.0
+		await _scene("Corrida: jogador + 3 adversários")
+		SC_SECS = 20.0
+		main.missions.active = ""
+		for racer in main.missions.racers:
+			if is_instance_valid(racer.car):
+				main.cars.erase(racer.car)
+				racer.car.queue_free()
+		main.missions.racers.clear()
+		main.missions.job_car = null
+	# 11–12. perseguição normal e perseguição de 5 estrelas em alta velocidade
 	if not _cancel:
 		await _drive_from(AV_START, 14.0)
+		main._raise_wanted(6) # _raise_wanted limita o nível máximo a 5 estrelas
+		if main.police:
+			main.police.knows = true
+		await _scene("Perseguição 5 estrelas (dirigindo)")
+	if not _cancel:
+		SC_SECS = 12.0
+		await _drive_from(Vector3(-224.0, 0.8, -96.0), 27.8)
 		main._raise_wanted(6)
 		if main.police:
 			main.police.knows = true
-		await _scene("Perseguição 3 estrelas (dirigindo)")
-	# 9. tiroteio / explosões
+		await _scene("Perseguição 5 estrelas + 100 km/h na cidade")
+		SC_SECS = 20.0
+	# 13. tiroteio / explosões
 	if not _cancel:
 		await _put_on_foot(CITY, PI)
 		main._raise_wanted(1)
 		_boom_on = true
 		await _scene("Explosões perto + polícia")
 		_boom_on = false
-	# 10. Lote 58: custo de cada efeito na GPU (mesmo lugar, um efeito desligado por vez; tudo volta no fim)
+	# 14. Lote 58: custo de cada efeito na GPU (mesmo lugar, um efeito desligado por vez; tudo volta no fim)
 	if not _cancel:
 		await _gpu_ab()
-	# 11. morrer e renascer
+	# 15. morrer e renascer
 	if not _cancel:
 		resp = await _respawn_test()
 	var total := (Time.get_ticks_msec() - t_start) / 1000.0
