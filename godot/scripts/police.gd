@@ -593,7 +593,8 @@ func _phys_cap(dt: float, pp: Vector3) -> void:
 func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 	var pv: Vector3 = main.player.vehicle.linear_velocity if main.player.vehicle else main.player.velocity
 	_phys_cap(dt, pp)
-	for u in units:
+	for k in units.size():
+		var u = units[k]
 		var c = u.car
 		if c == main.player.vehicle:
 			continue

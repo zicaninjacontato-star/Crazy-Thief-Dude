@@ -53,8 +53,19 @@ jobs:
           cd godot
           echo "${GITHUB_SHA::7}" > build.txt
           ../godot-bin --headless --editor --quit --path . || true
+          set -o pipefail
+          echo 'Executando teste de regressão do ragdoll...'
+          ../godot-bin --headless --path . --script res://tests/ragdoll_regression.gd 2>&1 | tee ragdoll_test.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR: Failed to load script|RAGDOLL_REGRESSION_FAIL' ragdoll_test.log; then
+            echo 'Falha no teste de ragdoll.'
+            exit 1
+          fi
           echo 'Executando smoke test headless da cena principal por 180 frames...'
-          ../godot-bin --headless --path . --quit-after 180
+          ../godot-bin --headless --path . --quit-after 180 2>&1 | tee smoke_test.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR: Failed to load script' smoke_test.log; then
+            echo 'Falha de script durante o smoke test.'
+            exit 1
+          fi
           mkdir -p build
           ../godot-bin --headless --path . --export-release "Android" build/CrazyThiefDudeNext.apk
           ls -la build
