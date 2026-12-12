@@ -9153,7 +9153,7 @@ func _spawn_population(first := true) -> void:
 	await _spawn_vehicles2()
 	_lprof("  pop: veiculos/transito")
 	await _pop_step()
-	_spawn_bridge_traffic()
+	await _spawn_bridge_traffic()
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
 const BRIDGE_ROUTES := [
