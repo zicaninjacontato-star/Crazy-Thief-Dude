@@ -666,6 +666,8 @@ func _medic_tick(ev: Dictionary, dt: float) -> void:
 		return
 	match ev.state:
 		"coming":
+			if ev.path.size() > 0:
+				main.missions.replan(van, ev, ev.path[ev.path.size() - 1])
 			var path: PackedVector3Array = ev.path
 			van.freeze = false
 			if ev.i < path.size():
@@ -737,6 +739,8 @@ func _medic_tick(ev: Dictionary, dt: float) -> void:
 				ev.i = 0 if Vector2(van.global_position.x - lp2[0].x, van.global_position.z - lp2[0].z).length() > 4.0 else 1
 				ev.erase("pg")
 		"leave":
+			if ev.path.size() > 0:
+				main.missions.replan(van, ev, ev.path[ev.path.size() - 1])
 			var lp: PackedVector3Array = ev.path
 			van.freeze = false
 			if ev.i < lp.size():

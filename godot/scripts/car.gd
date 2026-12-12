@@ -354,7 +354,7 @@ func _mid_local(n: Node3D) -> Transform3D:
 func _mid_collect() -> Array:
 	var out: Array = []
 	for mi in model_root.find_children("*", "MeshInstance3D", true, false):
-		if mi == lod_proxy or mi == _mid or mi in _lights or mi.mesh == null:
+		if mi == lod_proxy or mi == _mid or mi == _mid_sh or mi in _lights or mi.mesh == null:
 			continue
 		# motorista/ocupante (humanoide) fica de fora
 		var q: Node = mi.get_parent()
@@ -416,11 +416,28 @@ func _mid_build(parts: Array, sig: int) -> void:
 		var sts := {}
 		var keys := []
 		var mrid := {}
+		# (Lote 57) sombra do LOD médio: as peças que projetam sombra viram UMA malha só de posições
+		# (mesma geometria = mesma sombra), em vez de 6–8 malhas no passo de sombra
+		var shv := PackedVector3Array()
+		var shi := PackedInt32Array()
 		for mi in parts:
 			if not is_instance_valid(mi) or not mi.is_visible_in_tree():
 				continue
 			var xf := _mid_local(mi)
+			var casts: bool = mi.has_meta("cs0") or mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			for si in mi.mesh.get_surface_count():
+				if casts:
+					var sa: Array = MCPU.surf(mi.mesh, si)
+					var sv: PackedVector3Array = sa[Mesh.ARRAY_VERTEX]
+					var base := shv.size()
+					shv.append_array(xf * sv)
+					var six = sa[Mesh.ARRAY_INDEX]
+					if six == null or (six as PackedInt32Array).is_empty():
+						for k in sv.size():
+							shi.append(base + k)
+					else:
+						for k in six:
+							shi.append(base + k)
 				var m := _mid_mat_of(mi, si)
 				var r: RID = m.get_rid() if m else RID()
 				if not mrid.has(r):
@@ -443,6 +460,14 @@ func _mid_build(parts: Array, sig: int) -> void:
 			if MCPU.acc_commit(sts[key2], am):
 				roles.append(key2[0])
 		am.set_meta("roles", roles)
+		if shi.size() >= 3:
+			var sh := ArrayMesh.new()
+			var sarr := []
+			sarr.resize(Mesh.ARRAY_MAX)
+			sarr[Mesh.ARRAY_VERTEX] = shv
+			sarr[Mesh.ARRAY_INDEX] = shi
+			sh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sarr)
+			am.set_meta("sh", sh)
 		if _mid_cache.size() > 96:
 			_mid_cache.clear()
 		_mid_cache[sig] = am
@@ -458,6 +483,18 @@ func _mid_build(parts: Array, sig: int) -> void:
 	_mid.visibility_range_end = M.lod_vehicle()
 	_mid.visibility_range_end_margin = 4.0
 	_mid_sig = sig
+	var shm: Mesh = am.get_meta("sh", null)
+	if shm != null and (_mid_sh == null or not is_instance_valid(_mid_sh)):
+		_mid_sh = MeshInstance3D.new()
+		_mid_sh.name = "mid_sh"
+		_mid_sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		if _sh_mat == null:
+			_sh_mat = StandardMaterial3D.new()
+		_mid_sh.material_override = _sh_mat
+		model_root.add_child(_mid_sh)
+	if _mid_sh and is_instance_valid(_mid_sh):
+		_mid_sh.mesh = shm
+		_mid_sh.visibility_range_end = M.lod_vehicle()
 
 var _mid_applied: Array = []
 func _mid_apply_mats() -> void:
@@ -468,10 +505,23 @@ func _mid_apply_mats() -> void:
 	for i in rl.size():
 		_mid.set_surface_override_material(i, _mid_mats[rl[i]] if rl[i] < _mid_mats.size() else null)
 
+var _mid_sh: MeshInstance3D
+static var _sh_mat: StandardMaterial3D
 func _mid_set_layers(parts: Array, hide: bool) -> void:
+	# a sombra passa para a malha única (_mid_sh) enquanto o LOD médio está ligado
+	var sh_ok: bool = hide and _mid_sh != null and is_instance_valid(_mid_sh) and _mid_sh.mesh != null
 	for mi in parts:
 		if is_instance_valid(mi):
 			mi.layers = MID_LAYER if hide else 1
+			if sh_ok:
+				if mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					mi.set_meta("cs0", mi.cast_shadow)
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			elif mi.has_meta("cs0"):
+				mi.cast_shadow = mi.get_meta("cs0")
+				mi.remove_meta("cs0")
+	if _mid_sh != null and is_instance_valid(_mid_sh):
+		_mid_sh.visible = sh_ok
 
 func _mid_off() -> void:
 	if _mid_on:
@@ -479,6 +529,8 @@ func _mid_off() -> void:
 		_mid_set_layers(_mid_parts, false)
 		if _mid and is_instance_valid(_mid):
 			_mid.visible = false
+		if _mid_sh and is_instance_valid(_mid_sh):
+			_mid_sh.visible = false
 
 func _mid_tick(dt: float) -> void:
 	_mid_chk -= dt

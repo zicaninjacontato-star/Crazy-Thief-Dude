@@ -538,6 +538,7 @@ static func timing_bar(cv: Control, pw: float, zc: float, zw: float, title: Stri
 		cv.draw_string(ThemeDB.fallback_font, Vector2(r.position.x, r.position.y + 62), fb, HORIZONTAL_ALIGNMENT_CENTER, w, 34, col)
 
 # ---------------------------------------------------------------- trem
+const MCPU := preload("res://scripts/meshcpu.gd")
 func _build_train() -> void:
 	var rl: Dictionary = main.city.rail
 	if rl.is_empty():
@@ -553,7 +554,9 @@ func _build_train() -> void:
 	win.emission_enabled = true
 	win.emission = Color(0.9, 0.85, 0.6)
 	win.emission_energy_multiplier = 0.25
-	var dark := M_plain(Color(0.12, 0.12, 0.13))
+	var vcm := M_plain(Color.WHITE)
+	vcm.vertex_color_use_as_albedo = true
+	vcm.vertex_color_is_srgb = true
 	for k in 3:
 		var car := AnimatableBody3D.new()
 		car.sync_to_physics = false
@@ -563,33 +566,35 @@ func _build_train() -> void:
 		cs.shape = bx
 		cs.position = Vector3(0, 2.0, 0)
 		car.add_child(cs)
-		for part in [[Vector3(3.0, 3.0, 13.4), Vector3(0, 2.0, 0), body], [Vector3(3.02, 0.35, 13.42), Vector3(0, 1.0, 0), stripe],
-				[Vector3(3.04, 1.0, 12.0), Vector3(0, 2.4, 0), win], [Vector3(2.6, 0.4, 13.0), Vector3(0, 0.45, 0), dark],
-				[Vector3(2.8, 0.3, 13.4), Vector3(0, 3.6, 0), M_plain(Color(0.7, 0.72, 0.75))]]:
-			var mi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = part[0]
-			mi.mesh = bm
-			mi.position = part[1]
-			mi.material_override = part[2]
-			car.add_child(mi)
+		# (Lote 57) o vagão era ~10 malhas (10 draw calls); agora 2 superfícies: peças lisas com cor por
+		# vértice (mesma cor/aspereza) + janelas (material próprio, brilho)
+		var plain_parts: Array = [[Vector3(3.0, 3.0, 13.4), Vector3(0, 2.0, 0), Color(0.88, 0.9, 0.92)],
+			[Vector3(3.02, 0.35, 13.42), Vector3(0, 1.0, 0), Color(0.1, 0.45, 0.85)],
+			[Vector3(2.6, 0.4, 13.0), Vector3(0, 0.45, 0), Color(0.12, 0.12, 0.13)],
+			[Vector3(2.8, 0.3, 13.4), Vector3(0, 3.6, 0), Color(0.7, 0.72, 0.75)]]
 		for sx in [-1.0, 1.0]:
 			for dk in 2:
-				var dm := MeshInstance3D.new()
-				var dbm := BoxMesh.new()
-				dbm.size = Vector3(0.06, 2.3, 1.3)
-				dm.mesh = dbm
-				dm.position = Vector3(sx * 1.52, 1.75, -3.3 + dk * 6.6)
-				dm.material_override = M_plain(Color(0.5, 0.55, 0.6))
-				car.add_child(dm)
+				plain_parts.append([Vector3(0.06, 2.3, 1.3), Vector3(sx * 1.52, 1.75, -3.3 + dk * 6.6), Color(0.5, 0.55, 0.6)])
 		if k == 0:
-			var nose := MeshInstance3D.new()
-			var nb := BoxMesh.new()
-			nb.size = Vector3(2.8, 2.4, 1.2)
-			nose.mesh = nb
-			nose.position = Vector3(0, 1.7, 7.2)
-			nose.material_override = stripe
-			car.add_child(nose)
+			plain_parts.append([Vector3(2.8, 2.4, 1.2), Vector3(0, 1.7, 7.2), Color(0.1, 0.45, 0.85)])
+		var am := ArrayMesh.new()
+		var acc: Dictionary = MCPU.acc_new()
+		for pp in plain_parts:
+			var a: Array = MCPU.box(pp[0])
+			var cc := PackedColorArray()
+			cc.resize((a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+			cc.fill(pp[2])
+			a[Mesh.ARRAY_COLOR] = cc
+			MCPU.acc_add(acc, a, Transform3D(Basis(), pp[1]))
+		MCPU.acc_commit(acc, am)
+		am.surface_set_material(0, vcm)
+		var acw: Dictionary = MCPU.acc_new()
+		MCPU.acc_add(acw, MCPU.box(Vector3(3.04, 1.0, 12.0)), Transform3D(Basis(), Vector3(0, 2.4, 0)))
+		MCPU.acc_commit(acw, am)
+		am.surface_set_material(1, win)
+		var mi := MeshInstance3D.new()
+		mi.mesh = am
+		car.add_child(mi)
 		main.add_child(car)
 		_cars.append(car)
 	tr_x = rl.stations[0].s

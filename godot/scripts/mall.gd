@@ -422,6 +422,7 @@ func _build_vitrines() -> void:
 		g.mesh = b
 		g.material_override = gm
 		g.position = p + Vector3(0, 1.25, 0)
+		g.visibility_range_end = 120.0     # (Lote 57) não desenha de longe (menos de 2 px)
 		add_child(g)
 		var gems := []
 		for k in 6:
@@ -432,6 +433,7 @@ func _build_vitrines() -> void:
 			gi.material_override = _gem_mats[(i + k) % _gem_mats.size()]
 			gi.position = p + Vector3(-0.6 + (k % 3) * 0.6, 1.04, -0.2 + (k / 3) * 0.4)
 			gi.rotation.y = k * 0.7
+			gi.visibility_range_end = 35.0     # (Lote 57) joia de 4–18 cm: some só quando vira <2 px
 			add_child(gi)
 			gems.append(gi)
 		vits.append({"pos": p + Vector3(0, 0.3, 0), "glass": g, "gems": gems, "broken": false, "taken": false})

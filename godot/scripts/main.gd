@@ -392,6 +392,7 @@ func _visits_tick(dt: float) -> void:
 		vs.t += dt
 		match vs.state:
 			"coming":
+				missions.replan(car, vs, vs.target)
 				var path: PackedVector3Array = vs.path
 				if vs.i < path.size():
 					missions.drive_to(car, path[vs.i], path[mini(vs.i + 1, path.size() - 1)], 15.0)
@@ -409,6 +410,8 @@ func _visits_tick(dt: float) -> void:
 				else:
 					_visit_medic(vs, dt)
 			"leaving":
+				if vs.path.size() > 0:
+					missions.replan(car, vs, vs.path[vs.path.size() - 1])
 				var lp: PackedVector3Array = vs.path
 				if vs.i < lp.size():
 					missions.drive_to(car, lp[vs.i], lp[mini(vs.i + 1, lp.size() - 1)], 13.0)
@@ -4685,6 +4688,98 @@ func _test9(v: String) -> void:
 				if n.emitting:
 					parts += 1
 			print("SOAK ", frames, " nodes=", get_tree().get_node_count(), " tmp=", get_tree().get_nodes_in_group("tmp").size(), " rigid=", rb, " emit=", parts, " cars=", cars.filter(func(c): return is_instance_valid(c)).size(), " wrecks=", cars.filter(func(c): return is_instance_valid(c) and c.get("dead")).size(), " peds=", peds.filter(func(q): return is_instance_valid(q) and not q.down).size(), " agents=", traffic_sys.agents.size(), " props_down=", city.props.filter(func(x): return not x.alive).size(), " dc=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " dead=", combat.dead, " wanted=", wanted)
+	if v == "dcwho2" and frames == 14:
+		# (Lote 57) só o que a câmera vê (frustum + distância de visibilidade); conta superfícies = draw calls
+		var planes: Array = cam.get_frustum()
+		var cp: Vector3 = cam.global_position
+		var agg := {}
+		var shd := {}
+		var tot := 0
+		var tots := 0
+		for n in get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+			var gi: GeometryInstance3D = n
+			if not gi.is_visible_in_tree() or not (gi.layers & cam.cull_mask):
+				continue
+			var ab: AABB = gi.global_transform * gi.get_aabb()
+			var inside := true
+			for pl in planes:
+				var pp: Plane = pl
+				var c := ab.get_center()
+				var e := ab.size * 0.5
+				var r := absf(pp.normal.x) * e.x + absf(pp.normal.y) * e.y + absf(pp.normal.z) * e.z
+				if pp.distance_to(c) > r:
+					inside = false
+					break
+			var dd: float = cp.distance_to(ab.get_center()) - ab.size.length() * 0.5
+			if gi.visibility_range_end > 0.0 and dd > gi.visibility_range_end:
+				inside = false
+			if gi.visibility_range_begin > 0.0 and dd < gi.visibility_range_begin - 4.0:
+				inside = false
+			var surf := 1
+			if gi is MeshInstance3D and gi.mesh:
+				surf = gi.mesh.get_surface_count()
+			var o: Node = gi
+			var path := ""
+			while o != null and o != self and o != get_tree().root:
+				if o is Car or o.get_script() == Arcade:
+					path = "car"
+					break
+				if o is Humanoid:
+					path = "person"
+					break
+				o = o.get_parent()
+			if path == "":
+				path = str(gi.get_parent().name) + "/" + gi.get_class() + "/" + (str(gi.name).left(14))
+			var shadow_only: bool = gi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			if shadow_only:
+				if cp.distance_to(ab.get_center()) - ab.size.length() * 0.5 < 75.0:
+					shd[path] = shd.get(path, 0) + surf
+				continue
+			if not inside:
+				continue
+			agg[path] = agg.get(path, 0) + surf
+			tot += surf
+			if OS.get_environment("DCCITY") != "" and (gi.get_parent() == city or str(gi.get_parent().name).begins_with(OS.get_environment("DCCITY"))) and gi is MeshInstance3D:
+				var mn := ""
+				for si2 in surf:
+					var mm2: Material = gi.get_active_material(si2)
+					mn += (mm2.resource_name if mm2 else "null") + mm2.get_class().left(6) + ("" if not (mm2 is StandardMaterial3D) else ("/vc" if mm2.vertex_color_use_as_albedo else "") + ("/t" if mm2.albedo_texture else "")) + ","
+				print("DCC ", gi.get_parent().name, " sz=", ab.size.snapped(Vector3.ONE), " c=", ab.get_center().snapped(Vector3.ONE), " s=", surf, " ", gi.mesh.resource_name if gi.mesh else "", " m=", mn.left(160))
+		if OS.get_environment("DCMAT") != "":
+			var mt := {}
+			for n2 in city.get_children():
+				if n2 is MeshInstance3D and n2.mesh and n2.is_visible_in_tree() and n2.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+					for si in n2.mesh.get_surface_count():
+						var m2: Material = n2.get_active_material(si)
+						var k2 := "null"
+						if m2 is StandardMaterial3D:
+							var sm: StandardMaterial3D = m2
+							k2 = "%s tex=%s vc=%s a=%d emi=%s cull=%d tri=%s" % [sm.resource_name, sm.albedo_texture != null, sm.vertex_color_use_as_albedo, sm.transparency, sm.emission_enabled, sm.cull_mode, sm.uv1_triplanar]
+						elif m2:
+							k2 = m2.get_class()
+						mt[k2] = mt.get(k2, 0) + 1
+			var km: Array = mt.keys()
+			km.sort_custom(func(a, b): return mt[a] > mt[b])
+			print("DCM materials=", km.size())
+			for k in km:
+				print("DCM ", mt[k], " ", k)
+		print("DC2 visible_surfaces=", tot, " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		var ks: Array = agg.keys()
+		ks.sort_custom(func(a, b): return agg[a] > agg[b])
+		for k in ks.slice(0, 30):
+			print("DC2 ", k, " ", agg[k])
+		var ks2: Array = shd.keys()
+		ks2.sort_custom(func(a, b): return shd[a] > shd[b])
+		for k in ks2.slice(0, 10):
+			print("DC2SH ", k, " ", shd[k])
+	if v == "dcwho2" and frames == 10:
+		var sp9: Array = [Vector3(0, 0.3, -32), 0.0]
+		if OS.get_environment("DCPOS") != "":
+			var q9 := OS.get_environment("DCPOS").split(",")
+			sp9 = [Vector3(float(q9[0]), 0.3, float(q9[1])), float(q9[2]) if q9.size() > 2 else 0.0]
+		player.global_position = sp9[0]
+		cam_yaw = sp9[1]
+		cam_pitch = -0.15
 	if v == "dcwho" and frames == 14:
 		# quem são as instâncias visíveis (cada uma = 1+ draw call)
 		var cnt := {}
@@ -7822,7 +7917,7 @@ func _test_views() -> void:
 			_shop_action()
 		if frames % 30 == 0:
 			print("TAXI ", frames, " veh=", player.vehicle.kind if player.vehicle else "-", " active=", missions.active, " st=", missions.taxi_state, " obj=", missions.obj_pos, " text=", missions.text)
-	if v in ["phone", "phonecam", "selfie", "fpphoto", "call190", "call192", "call666", "uber", "uberwork"]:
+	if v in ["phone", "phonecam", "selfie", "fpphoto", "call190", "call192", "call666", "uber", "uberwork", "uberwall"]:
 		if frames == 4:
 			player.global_position = city._center(3) * Vector3(1, 0, 0) + Vector3(0, 0.3, city._center(3) - city.BLOCK * 0.5 + 1.6)
 		if v == "phone" and frames == 10:
@@ -7878,6 +7973,16 @@ func _test_views() -> void:
 				tries += 1
 				call_666()
 			print("PHN 666 tries=", tries)
+		# (Lote 57) Uber com rota forçada atravessando a obra: tem que perceber o muro, dar ré e achar outra rua
+		if v == "uberwall" and frames == 10:
+			player.global_position = Vector3(32, 1.0, -345)
+			var cw = _spawn_car(Vector3(32, 0.8, -232), PI, Color(0.12, 0.12, 0.13), false, "sedan")
+			cw.set_meta("uber", true)
+			seat_npc(cw)
+			missions.ride = {"car": cw, "dest": Vector3(-50, 0, -345), "name": "teste", "path": PackedVector3Array([Vector3(32, 0, -232), Vector3(32, 0, -330), Vector3(32, 0, -345)]), "i": 1, "state": "coming", "fare": 0}
+		if v == "uberwall" and frames > 10 and frames % 80 == 0 and not missions.ride.is_empty():
+			var rw = missions.ride.car
+			print("UBW ", frames, " pos=", rw.global_position.snapped(Vector3.ONE), " v=", snappedf(rw.linear_velocity.length(), 0.1), " i=", missions.ride.i, "/", missions.ride.path.size(), " wall=", snappedf(rw.get_meta("dt_wall", 99.0), 0.1), " blocks=", rg_blocks.size(), " dpl=", snappedf(rw.global_position.distance_to(player.global_position), 1))
 		if v == "uber" and frames == 10:
 			missions.request_ride(city.hospital_pos, "Hospital")
 		if v == "uber" and frames > 10 and missions.ride_car() != null and player.vehicle == null:
@@ -8726,8 +8831,32 @@ func _rg_attach(p: Vector2, y := 0.0) -> Array:
 			best = [i, (cp - sa).length() / maxf(0.001, (sb - sa).length()), cp, d]
 	return best
 
+## (Lote 57) trechos fechados (um carro da IA travou numa parede ali): o GPS evita por 90 s
+var rg_blocks: Array = []      # [Vector2, expira_ms]
+func rg_block(p: Vector3) -> void:
+	var now := Time.get_ticks_msec()
+	var q := Vector2(p.x, p.z)
+	for bk in rg_blocks:
+		if (bk[0] as Vector2).distance_to(q) < 8.0:
+			bk[1] = now + 90000
+			return
+	rg_blocks.append([q, now + 90000])
+	if rg_blocks.size() > 12:
+		rg_blocks.pop_front()
+
+func _rg_pen(u: Vector2, v: Vector2) -> float:
+	for bk in rg_blocks:
+		var cp := Geometry2D.get_closest_point_to_segment(bk[0], u, v)
+		if cp.distance_to(bk[0]) < 11.0:
+			return 2000.0
+	return 0.0
+
 func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 	var out := PackedVector3Array()
+	if not rg_blocks.is_empty():
+		var now := Time.get_ticks_msec()
+		rg_blocks = rg_blocks.filter(func(bk): return int(bk[1]) > now)
+	var pen_on := not rg_blocks.is_empty()
 	if _rg_pts.is_empty():
 		_rg_build()
 	var a2 := Vector2(a.x, a.z)
@@ -8812,6 +8941,8 @@ func route_path(a: Vector3, b: Vector3) -> PackedVector3Array:
 			if done.has(v):
 				continue
 			var nd2: float = ud + float(e[1])
+			if pen_on:
+				nd2 += _rg_pen(pts[u], pts[v])
 			if not dist.has(v) or nd2 < dist[v]:
 				dist[v] = nd2
 				prev[v] = u

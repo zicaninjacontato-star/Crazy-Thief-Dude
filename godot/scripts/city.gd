@@ -862,15 +862,24 @@ func _club(cx: float, cz: float, inner: float) -> void:
 		club_tiles.append(tm)
 	var dcx := cx
 	var dcz := z0 + 13.0
+	# (Lote 57) 1 MultiMesh por material (antes 30 malhas = 30 draw calls, visíveis de longe)
+	var tbm := BoxMesh.new()
+	tbm.size = Vector3(1.92, 0.05, 1.92)
+	var tpos: Array = [[], [], [], []]
 	for i in 6:
 		for j in 5:
-			var mi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(1.92, 0.05, 1.92)
-			mi.mesh = bm
-			mi.material_override = club_tiles[(i + j * 2) % 4]
-			mi.position = Vector3(dcx - 5.0 + i * 2.0, 0.29, dcz - 4.0 + j * 2.0)
-			add_child(mi)
+			tpos[(i + j * 2) % 4].append(Vector3(dcx - 5.0 + i * 2.0, 0.29, dcz - 4.0 + j * 2.0))
+	for k in 4:
+		var tmm := MultiMesh.new()
+		tmm.transform_format = MultiMesh.TRANSFORM_3D
+		tmm.mesh = tbm
+		tmm.instance_count = tpos[k].size()
+		for q in tpos[k].size():
+			tmm.set_instance_transform(q, Transform3D(Basis(), tpos[k][q]))
+		var tmi := MultiMeshInstance3D.new()
+		tmi.multimesh = tmm
+		tmi.material_override = club_tiles[k]
+		add_child(tmi)
 	# cabine do DJ (fundo), caixas de som, bola espelhada
 	_box(Vector3(5.0, 1.1, 1.4), Vector3(cx, 0.75, z1 - 3.2), M.plain(Color(0.08, 0.08, 0.1), 0.4, 0.5), true)
 	_box(Vector3(5.0, 0.12, 0.05), Vector3(cx, 0.9, z1 - 3.93), cya, false)
@@ -3463,7 +3472,7 @@ func _districts() -> void:
 	# ---- SUL: rua sob o viaduto, viaduto com rampas, obra, galpões, casas
 	# (Lote 35) as duas ruas do sul vão de x −160 até a rua da ponte (x 210): sem pontas soltas
 	_road(Vector3(-160, 0, -330), Vector3(210, 0, -330), 12.0)
-	for x in [-160.0, 32.0, 210.0]:
+	for x in [-160.0, 210.0]:      # (Lote 57) sem a x=32: atravessava a obra (Uber batia na parede)
 		_road(Vector3(x, 0, -e), Vector3(x, 0, -436.0 if x == 210.0 else -330.0), 12.0)
 	_road(Vector3(-160, 0, -400), Vector3(210, 0, -400), 11.0)      # chega até a ponte (acesso pelos dois lados)
 	_road(Vector3(-160, 0, -330), Vector3(-160, 0, -400), 11.0)

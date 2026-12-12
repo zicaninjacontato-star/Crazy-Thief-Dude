@@ -1118,6 +1118,67 @@ func _race_finish() -> void:
 	_success()
 	main.ui.show_race_results(rows, prize, func(): main.race_reset_world(lot.get("giver", main.player.global_position)))
 
+## (Lote 57) parede/prédio à frente: 3 raios na altura do para-choque; precisa de pelo menos 2
+## batendo em algo fixo (poste, pilar e árvore são finos e não contam) — devolve a distância
+func _wall_ahead(c) -> float:
+	var b: Basis = c.global_transform.basis
+	var fwd: Vector3 = b.z
+	fwd.y = 0.0
+	if fwd.length() < 0.1:
+		return 99.0
+	fwd = fwd.normalized()
+	var rt := fwd.cross(Vector3.UP)
+	var o: Vector3 = c.global_position + Vector3(0, 0.9, 0) + fwd * 2.2
+	var look := clampf(maxf(0.0, c.forward_speed()) * 1.3 + 6.0, 7.0, 24.0)
+	var ss: PhysicsDirectSpaceState3D = c.get_world_3d().direct_space_state
+	var hits := 0
+	var best := 99.0
+	for k in [-1.0, 0.0, 1.0]:
+		var a: Vector3 = o + rt * k * 1.0
+		var q := PhysicsRayQueryParameters3D.create(a, a + fwd * look, 1)
+		q.exclude = [c.get_rid()]
+		var r := ss.intersect_ray(q)
+		if r.is_empty() or not (r.collider is StaticBody3D) or (r.normal as Vector3).y > 0.6:
+			continue
+		hits += 1
+		best = minf(best, (r.position - a).length())
+	return best if hits >= 2 else 99.0
+
+## algo fixo no caminho reto até o ponto?
+func _static_hit(c, p: Vector3) -> bool:
+	var a: Vector3 = c.global_position + Vector3(0, 0.9, 0)
+	var e := Vector3(p.x, a.y, p.z)
+	if a.distance_to(e) < 3.0:
+		return false
+	var q := PhysicsRayQueryParameters3D.create(a, e, 1)
+	q.exclude = [c.get_rid()]
+	var r: Dictionary = c.get_world_3d().direct_space_state.intersect_ray(q)
+	return not r.is_empty() and r.collider is StaticBody3D and (r.normal as Vector3).y < 0.6
+
+## travou numa parede: na 2ª vez seguida marca o trecho como fechado no GPS e pede rota nova
+func _blocked(c, wall: float) -> void:
+	var n: int = int(c.get_meta("dt_nst", 0)) + 1
+	c.set_meta("dt_nst", n)
+	if n >= 2 or wall < 9.0:
+		var fwd: Vector3 = c.global_transform.basis.z
+		fwd.y = 0.0
+		main.rg_block(c.global_position + fwd.normalized() * (wall + 4.0))
+		c.set_meta("dt_replan", true)
+		c.set_meta("dt_nst", 0)
+
+## quem segue um trajeto (Uber, 190/192, eventos) chama isto: se o piloto pediu rota nova,
+## refaz o caminho a partir do carro (o GPS evita os trechos fechados) e devolve true
+func replan(c, st: Dictionary, goal: Vector3, key := "path") -> bool:
+	if not is_instance_valid(c) or not c.get_meta("dt_replan", false):
+		return false
+	c.set_meta("dt_replan", false)
+	var p: PackedVector3Array = main.route_path(c.global_position, main.road_snap(goal))
+	if p.size() < 2:
+		return false
+	st[key] = lane_path(p)
+	st["i"] = 1
+	return true
+
 ## piloto NPC: mira no ponto (antecipando a curva) e reduz antes das esquinas
 func drive_to(c, tgt: Vector3, nxt: Vector3, vmax: float) -> void:
 	var dt := get_physics_process_delta_time()
@@ -1140,7 +1201,36 @@ func drive_to(c, tgt: Vector3, nxt: Vector3, vmax: float) -> void:
 		c.set_meta("dt_rv", 1.3)
 		var lp0: Vector3 = c.global_transform.basis.inverse() * (tgt - c.global_position)
 		c.set_meta("dt_rs", -signf(lp0.x) if absf(lp0.x) > 0.5 else 1.0)
+		_blocked(c, 3.0)
 		return
+	# (Lote 57) obstáculo grande à frente (parede, prédio, muro): freia antes, dá ré virando e, se o
+	# caminho até o alvo também está fechado (ou já travou de novo), pede uma rota nova por outra rua
+	var pt: float = c.get_meta("dt_pt", 0.0) - dt
+	if pt <= 0.0:
+		pt = 0.2
+		c.set_meta("dt_wall", _wall_ahead(c))
+	c.set_meta("dt_pt", pt)
+	var wall: float = c.get_meta("dt_wall", 99.0)
+	var fs0: float = c.forward_speed()
+	if fs0 > 8.0:
+		c.set_meta("dt_nst", 0)
+	if wall < 90.0:
+		var lpw: Vector3 = c.global_transform.basis.inverse() * (tgt - c.global_position)
+		# parede depois do ponto (fim da rua numa curva) não conta: só o que está entre o carro e o ponto
+		var dtg: float = Vector2(tgt.x - c.global_position.x, tgt.z - c.global_position.z).length()
+		var aim_free: bool = wall > dtg - 3.0 or (absf(atan2(lpw.x, lpw.z)) > 0.6 and not _static_hit(c, tgt))
+		if not aim_free:
+			if wall < 7.5 and fs0 < 3.5:
+				c.set_meta("dt_wall", 99.0)
+				c.set_meta("dt_rv", 1.8)
+				c.set_meta("dt_rs", -signf(lpw.x) if absf(lpw.x) > 0.5 else (1.0 if randf() < 0.5 else -1.0))
+				_blocked(c, wall)
+				return
+			if fs0 > maxf(2.5, (wall - 5.0) * 0.9):
+				c.throttle = 0.0
+				c.brake_in = 1.0
+				c.steer_in = clampf(atan2(lpw.x, lpw.z) * 1.8, -1.0, 1.0)
+				return
 	var to: Vector3 = tgt - c.global_position
 	to.y = 0
 	var dist := to.length()
@@ -1599,8 +1689,9 @@ func _ride_tick(dt: float) -> void:
 			main.leave_passenger()
 		ride = {}
 		return
-	var path: PackedVector3Array = ride.path
 	var goal: Vector3 = main.road_snap(main.player.global_position if ride.state == "coming" else ride.dest)
+	replan(car, ride, goal)
+	var path: PackedVector3Array = ride.path
 	if ride.i >= path.size():
 		var d: float = Vector2(car.global_position.x - goal.x, car.global_position.z - goal.z).length()
 		if d > 6.0:
