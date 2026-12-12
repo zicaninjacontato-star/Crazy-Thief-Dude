@@ -53,6 +53,8 @@ jobs:
           cd godot
           echo "${GITHUB_SHA::7}" > build.txt
           ../godot-bin --headless --editor --quit --path . || true
+          echo 'Executando smoke test headless da cena principal por 180 frames...'
+          ../godot-bin --headless --path . --quit-after 180
           mkdir -p build
           ../godot-bin --headless --path . --export-release "Android" build/CrazyThiefDudeNext.apk
           ls -la build
