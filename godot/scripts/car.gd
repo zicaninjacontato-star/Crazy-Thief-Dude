@@ -47,6 +47,9 @@ var dead := false
 var _lastv := Vector3.ZERO
 var _crash_cd := 0.0
 var _fire_t := -1.0
+# Evita recalcular todas as malhas em batidas repetidas de carros controlados pela IA.
+# O carro do jogador continua recebendo deformação imediata em toda colisão.
+var _npc_deform_cd := 0.0
 var model_root: Node3D
 var _smoke: CPUParticles3D
 var _fire: CPUParticles3D
@@ -936,10 +939,16 @@ func _impact_at(local_dir: Vector3, sev: float) -> void:
 	var big: float = 1.7 if body_size.z > 6.5 else 1.0      # ônibus/caminhão: amassado maior
 	# frente/trás: a batida enruga a largura toda; lateral: um trecho mais comprido da porta
 	var stretch := Vector3(0.5, 1.0, 1.0) if absf(ld.z) > 0.6 else Vector3(1.0, 1.0, 0.7)
-	var _dt0 := Time.get_ticks_usec()
-	_deform(model_root, pt, ld, depth * (1.3 if big > 1.0 else 1.0), (0.75 + depth) * big, stretch)
-	if _SPK and Time.get_ticks_usec() - _dt0 > 8000:
-		print("SPKD deform ms=", (Time.get_ticks_usec() - _dt0) / 1000, " ", name)
+	# A busca das peças e a preparação da malha são caras em GDScript.
+	# Em carros NPC, agrupa batidas próximas e limita a deformação visual a 1 a cada 0,45 s.
+	# Dano, física, quebra de peças e efeitos continuam funcionando normalmente.
+	var player_car := _mainn != null and is_instance_valid(_mainn.player) and _mainn.player.vehicle == self
+	if player_car or _npc_deform_cd <= 0.0:
+		var _dt0 := Time.get_ticks_usec()
+		_deform(model_root, pt, ld, depth * (1.3 if big > 1.0 else 1.0), (0.75 + depth) * big, stretch)
+		_npc_deform_cd = 0.45
+		if _SPK and Time.get_ticks_usec() - _dt0 > 8000:
+			print("SPKD deform ms=", (Time.get_ticks_usec() - _dt0) / 1000, " ", name)
 	var e := sev - 7.0
 	var front := ld.z > 0.6
 	var rear := ld.z < -0.6
@@ -1323,6 +1332,7 @@ func _physics_process(dt: float) -> void:
 
 func _physics_process_body(dt: float) -> void:
 	_t += dt
+	_npc_deform_cd = maxf(0.0, _npc_deform_cd - dt)
 	if not _dq.is_empty():
 		if prof_on:
 			var _dt0 := Time.get_ticks_usec()
