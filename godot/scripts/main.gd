@@ -10168,3 +10168,5 @@ func _clerk_fight(q, delay: float) -> void:
 		missions.thugs.append(cp)
 		audio.play("shot_shotgun", pos, 2.0)
 		wanted = maxi(wanted, 1))
+
+# Baseline de restauracao: manter o fluxo de spawn validado na Pass 1.
