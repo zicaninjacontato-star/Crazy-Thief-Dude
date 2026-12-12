@@ -242,6 +242,8 @@ func _ready() -> void:
 	_lprof("sombra em pedaços")
 	if async_load:
 		await _lstep(0.86, "Pessoas e carros")
+	# A primeira população também precisa ser distribuída entre quadros; antes o
+	# mecanismo só era ativado nos renascimentos, causando picos na entrada do mundo.
 	_pop_async = true
 	await _spawn_population()
 	_pop_async = false
@@ -9130,6 +9132,9 @@ func _spawn_population(first := true) -> void:
 		p.setup(loopw, rng.randi_range(0, 3), rng)
 		p.position = loopw[p.idx].lerp(loopw[(p.idx + 1) % 4], rng.randf())
 		peds.append(p)
+		# A montagem do corpo do pedestre é pesada; limita o lote por quadro.
+		if k % 3 == 2:
+			await _pop_step()
 	for p in peds:
 		p.died.connect(_on_ped_died)
 	_lprof("  pop: pedestres")
@@ -9176,6 +9181,8 @@ func _spawn_bridge_traffic() -> void:
 		VILLAGE.make_old(c, rng)
 		traffic_sys._driver({"car": c})
 		route_cars.append({"car": c, "rt": vr, "i": i, "dir": 1, "loop": 3})
+		if k % 2 == 1:
+			await _pop_step()
 	var spots: Array = VILLAGE.parked_spots()
 	if city.village.has("police"):
 		spots.append(city.village.police.cars[0] + ["rural"])
@@ -9198,6 +9205,8 @@ func _spawn_bridge_traffic() -> void:
 			pc = _spawn_car(pos2, ps[1], VILLAGE.old_color(rng), false, ["hatch", "sedan", "pickup", "van", "hatch"][rng.randi() % 5])
 		VILLAGE.make_old(pc, rng)
 		pc.parked = true
+		if spots.find(ps) % 2 == 1:
+			await _pop_step()
 	for ri in range(1, BRIDGE_ROUTES.size()):
 		var rt: Array = BRIDGE_ROUTES[ri]
 		# via expressa e túnel: 6 carros espalhados pelo trecho longo, nos dois sentidos
@@ -9215,6 +9224,8 @@ func _spawn_bridge_traffic() -> void:
 			var c = _spawn_car(pos, atan2(d.x, d.z), cols[(ri * 3 + k) % cols.size()], false, kinds[(ri * 2 + k) % kinds.size()])
 			traffic_sys._driver({"car": c})
 			route_cars.append({"car": c, "rt": rt, "i": i if dirn > 0 else i - 1, "dir": dirn})
+			if k % 2 == 1:
+				await _pop_step()
 
 func _route_traffic_tick() -> void:
 	var pp: Vector3 = player.global_position
