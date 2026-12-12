@@ -175,8 +175,9 @@ func _process_body(dt: float) -> void:
 		WorkerThreadPool.add_task(func():
 			var w = babble(job)
 			call_deferred("_done", job.key, w), false, "vozes")
-	# no Android o TTS inicia aos poucos: tenta achar a voz em português por ~30 s
-	if tts_voice == "" and _tts_try < 10:
+	# Android: a consulta ao serviço TTS pode bloquear a thread principal.
+	# Só procurar voz quando o jogador está em situação calma; nunca durante direção/perseguição.
+	if tts_voice == "" and _tts_try < 10 and main.wanted <= 0 and main.player != null and main.player.vehicle == null and not main.combat.dead:
 		_tts_wait -= dt
 		if _tts_wait <= 0.0:
 			_tts_wait = 3.0
