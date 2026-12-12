@@ -4337,14 +4337,18 @@ if(TERR||F.mts.length||F.hills.length||F.pits.length||F.river||RAMPS.length){
    let hc=Hg(f.x,f.z);if(flt&&hc<0)hc=0;if(hc!==0){sv(c.position,'y');c.position.y+=hc}
    if(!pv&&P.g&&P.g.visible){let h=Hg(P.x,P.z);if(swim&&h<0)h=0;if(h!==0){sv(P.g.position,'y');P.g.position.y+=h}}
    const rider=pv&&P.g&&P.g.visible?P.g:null;
-   for(const v of vehs){const g=v.g;if(!g||v.dead&&v.snk==2)continue;let h=Hg(v.x,v.z);if(v.t=='boat'&&h<0)h=0;
+   // O relevo só precisa ser recalculado para entidades dentro da distância útil de renderização.
+   // A névoa começa aos 80 m; além disso, ignorar a correção evita centenas de consultas Hg por quadro.
+   for(const v of vehs){const g=v.g;if(!g||!g.visible||v.dead&&v.snk==2)continue;
+    const dx=v.x-P.x,dz=v.z-P.z;if(v!==pv&&dx*dx+dz*dz>6400)continue;
+    let h=Hg(v.x,v.z);if(v.t=='boat'&&h<0)h=0;
     if(h!==0){sv(g.position,'y');g.position.y+=h;if(rider&&v===pv){sv(rider.position,'y');rider.position.y+=h}}
     if(v.t=='boat'||(v.t=='plane'&&v.y>.5))continue;
     let pt=0;
     if(v.air&&GT[v.t])pt=v.pa||0;
     else if(!(v.y>.5)){const dx=Math.sin(v.yaw)*1.8,dz=Math.cos(v.yaw)*1.8;pt=Math.atan2(Hg(v.x+dx,v.z+dz)-Hg(v.x-dx,v.z-dz),3.6)}
     if(Math.abs(pt)>.01){sv(g.rotation,'x');g.rotation.x-=pt;if(rider&&v===pv){sv(rider.rotation,'order');rider.rotation.order='YXZ';sv(rider.rotation,'x');rider.rotation.x-=pt}}}
-   for(const p of peds){if(!p.g)continue;const h=Hg(p.x,p.z);if(h!==0){sv(p.g.position,'y');p.g.position.y+=h}}
+   for(const p of peds){const g=p.g;if(!g||!g.visible)continue;const dx=p.x-P.x,dz=p.z-P.z;if(dx*dx+dz*dz>4225)continue;const h=Hg(p.x,p.z);if(h!==0){sv(g.position,'y');g.position.y+=h}}
   }catch(e){}
   try{on(s,c)}finally{for(let i=rest.length-3;i>=0;i-=3)rest[i][rest[i+1]]=rest[i+2]}};
 }
@@ -7170,11 +7174,11 @@ const BLD='@@BUILD@@',BID=BLD.charAt(0)==='@'?'dev':BLD; // o workflow troca ess
 const el=document.createElement('div');el.id='perf';el.style.cssText='position:fixed;left:50%;top:calc(2px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:50;pointer-events:none;font:10px/1.25 monospace;color:#cfc;background:#0008;padding:2px 6px;border-radius:4px;white-space:pre;text-align:center';document.body.appendChild(el);
 let fr=0,t0=performance.now(),tm=0,nm=0,pnm=0,bad=0,on=1,uS=0,uM=0,uN=0,rS=0,rM=0,rN=0,jump=null;
 // tempo do update() e do rd.render() (wrappers mais externos; custo = 4 performance.now() por quadro)
-const _upd=update;update=function(dt){const a=performance.now();try{return _upd(dt)}finally{const d=performance.now()-a;uS+=d;uN++;if(d>uM)uM=d}};
-const _rr=rd.render;rd.render=function(sc_,cam_){const a=performance.now();try{return _rr.call(this,sc_,cam_)}finally{const d=performance.now()-a;rS+=d;rN++;if(d>rM)rM=d}};
+const _upd=update;update=function(dt){if(!on)return _upd(dt);const a=performance.now();try{return _upd(dt)}finally{const d=performance.now()-a;uS+=d;uN++;if(d>uM)uM=d}};
+const _rr=rd.render;rd.render=function(sc_,cam_){if(!on)return _rr.call(this,sc_,cam_);const a=performance.now();try{return _rr.call(this,sc_,cam_)}finally{const d=performance.now()-a;rS+=d;rN++;if(d>rM)rM=d}};
 // quem cria material em tempo de jogo (só conta; custo desprezível: material novo é raro)
 const MLOG=new Map();let burst=0,bt=0;
-const note=k=>{const now=performance.now();if(now-bt>1000){bt=now;burst=0}if(++burst>300){MLOG.set('(rajada)',(MLOG.get('(rajada)')||0)+1);return}
+const note=k=>{if(!on)return;const now=performance.now();if(now-bt>1000){bt=now;burst=0}if(++burst>300){MLOG.set('(rajada)',(MLOG.get('(rajada)')||0)+1);return}
  const st=new Error().stack.split('\n');let f='?';for(let i=3;i<st.length;i++){const m=st[i].match(/at (\S+)/);if(m&&!/^(new|note|Object\.|Array\.|Map\.|Set\.|<anonymous>|Material\.)/.test(m[1])){f=m[1];break}}
  const key=k+'<'+f;MLOG.set(key,(MLOG.get(key)||0)+1)};
 for(const n of ['MeshLambertMaterial','MeshPhongMaterial','MeshBasicMaterial','MeshToonMaterial','MeshStandardMaterial']){const O=T[n];if(!O)continue;T[n]=class extends O{constructor(...a){super(...a);note(n.replace('Mesh','').replace('Material',''))}}}
