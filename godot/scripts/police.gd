@@ -638,7 +638,10 @@ func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 			# A perseguição mantém a física das viaturas a 40 Hz, mas distribui o cálculo
 			# de rota/steering em dois grupos. O delta acumulado evita desacelerar a IA.
 			var chase_dt: float = u.get("chase_acc", 0.0) + dt
-			if (Engine.get_physics_frames() + k) % 2 == 0:
+			# Em alta velocidade, a posição do alvo muda muito entre passos: manter a física
+			# do carro, mas distribuir rota/steering em 3 grupos reduz picos de CPU.
+			var ai_step: int = 3 if pv.length() > 22.0 else 2
+			if (Engine.get_physics_frames() + k) % ai_step == 0:
 				u.chase_acc = 0.0
 				if c.has_meta("rural") and _rural(c.global_position):
 					_rural_drive(u, c, goal, lead, d, vmax, chase_dt)
