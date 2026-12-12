@@ -242,7 +242,10 @@ func _ready() -> void:
 	_lprof("sombra em pedaços")
 	if async_load:
 		await _lstep(0.86, "Pessoas e carros")
-	_spawn_population()
+	# Distribui a criação dos modelos e agentes em vários frames da tela de carregamento.
+	_pop_async = true
+	await _spawn_population()
+	_pop_async = false
 	_lprof("populacao")
 	if async_load:
 		await _lstep(0.95, "Últimos detalhes")
@@ -9079,10 +9082,13 @@ func _spawn_population(first := true) -> void:
 	# carros estacionados SÓ junto ao meio-fio, no meio dos quarteirões (nunca em cruzamento/no meio da rua)
 	var palette := [Color(0.55, 0.02, 0.03), Color(0.85, 0.85, 0.86), Color(0.05, 0.05, 0.06), Color(0.75, 0.45, 0.05), Color(0.2, 0.22, 0.25), Color(0.3, 0.4, 0.3)]
 	# carros nas vagas ao lado das casas, obras e galpões
-	for hs in city._house_spots:
+	for hi in city._house_spots.size():
+		var hs = city._house_spots[hi]
 		if rng.randf() < 0.16:
 			var hc = _spawn_car(hs + Vector3(0, 0.1, 0), 0.0, palette[rng.randi() % palette.size()])
 			hc.parked = true
+		if hi % 5 == 4:
+			await _pop_step()
 	for k in 8:
 		var road: float = (rng.randi_range(1, city.N - 1) - city.N * 0.5) * city.CELL       # rua interna da grade
 		var mid: float = city._center(rng.randi_range(0, city.N - 1)) + rng.randf_range(-12.0, 12.0)
@@ -9119,6 +9125,8 @@ func _spawn_population(first := true) -> void:
 		p.setup(loopw, rng.randi_range(0, 3), rng)
 		p.position = loopw[p.idx].lerp(loopw[(p.idx + 1) % 4], rng.randf())
 		peds.append(p)
+		if k % 4 == 3:
+			await _pop_step()
 	for p in peds:
 		p.died.connect(_on_ped_died)
 	_lprof("  pop: pedestres")
@@ -9134,10 +9142,10 @@ func _spawn_population(first := true) -> void:
 		dogs.spawn(peds, city.walk_loops, 6, 7, 0 if first else randi())
 	_lprof("  pop: cachorros")
 	await _pop_step()
-	_spawn_vehicles2()
+	await _spawn_vehicles2()
 	_lprof("  pop: veiculos/transito")
 	await _pop_step()
-	_spawn_bridge_traffic()
+	await _spawn_bridge_traffic()
 
 ## carros que atravessam as pontes (vão e voltam pela rota, na mão direita)
 const BRIDGE_ROUTES := [
@@ -9519,6 +9527,8 @@ func _spawn_vehicles2() -> void:
 		used[str(n) + str(d)] = true
 		var c = _spawn_car(Vector3(0, 0.7, 0), 0.0, palette[k % palette.size()], false, kinds[k])
 		traffic_sys.add_agent(c, n, d)
+		if k % 4 == 3:
+			await _pop_step()
 	for k in 2:
 		var b = _spawn_car(Vector3(0, 0.9, 0), 0.0, [Color(0.1, 0.45, 0.2), Color(0.7, 0.12, 0.1)][k], false, "bus")
 		traffic_sys.add_agent(b, Vector2i(1, 3) if k == 0 else Vector2i(4, 2), Vector2i(0, 1) if k == 0 else Vector2i(0, -1), true)
@@ -9526,11 +9536,14 @@ func _spawn_vehicles2() -> void:
 	for i in world2.boat_spots.size():
 		var bs: Array = world2.boat_spots[i]
 		_spawn_arcade("boat", bs[0], bs[1], bcols[i % 3])
+		await _pop_step()
 	for i in world2.plane_spots.size():
 		var ps: Array = world2.plane_spots[i]
 		_spawn_arcade("plane", ps[0], ps[1], [Color(0.75, 0.1, 0.1), Color(0.1, 0.25, 0.6)][i % 2])
+		await _pop_step()
 	for hs in world2.heli_spots:
 		_spawn_arcade("heli", hs[0], hs[1], Color(0.85, 0.55, 0.05))
+		await _pop_step()
 	# caça na cabeceira da pista e helicóptero de ataque no heliponto da base (roubar = 3 estrelas)
 	var mj = _spawn_arcade("jet", Vector3(world2.AIR_X + 110.0, 0.0, 6.0), -PI * 0.5, Color(0.42, 0.45, 0.48))
 	mj.set_meta("military", true)
@@ -9564,6 +9577,8 @@ func _spawn_vehicles2() -> void:
 				break
 		var ab = _spawn_arcade(bk[i], bp, brng.randf() * TAU, Color.from_hsv(brng.randf(), 0.6, 0.8) if bk[i] != "ship" else Color.WHITE)
 		ab.set_meta("anchored", true)
+		if i % 2 == 1:
+			await _pop_step()
 	var specs := [["boat", 70.0, Color(0.8, 0.8, 0.82)], ["boat", 140.0, Color(0.1, 0.3, 0.6)], ["boat", 95.0, Color(0.7, 0.15, 0.1)], ["jetski", 45.0, Color(0.1, 0.7, 0.3)], ["jetski", 55.0, Color(0.9, 0.3, 0.6)], ["ship", 320.0, Color.WHITE],
 		["boat", 420.0, Color(0.95, 0.95, 0.95)], ["boat", 650.0, Color(0.2, 0.2, 0.25)], ["ship", 900.0, Color(0.7, 0.2, 0.15)], ["boat", 260.0, Color(0.9, 0.6, 0.1)]]
 	# rotas em volta de TODA a terra (ilha, península, base, ilha do sul, ilhotas) — antes cortavam
@@ -9591,6 +9606,7 @@ func _spawn_vehicles2() -> void:
 		dh.position = Vector3(b.seat.x, b.seat.y + 0.07 - 0.98 * 0.85, b.seat.z)
 		b.model_root.add_child(dh)
 		dh.animate(0, 0)
+		await _pop_step()
 		dh.set_far(70.0)
 		b.npc_drv = dh
 	for sc in city.station_cars:
