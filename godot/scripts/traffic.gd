@@ -934,14 +934,14 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 	# para a parede (antes batia, travava e era reposicionada = "sumia")
 	st.lt = st.get("lt", 0.0) - dt
 	if st.lt <= 0.0:
-		st.lt = 0.25
+		st.lt = 0.30
 		var qa := PhysicsRayQueryParameters3D.create(pos + Vector3(0, 0.9, 0), goal + Vector3(0, 0.9, 0), 1)
 		qa.exclude = [c.get_rid()]
 		var ra: Dictionary = c.get_world_3d().direct_space_state.intersect_ray(qa)
 		st.los = ra.is_empty() or not (ra.collider is StaticBody3D)
 	if d_goal > 34.0 or (not st.get("los", true) and d_goal > 9.0):
 		if st.t <= 0.0 or not st.has("pts"):
-			st.t = 1.5
+			st.t = 1.8
 			# a rota começa no cruzamento À FRENTE da viatura (senão ela volta e fica rodando)
 			# (Lote 40) ...mas se o alvo ficou para TRÁS e ela está devagar, a rota sai daqui e ela
 			# faz o retorno (antes seguia em frente e dava a volta no quarteirão = "fugia" do jogador)
@@ -1009,7 +1009,7 @@ func chase(c, goal: Vector3, lead_goal: Vector3, st: Dictionary, dt: float, vmax
 	# antena da frente: parede/poste/carro parado no caminho → vira para o lado livre e freia
 	st.wt = st.get("wt", 0.0) - dt
 	if st.wt <= 0.0:
-		st.wt = 0.15
+		st.wt = 0.22
 		st.av = 0.0
 		var ss: PhysicsDirectSpaceState3D = c.get_world_3d().direct_space_state
 		var fwd: Vector3 = c.global_transform.basis.z
