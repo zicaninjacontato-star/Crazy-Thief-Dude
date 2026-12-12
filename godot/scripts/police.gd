@@ -634,10 +634,17 @@ func _units_tick(dt: float, s: int, p: Node3D, pp: Vector3) -> void:
 			var dg: float = Vector2(goal.x - c.global_position.x, goal.z - c.global_position.z).length()
 			if on_foot:
 				vmax = clampf((dg - 8.0) * 0.7 if not off_road else (dg - 2.0) * 0.8, 0.0, vmax)
-			if c.has_meta("rural") and _rural(c.global_position):
-				_rural_drive(u, c, goal, lead, d, vmax, dt)
+			# A perseguição mantém a física das viaturas a 40 Hz, mas distribui o cálculo
+			# de rota/steering em dois grupos. O delta acumulado evita desacelerar a IA.
+			var chase_dt: float = u.get("chase_acc", 0.0) + dt
+			if (Engine.get_physics_frames() + k) % 2 == 0:
+				u.chase_acc = 0.0
+				if c.has_meta("rural") and _rural(c.global_position):
+					_rural_drive(u, c, goal, lead, d, vmax, chase_dt)
+				else:
+					main.traffic_sys.chase(c, goal, lead, u.nav, chase_dt, vmax)
 			else:
-				main.traffic_sys.chase(c, goal, lead, u.nav, dt, vmax)
+				u.chase_acc = chase_dt
 			# travada de verdade (parede, pilar, prédio, outro carro) e longe: some e volta pela rua fora da vista.
 			# Mede o PROGRESSO a cada 5 s (antes só contava "parada": a viatura que ia e voltava em
 			# manobra presa num pilar nunca era reposicionada e a polícia "sumia")
