@@ -95,6 +95,10 @@ func _find_tts() -> void:
 	if best_any != "" or _tts_try == 0:
 		print("TTS voices=", vs.size(), " pt=", best_any, " m=", best_m, " f=", best_f)
 
+## O TTS nativo do Android pode gerar picos; durante direção/perseguição, prioriza o áudio sintetizado em cache.
+func _tts_safe() -> bool:
+	return main != null and main.player != null and main.player.vehicle == null and main.wanted <= 0 and not main.combat.dead
+
 ## TTS do aparelho pronto (ou ainda procurando): nesse caso nunca toca a "embromation" antiga
 func tts_on() -> bool:
 	if not use_tts or OS.get_environment("NOTTS") != "" or not ProjectSettings.get_setting("audio/general/text_to_speech", false):
@@ -127,6 +131,10 @@ func setup(m: Node3D) -> void:
 	main = m
 	_rng.randomize()
 	_find_tts()
+	# Não repetir consultas ao serviço TTS durante a partida: no Android elas podem bloquear a thread principal.
+	# Se não houver voz PT instalada, usa o banco sintetizado já preparado em segundo plano.
+	if tts_voice == "":
+		_tts_try = 10
 	# humor → [f0 base, sílabas, contorno]; 2 masculinas e 2 femininas de cada
 	var k := 0
 	for mood in ["angry", "scared", "chat"]:
@@ -175,14 +183,6 @@ func _process_body(dt: float) -> void:
 		WorkerThreadPool.add_task(func():
 			var w = babble(job)
 			call_deferred("_done", job.key, w), false, "vozes")
-	# Android: a consulta ao serviço TTS pode bloquear a thread principal.
-	# Só procurar voz quando o jogador está em situação calma; nunca durante direção/perseguição.
-	if tts_voice == "" and _tts_try < 10 and main.wanted <= 0 and main.player != null and main.player.vehicle == null and not main.combat.dead:
-		_tts_wait -= dt
-		if _tts_wait <= 0.0:
-			_tts_wait = 3.0
-			_tts_try += 1
-			_find_tts()
 	_bubble_tick(dt)
 	_comment_tick(dt)
 	_police_tick(dt)
@@ -234,6 +234,8 @@ func say(node: Node3D, kind: String, chance := 1.0) -> void:
 func _tts_say(text: String, mood: String, dist: float, who: int, radio := false, female := false) -> bool:
 	if tts_voice == "" or not use_tts:
 		return false
+	if not _tts_safe():
+		return true # mantém o balão/legenda, sem bloquear a thread durante direção ou perseguição
 	if not radio and DisplayServer.tts_is_speaking():
 		return true            # já tem alguém falando: só o balão
 	var clean := text.replace("!!", "!").replace("...", ",")
@@ -441,14 +443,16 @@ func _radio(text: String) -> void:
 	_radio_msg = text
 	_radio_show = 5.5
 	var key := "police_%d" % (_rng.randi() % 5)
-	if tts_voice != "" and use_tts:
+	# Em perseguições/direção, evita chamar o serviço TTS do Android (pode bloquear o frame).
+	# O rádio continua funcionando com os clipes pré-sintetizados.
+	if tts_voice != "" and use_tts and _tts_safe():
 		_fx_p.stream = _sq_in
 		_fx_p.volume_db = -6.0
 		_fx_p.play()
 		_rfx_text = text
 		_rfx_t = 0.32
 		return
-	if clips.has(key) and not tts_on():
+	if clips.has(key):
 		_radio_p.stream = clips[key]
 		_radio_p.volume_db = -3.0
 		_radio_p.play()
