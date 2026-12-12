@@ -53,11 +53,14 @@ static func asphalt() -> StandardMaterial3D:
 	if _cache.has("asphalt"): return _cache["asphalt"]
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = noise_tex(0.05, 3, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 512, false, 0, ramp(Color(0.075, 0.075, 0.08), Color(0.2, 0.2, 0.205)))
-	m.normal_enabled = true
-	m.normal_scale = 0.6
-	m.normal_texture = noise_tex(0.35, 7, FastNoiseLite.TYPE_CELLULAR, 512, true, 2.5)
-	m.roughness_texture = noise_tex(0.03, 11, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 256, false, 0, ramp(Color(0.62, 0.62, 0.62), Color(0.95, 0.95, 0.95)))
 	m.roughness = 1.0
+	# Mali/Adreno mobile: asphalt keeps its high-detail albedo, but skips two extra
+	# triplanar texture reads (normal + roughness) per pixel.
+	if not OS.has_feature("mobile"):
+		m.normal_enabled = true
+		m.normal_scale = 0.6
+		m.normal_texture = noise_tex(0.35, 7, FastNoiseLite.TYPE_CELLULAR, 512, true, 2.5)
+		m.roughness_texture = noise_tex(0.03, 11, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 256, false, 0, ramp(Color(0.62, 0.62, 0.62), Color(0.95, 0.95, 0.95)))
 	_world(m, 9.0)
 	_cache["asphalt"] = m
 	return m
@@ -81,12 +84,14 @@ static func sidewalk() -> StandardMaterial3D:
 	h.generate_mipmaps()
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.normal_enabled = true
-	m.normal_texture = ImageTexture.create_from_image(h)
 	m.roughness = 0.82
-	m.detail_enabled = true
-	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-	m.detail_albedo = noise_tex(0.08, 21, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 256, false, 0, ramp(Color(0.78, 0.78, 0.78), Color(1, 1, 1)))
+	# A textura das placas permanece; no celular removemos normal e detalhe triplanar.
+	if not OS.has_feature("mobile"):
+		m.normal_enabled = true
+		m.normal_texture = ImageTexture.create_from_image(h)
+		m.detail_enabled = true
+		m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+		m.detail_albedo = noise_tex(0.08, 21, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 256, false, 0, ramp(Color(0.78, 0.78, 0.78), Color(1, 1, 1)))
 	_world(m, 2.0)
 	_cache["sidewalk"] = m
 	return m
@@ -203,19 +208,21 @@ static func facade(style: int) -> StandardMaterial3D:
 	m.emission_energy_multiplier = 0.0
 	_facades.append(m)
 	m.albedo_texture = ImageTexture.create_from_image(alb)
-	m.normal_enabled = true
-	m.normal_texture = ImageTexture.create_from_image(hgt)
-	m.roughness_texture = ImageTexture.create_from_image(rgh)
-	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	m.roughness = 1.0
-	m.metallic_texture = ImageTexture.create_from_image(met)
-	m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-	m.metallic = 1.0
-	m.metallic_specular = 0.6
-	# sujeira/variação em escala maior (multiplica a cor)
-	m.detail_enabled = true
-	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-	m.detail_albedo = noise_tex(0.05, 40 + style, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 256, false, 0, ramp(Color(0.72, 0.72, 0.72), Color(1, 1, 1)))
+	# Fachadas mantêm cor, janelas e emissão noturna. No mobile removemos mapas
+	# secundários PBR e sujeira triplanar, que multiplicavam amostras por pixel.
+	if not OS.has_feature("mobile"):
+		m.normal_enabled = true
+		m.normal_texture = ImageTexture.create_from_image(hgt)
+		m.roughness_texture = ImageTexture.create_from_image(rgh)
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.metallic_texture = ImageTexture.create_from_image(met)
+		m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.metallic = 1.0
+		m.metallic_specular = 0.6
+		m.detail_enabled = true
+		m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+		m.detail_albedo = noise_tex(0.05, 40 + style, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 256, false, 0, ramp(Color(0.72, 0.72, 0.72), Color(1, 1, 1)))
 	m.uv1_triplanar = true
 	m.uv1_world_triplanar = true
 	m.uv1_scale = Vector3(1.0 / 12.8, 1.0 / 13.6, 1.0 / 12.8)
