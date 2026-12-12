@@ -629,7 +629,7 @@ func _physics_process(dt: float) -> void:
 	# pela metade o custo de IA próxima sem remover unidades nem simplificar os modelos.
 	var scene = get_tree().current_scene
 	var police_sys = scene.get("police") if scene != null else null
-	if not down and anim == "" and rescue_rb == null and target != null and police_sys != null and police_sys.cops.size() >= 5:
+	if not down and anim == "" and rescue_rb == null and target != null and police_sys != null and police_sys.cops.size() >= 3:
 		_crowd_acc += dt
 		if (Engine.get_physics_frames() + int(get_instance_id())) % 2 != 0:
 			return
