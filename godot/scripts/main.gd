@@ -1209,7 +1209,9 @@ func apply_settings(s: Dictionary) -> void:
 		sun.shadow_enabled = q > 0 and not _uw_fog
 		_uw_shadow = q > 0
 		sun.directional_shadow_max_distance = [0.0, 45.0, 75.0][q]
-		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		# No celular, qualidade média usa uma única divisão de sombra: reduz o custo de sombra
+		# sem desligar sombras. Alta mantém duas divisões para preservar o alcance/qualidade.
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if mobile and q == 1 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	if world_env:
 		world_env.glow_enabled = q > 0
 		world_env.fog_aerial_perspective = 0.4 if q > 0 else 0.0
@@ -3259,7 +3261,10 @@ func _props_tick() -> void:
 func _car_vs_player() -> void:
 	if player.vehicle != null or combat.dead or combat.down_t > 0.0 or vehanim.busy() or not bus_ride.is_empty() or passenger_ride:
 		return      # de carona (ônibus/Uber) o veículo em que você está não te atropela
-	for c in cars:
+	var nearby_cars: Array = cars
+	if traffic_sys != null and not traffic_sys._g_cars.is_empty():
+		nearby_cars = traffic_sys._near(traffic_sys._g_cars, player.global_position).duplicate()
+	for c in nearby_cars:
 		if not is_instance_valid(c) or c.global_position.distance_squared_to(player.global_position) > 64.0 or c.kind in ["plane", "heli", "boat"] or c == player.ride:
 			continue
 		var lp: Vector3 = c.global_transform.affine_inverse() * player.global_position
@@ -3311,8 +3316,13 @@ func _runover_by(vc) -> void:
 		var vp: Vector3 = vc.global_position
 		var rr: float = maxf(hs.x, hs.z) + 3.5
 		var rr2: float = rr * rr
-		for p in peds:
-			if not is_instance_valid(p) or p.down: continue
+		# Grade espacial: testa só os pedestres próximos ao veículo; fallback mantém o comportamento
+		# durante a inicialização, antes da primeira grade do trânsito.
+		var nearby_peds: Array = peds
+		if traffic_sys != null and not traffic_sys._g_bodies.is_empty():
+			nearby_peds = traffic_sys._near(traffic_sys._g_bodies, vp).duplicate()
+		for p in nearby_peds:
+			if p == player or not is_instance_valid(p) or p.down: continue
 			if p.global_position.distance_squared_to(vp) > rr2: continue
 			if _in_veh_box(inv, hs, air, p.global_position + Vector3(0, 0.9, 0)):
 				var spd: float = vc.linear_velocity.length()
@@ -3328,8 +3338,11 @@ func _runover_by(vc) -> void:
 				audio.play("scream", p.global_position, -2.0)
 				_add_wanted(1)
 				var pp0: Vector3 = p.global_position
-				for q in peds:
-					if q != p and is_instance_valid(q) and q.global_position.distance_squared_to(pp0) < 324.0:     # 18 m
+				var witnesses: Array = peds
+				if traffic_sys != null and not traffic_sys._g_bodies.is_empty():
+					witnesses = traffic_sys._near(traffic_sys._g_bodies, pp0).duplicate()
+				for q in witnesses:
+					if q != p and q != player and is_instance_valid(q) and q.global_position.distance_squared_to(pp0) < 324.0:     # 18 m
 						q.scare()
 		# policiais e capangas também (patrulha sem estrela inclusive): devagar derruba, rápido mata
 		if vc.linear_velocity.length_squared() > 16.0:
