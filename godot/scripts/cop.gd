@@ -597,6 +597,9 @@ func _climb_dir(tp: Vector3, dt: float) -> Vector3:
 var _slow_acc := 0.0
 var _slow_n := -1
 var _mk := 1.0
+# Em perseguições com muitos policiais, distribui o trabalho de IA em dois grupos.
+# Cada agente acumula o delta perdido e mantém a mesma distância percorrida em 20 Hz.
+var _crowd_acc := 0.0
 func _mslide() -> void:
 	if _mk == 1.0:
 		move_and_slide()
@@ -621,6 +624,17 @@ func _physics_process(dt: float) -> void:
 				_mk = _slow_acc / dt
 				dt = _slow_acc
 		_slow_acc = 0.0
+	# Perseguições geram vários CharacterBody3D com raycasts, navegação e animação.
+	# Com 5+ policiais ativos, alterna os agentes entre passos físicos para reduzir
+	# pela metade o custo de IA próxima sem remover unidades nem simplificar os modelos.
+	var scene = get_tree().current_scene
+	var police_sys = scene.get("police") if scene != null else null
+	if not down and anim == "" and rescue_rb == null and target != null and police_sys != null and police_sys.cops.size() >= 5:
+		_crowd_acc += dt
+		if (Engine.get_physics_frames() + int(get_instance_id())) % 2 != 0:
+			return
+		dt += _crowd_acc - dt
+		_crowd_acc = 0.0
 	if not prof_on:
 		_physics_process_body(dt)
 		return
