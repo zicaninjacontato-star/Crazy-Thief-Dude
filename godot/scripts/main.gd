@@ -1208,12 +1208,15 @@ func apply_settings(s: Dictionary) -> void:
 	if sun:
 		sun.shadow_enabled = q > 0 and not _uw_fog
 		_uw_shadow = q > 0
-		sun.directional_shadow_max_distance = [0.0, 45.0, 75.0][q]
+		# Perfil móvel médio: mantém sombras reais, mas limita a área que a GPU precisa renderizar.
+		sun.directional_shadow_max_distance = ([0.0, 32.0, 75.0] if mobile else [0.0, 45.0, 75.0])[q]
 		# No celular, qualidade média usa uma única divisão de sombra: reduz o custo de sombra
 		# sem desligar sombras. Alta mantém duas divisões para preservar o alcance/qualidade.
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if mobile and q == 1 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	if world_env:
-		world_env.glow_enabled = q > 0
+		# No celular em qualidade média, desliga apenas o bloom (brilho difuso); materiais
+		# emissivos, letreiros e janelas iluminadas continuam ativos. O teste A/B mediu custo alto.
+		world_env.glow_enabled = q > (1 if mobile else 0)
 		world_env.fog_aerial_perspective = 0.4 if q > 0 else 0.0
 	if hud:
 		hud.info.visible = s.fps
