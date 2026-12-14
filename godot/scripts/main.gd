@@ -1063,6 +1063,11 @@ var _fps_frames := 0
 var _fps_worst := 0
 var _fps_cpu := 0.0
 var _fps_gpu := 0.0
+# Instrumentação leve do contador: acumuladores escalares, sem varredura da árvore por quadro.
+var _fps_proc := 0.0
+var _fps_phys := 0.0
+var _fps_draw := 0.0
+var _fps_prim := 0.0
 var _fps_meas := false
 func _fps_tick() -> void:
 	var vp := get_viewport().get_viewport_rid()
@@ -1078,14 +1083,19 @@ func _fps_tick() -> void:
 	_fps_us += d
 	_fps_frames += 1
 	_fps_worst = maxi(_fps_worst, d)
-	var cpu: float = (Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
+	var proc_ms: float = Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+	var phys_ms: float = Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+	_fps_proc += proc_ms
+	_fps_phys += phys_ms
+	_fps_draw += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+	_fps_prim += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+	var cpu: float = proc_ms + phys_ms
 	var rcpu: float = RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
 	cpu += rcpu
 	var gms := RenderingServer.viewport_get_measured_render_time_gpu(vp)
 	if _pk_on:
 		var frd := _pk_fold(d, int(rcpu * 1000.0))
-		# Lote 52: no celular TIME_PROCESS+TIME_PHYSICS dava 40–186 ms com quadros de 20–48 ms (não
-		# serve); com o perfil ligado a CPU passa a ser a soma medida dos scripts + montar o desenho
+		# Lote 52: com perfil ligado, CPU = soma medida dos scripts + montar o desenho.
 		var scu := 0
 		for k in frd:
 			if k != "render" and not (k as String).contains(">"):
@@ -1101,6 +1111,16 @@ func _fps_tick() -> void:
 		var fm := _fps_us / 1000.0 / n
 		var c := _fps_cpu / n
 		var g := _fps_gpu / n
+		var p := _fps_proc / n
+		var ph := _fps_phys / n
+		var dc := _fps_draw / n
+		var tri := _fps_prim / n
+		var nodes := get_tree().get_node_count()
+		var resources := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		var active_phys := int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS))
+		var collision_pairs := int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS))
+		var ram_mb := OS.get_static_memory_usage() / 1048576.0
+		var video_mb := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
 		var need := maxf(c, g)
 		var pode := 1000.0 / maxf(need, 1.0)
 		var vs := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
@@ -1110,9 +1130,9 @@ func _fps_tick() -> void:
 			_pk_top = " (" + _pk_fmt(_pk_win, n) + ")"
 		_pk_win.clear()
 		_dynres(g, c)
-		fps_text = "%d FPS · %.0f ms (pior %.0f) · CPU %.1f%s · GPU %.1f · pode ~%d%s%s · b%s" % [
-			roundi(fps_show), fm, _fps_worst / 1000.0, c, _pk_top, g, mini(roundi(pode), 999), " · vsync" if vs else "",
-			(" · res %d%%" % roundi(_res_cur * 100.0)) if _res_cur < _res_base - 0.01 else "", build_id]
+		fps_text = "%d FPS · quadro %.0f ms (pior %.0f) · pode ~%d%s · b%s\nCPU %.1f ms (processo %.1f / física %.1f) · GPU %.1f ms · DC %.0f · primitivas %.0fk\nNós %d · recursos %d · física %d ativos / %d pares · RAM %.0f MB · vídeo %.0f MB" % [
+			roundi(fps_show), fm, _fps_worst / 1000.0, mini(roundi(pode), 999), " · vsync" if vs else "", build_id,
+			c, p, ph, g, dc, tri / 1000.0, nodes, resources, active_phys, collision_pairs, ram_mb, video_mb]
 		if _pk_on and _pk_spike != "" and Time.get_ticks_msec() < _pk_spike_until:
 			fps_text += "\n" + _pk_spike
 		_fps_us = 0
@@ -1120,6 +1140,10 @@ func _fps_tick() -> void:
 		_fps_worst = 0
 		_fps_cpu = 0.0
 		_fps_gpu = 0.0
+		_fps_proc = 0.0
+		_fps_phys = 0.0
+		_fps_draw = 0.0
+		_fps_prim = 0.0
 
 ## Lote 50: resolução dinâmica (só no celular): a GPU passou de ~24 ms por quadro (abaixo de 40 FPS por
 ## causa da GPU) = desce a escala 3D aos poucos até 60% da escolhida; folga (<14 ms) = sobe de volta.
