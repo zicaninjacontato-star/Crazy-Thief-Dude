@@ -1116,7 +1116,7 @@ func _fps_tick() -> void:
 		var dc := _fps_draw / n
 		var tri := _fps_prim / n
 		var nodes := get_tree().get_node_count()
-		var resources := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		var resources := int(Performance.get_monitor(Performance.RESOURCE_COUNT))
 		var active_phys := int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS))
 		var collision_pairs := int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS))
 		var ram_mb := OS.get_static_memory_usage() / 1048576.0
