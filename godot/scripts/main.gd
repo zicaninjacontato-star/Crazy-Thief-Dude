@@ -1116,7 +1116,7 @@ func _fps_tick() -> void:
 		var dc := _fps_draw / n
 		var tri := _fps_prim / n
 		var nodes := get_tree().get_node_count()
-		var resources := int(Performance.get_monitor(Performance.RESOURCE_COUNT))
+		var resources := int(Performance.get_monitor(Performance.OBJECT_COUNT))
 		var active_phys := int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS))
 		var collision_pairs := int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS))
 		var ram_mb := OS.get_static_memory_usage() / 1048576.0
@@ -1130,7 +1130,7 @@ func _fps_tick() -> void:
 			_pk_top = " (" + _pk_fmt(_pk_win, n) + ")"
 		_pk_win.clear()
 		_dynres(g, c)
-		fps_text = "%d FPS · quadro %.0f ms (pior %.0f) · pode ~%d%s · b%s\nCPU %.1f ms (processo %.1f / física %.1f) · GPU %.1f ms · DC %.0f · primitivas %.0fk\nNós %d · recursos %d · física %d ativos / %d pares · RAM %.0f MB · vídeo %.0f MB" % [
+		fps_text = "%d FPS · quadro %.0f ms (pior %.0f) · pode ~%d%s · b%s\nCPU %.1f ms (processo %.1f / física %.1f) · GPU %.1f ms · DC %.0f · primitivas %.0fk\nNós %d · objetos Godot %d · física %d ativos / %d pares · RAM %.0f MB · vídeo %.0f MB" % [
 			roundi(fps_show), fm, _fps_worst / 1000.0, mini(roundi(pode), 999), " · vsync" if vs else "", build_id,
 			c, p, ph, g, dc, tri / 1000.0, nodes, resources, active_phys, collision_pairs, ram_mb, video_mb]
 		if _pk_on and _pk_spike != "" and Time.get_ticks_msec() < _pk_spike_until:
