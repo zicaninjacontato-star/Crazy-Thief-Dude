@@ -4222,7 +4222,7 @@ func _process(dt: float) -> void:
 	hud.reload_avail = combat.MAG.has(combat.weapon) and not combat.dead
 	hud.bike = player.vehicle != null and player.vehicle.get("variant") == "bike"
 	if hud.info.visible:
-		hud.info.text = "%d FPS" % roundi(fps_show)
+		hud.info.text = fps_text
 	_hud_texts()
 	hud.hp = hp
 	hud.armor = armor
