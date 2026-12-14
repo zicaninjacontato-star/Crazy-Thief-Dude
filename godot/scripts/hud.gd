@@ -260,7 +260,10 @@ func _ready() -> void:
 		root.draw_rect(Rect2(pc + Vector2(-6, -7), Vector2(4, 14)), Color(1, 1, 1))
 		root.draw_rect(Rect2(pc + Vector2(2, -7), Vector2(4, 14)), Color(1, 1, 1))
 		root = r0)
-	info = _label(Vector2(16, 10), 16)
+	info = _label(Vector2(16, 10), 12)
+	info.size = Vector2(900, 112)
+	info.add_theme_font_size_override("font_size", 12)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	stars = _label(Vector2(0, 10), 40)
 	stars.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	stars.size = Vector2(240, 50)
