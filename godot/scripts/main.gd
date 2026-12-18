@@ -3608,6 +3608,12 @@ func _mk_ray_q() -> PhysicsRayQueryParameters3D:
 func _raise_wanted(n: int) -> void:
 	if interior != "" or ai_ignore:
 		return
+	# Qualquer agressão/crime dentro da delegacia mobiliza a unidade local e fixa 4 estrelas.
+	if police != null and police.player_inside_station():
+		heat = maxf(heat, HEAT[4])
+		wanted = 4
+		police.on_crime()
+		return
 	# estrela que caiu (fuga) ou que foi posta direto: o calor acompanha
 	if wanted < 5:
 		heat = clampf(heat, HEAT[wanted], HEAT[wanted + 1] - 0.5)
