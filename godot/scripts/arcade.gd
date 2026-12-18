@@ -186,8 +186,8 @@ signal destroyed_water(car)
 
 # ---------------------------------------------------------------- helicóptero da polícia: atiradores, piloto e hélices
 var gunners: Array = []       # [{h: Humanoid, hp, side, cool}]
-var pilot_hp := 110.0
-var rotor_hp := 140.0
+var pilot_hp := 350.0
+var rotor_hp := 520.0
 var crew_dead := false
 func add_gunners() -> void:
 	var Hum := preload("res://scripts/humanoid.gd")
@@ -204,7 +204,7 @@ func add_gunners() -> void:
 		h.gun_kind = "rifle"
 		h.aiming = true
 		h.animate(0, 0)
-		gunners.append({"h": h, "hp": 90.0, "side": side, "cool": randf_range(0.5, 1.5)})
+		gunners.append({"h": h, "hp": 220.0, "side": side, "cool": randf_range(0.5, 1.5)})
 	# hélice com colisão (tiro na hélice derruba)
 	# fica num corpo próprio na camada 16 (só os raios de tiro enxergam): antes o disco da hélice
 	# e a caixa da cabine eram colisão do helicóptero e barravam quem andava perto dele
@@ -801,10 +801,21 @@ func _heli_phys(dt: float) -> void:
 	velocity = Vector3(hv.x, vyy, hv.z)
 	move_and_slide()
 	if global_position.y < 0.0:
-		if velocity.y < -9.0 or _fall:
+		var impact_speed := absf(velocity.y)
+		if impact_speed > 12.0:
 			explode()
+			return
 		global_position.y = 0.0
 		velocity.y = 0.0
+		# Se o helicóptero avariado pousar/atingir o chão, encerra a rotação de queda.
+		# Continua danificado e fumegando, mas não fica girando indefinidamente no solo.
+		if _fall:
+			_fall = false
+			ai_mode = ""
+			velocity = Vector3.ZERO
+			yaw = rotation.y
+			pitch = 0.0
+			roll = 0.0
 	# inclina para onde acelera
 	var local := Basis(Vector3.UP, yaw).inverse() * hv
 	pitch = lerpf(pitch, -clampf(local.z / 30.0, -1, 1) * 0.25, dt * 3.0)
