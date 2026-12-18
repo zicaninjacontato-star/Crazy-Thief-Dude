@@ -531,7 +531,9 @@ func _spawn_heli(pp: Vector3) -> void:
 		h.world2 = main.world2
 		h.destroyed.connect(main._on_vehicle_destroyed)
 		main.cars.append(h)
-	h.hp = 300.0
+	h.hp = 900.0
+	h.rotor_hp = 520.0
+	h.pilot_hp = 350.0
 	h.ai_mode = "follow"
 	h.ai_target = main.player
 	h.add_gunners()
