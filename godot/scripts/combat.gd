@@ -449,6 +449,10 @@ func shoot() -> void:
 		main.audio.play("shot_" + weapon if main.audio.sounds.has("shot_" + weapon) else "shot", muzzle, -18.0)    # "tuf" abafado
 	else:
 		main.audio.play("shot_" + weapon if main.audio.sounds.has("shot_" + weapon) else "shot", muzzle, 2.0 if weapon in ["shotgun", "sniper"] else 0.0)
+		# Disparo não silenciado: os pedestres próximos percebem o estampido e procuram abrigo.
+		main.gunshot_id += 1
+		main.gunshot_pos = muzzle
+		main.gunshot_msec = Time.get_ticks_msec()
 	var pellets: int = d.get("pellets", 1)
 	_boom_pt = Vector3.INF
 	for k in pellets:
