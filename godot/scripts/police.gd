@@ -463,7 +463,7 @@ func _spawn_unit(kind: String, s: int, pp: Vector3) -> void:
 
 func _spawn_unit2(kind: String, s: int, pp: Vector3) -> void:
 	# reforços saem da garagem da delegacia, um atrás do outro (nunca do nada perto do jogador)
-	var sp := dispatch_point(pp)
+	var sp := _on_ground(dispatch_point(pp))
 	var c
 	if kind == "swat":
 		c = main._spawn_car(sp[0], sp[1], Color(0.06, 0.06, 0.07), false, "suv")
