@@ -87,7 +87,9 @@ func _ensure_joy_ui() -> void:
 
 func _process(_dt: float) -> void:
 	if _jui:
-		_jui.visible = is_open() and not main.hud.visible
+		# O joystick auxiliar fica disponível no celular, mas nunca aparece no visor
+		# da câmera nem é capturado na foto.
+		_jui.visible = is_open() and not main.hud.visible and _shot_ui == null
 
 func is_open() -> bool:
 	return _root != null or _shot_ui != null
