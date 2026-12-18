@@ -3572,6 +3572,10 @@ const HEAT := [0.0, 1.0, 3.0, 6.0, 11.0, 18.0]
 const ARMY_COP_KILLS := 6
 var heat := 0.0
 var cop_kills := 0
+# Evento leve de disparo para reação ambiental dos pedestres.
+var gunshot_id := 0
+var gunshot_pos := Vector3.ZERO
+var gunshot_msec := -10000
 var _indoor := 0.0
 var _cam_allow := 1.0
 ## (Lote 48) consultas de física da câmera reaproveitadas todo quadro
