@@ -1111,7 +1111,7 @@ func bumped(car) -> void:
 func assaulted(pos: Vector3, n: int) -> void:
 	if main.ai_ignore:
 		return
-	if main.wanted == 0 or n > 1:
+	if player_inside_station() or main.wanted == 0 or n > 1:
 		main._raise_wanted(n)
 	knows = true
 	seen = true
