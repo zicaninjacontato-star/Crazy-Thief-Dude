@@ -111,6 +111,7 @@ static func concrete(c := Color(0.5, 0.5, 0.5)) -> StandardMaterial3D:
 	m.normal_enabled = true
 	m.normal_texture = noise_tex(0.5, 32, FastNoiseLite.TYPE_SIMPLEX, 256, true, 1.5)
 	m.roughness = 0.9
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_world(m, 4.0)
 	_cache[key] = m
 	return m
@@ -212,6 +213,8 @@ static func facade(style: int) -> StandardMaterial3D:
 	m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	m.metallic = 1.0
 	m.metallic_specular = 0.6
+	# Fachadas também aparecem pelo lado interno, evitando paredes invisíveis em interiores.
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	# sujeira/variação em escala maior (multiplica a cor)
 	m.detail_enabled = true
 	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
@@ -229,6 +232,8 @@ static func plain(c: Color, rough := 0.7, metal := 0.0) -> StandardMaterial3D:
 	m.albedo_color = c
 	m.roughness = rough
 	m.metallic = metal
+	# Materiais de paredes/objetos internos: renderizar também o lado interno da superfície.
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_cache[key] = m
 	return m
 
