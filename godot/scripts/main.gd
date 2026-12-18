@@ -1503,7 +1503,7 @@ func explode_at(pos: Vector3, radius: float, dmg: float, respect_cover := false)
 	for c in cars.duplicate():
 		if not is_instance_valid(c) or c.get("dead"):
 			continue
-		if respect_cover and not _blast_clear(pos, c.global_position + Vector3(0, 0.8, 0)):
+		if respect_cover and not _blast_clear(pos, c.global_position + Vector3(0, 0.8, 0), c):
 			continue
 		var d: float = c.global_position.distance_to(pos)
 		if d < radius * 1.4:
