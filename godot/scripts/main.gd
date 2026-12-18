@@ -3500,6 +3500,9 @@ func sees_player(from_eye: Vector3, r: float, ex: Array = []) -> bool:
 func _add_wanted(n: int) -> void:
 	if interior != "" or n <= 0 or ai_ignore:
 		return
+	if police != null and police.player_inside_station():
+		_raise_wanted(maxi(n, 1))
+		return
 	_guards_react(player.global_position)
 	if jobs and jobs.excuse_crime():
 		return
