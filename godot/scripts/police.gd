@@ -45,6 +45,7 @@ var tank_cd := 3.0
 var _out_i := 0
 var boat_cd := 0.0
 var sea_t := 0.0          # há quanto tempo o jogador procurado está no mar
+var station_guards: Array = []
 
 func setup(m: Node3D) -> void:
 	main = m
@@ -53,6 +54,35 @@ func setup(m: Node3D) -> void:
 	m.add_child(_mk)
 	_sk = Marker3D.new()
 	m.add_child(_sk)
+	_spawn_station_guards()
+
+func player_inside_station() -> bool:
+	if main == null or main.city == null or main.city.station.is_empty():
+		return false
+	var p: Vector3 = main.player.global_position
+	var f: Vector3 = main.city.station.front
+	return absf(p.x - f.x) < 16.0 and p.z >= f.z + 0.4 and p.z <= f.z + 20.0 and p.y < 8.0
+
+func _spawn_station_guards() -> void:
+	if main.city.station.is_empty():
+		return
+	var f: Vector3 = main.city.station.front
+	var patrols := [
+		[f + Vector3(-4.0, 0.3, 3.0), f + Vector3(-4.0, 0.3, 5.5), f + Vector3(-1.5, 0.3, 5.5), f + Vector3(-1.5, 0.3, 3.0)],
+		[f + Vector3(7.0, 0.3, 3.0), f + Vector3(7.0, 0.3, 5.5), f + Vector3(9.0, 0.3, 5.5), f + Vector3(9.0, 0.3, 3.0)],
+		[f + Vector3(-2.0, 0.3, 13.0), f + Vector3(2.0, 0.3, 13.0), f + Vector3(2.0, 0.3, 16.0), f + Vector3(-2.0, 0.3, 16.0)]
+	]
+	for path in patrols:
+		var cp := Cop.new()
+		main.add_child(cp)
+		cp.setup(rng.randi(), "cop")
+		cp.global_position = path[0]
+		cp.patrol = path
+		cp.target = null
+		cp.pref = 10.0
+		cp.shot_player.connect(main.combat._on_cop_shot)
+		cp.died.connect(_on_cop_down)
+		station_guards.append(cp)
 
 func clear() -> void:
 	sea_t = 0.0
@@ -185,6 +215,12 @@ func _place_roadblock(pp: Vector3, dir: Vector3) -> void:
 func on_crime() -> void:
 	unseen = 0.0
 	seen = true
+	# Policiais da delegacia entram em combate quando o crime acontece dentro do prédio.
+	if player_inside_station():
+		for cp in station_guards:
+			if is_instance_valid(cp) and not cp.down:
+				cp.target = main.player
+				cp.searching = false
 
 func _los(a: Vector3, b: Vector3, self_body) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(a, b, 1)
