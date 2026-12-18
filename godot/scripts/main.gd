@@ -9439,6 +9439,14 @@ func _spawn_places() -> void:
 			v.parked = true
 			v.set_meta("amb", true)
 			v._light_bar()          # giroflex + sirene (o jogador liga ao dirigir)
+	# Funcionários visíveis nas lojas: ficam no balcão e reagem a tiros/ameaças como os demais pedestres.
+	var shop_staff := ["food", "shop24", "shop24b", "guns", "clothes"]
+	for stype in shop_staff:
+		if city._store_info.has(stype):
+			var si: Dictionary = city._store_info[stype]
+			var col := Color(0.85, 0.88, 0.9) if stype in ["shop24", "shop24b"] else Color(0.7, 0.75, 0.8)
+			var clerk := _static_ped(si.clerk, PI, [col, Color(0.16, 0.18, 0.22), skin[1], hair[0]], "clerk")
+			clerk.set_meta("indoor_staff", true)
 	_lprof("  lugares: hospital")
 	await _pop_step()
 	# trabalhadores: operários/segurança na obra, seguranças na porta das lojas (sorteio próprio: o mapa não muda)
