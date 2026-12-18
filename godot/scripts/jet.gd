@@ -155,6 +155,8 @@ func _missile_tick(dt: float) -> void:
 		q.exclude = [get_rid()]
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)
 		if not hit.is_empty() or n.global_position.distance_to(m.tgt) < 2.0 or m.t > 6.0:
-			main.explode_at(hit.position if not hit.is_empty() else to, 8.0, 80.0)
+			# A explosão acontece do lado de fora da superfície atingida; o dano respeita cobertura.
+			var blast_pos: Vector3 = hit.position + hit.normal * 0.18 if not hit.is_empty() else to
+			main.explode_at(blast_pos, 8.0, 80.0, true)
 			n.queue_free()
 			_missiles.erase(m)
