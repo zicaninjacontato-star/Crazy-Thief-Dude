@@ -54,7 +54,7 @@ func setup(m: Node3D) -> void:
 	m.add_child(_mk)
 	_sk = Marker3D.new()
 	m.add_child(_sk)
-	_spawn_station_guards()
+	m.call_deferred("_spawn_station_guards")
 
 func player_inside_station() -> bool:
 	if main == null or main.city == null or main.city.station.is_empty():
