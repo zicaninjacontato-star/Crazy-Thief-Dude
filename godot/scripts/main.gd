@@ -1463,9 +1463,11 @@ func _crash_reaction(c, dv: float) -> void:
 
 ## explosão: efeito + dano em área + empurrão
 ## Linha de visão da explosão: paredes e lajes bloqueiam o dano quando solicitado pelo míssil.
-func _blast_clear(from: Vector3, to: Vector3) -> bool:
+func _blast_clear(from: Vector3, to: Vector3, target: CollisionObject3D = null) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(from + Vector3(0, 0.35, 0), to)
 	q.collision_mask = 1
+	if target != null:
+		q.exclude = [target.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	return hit.is_empty()
 
@@ -1492,7 +1494,7 @@ func explode_at(pos: Vector3, radius: float, dmg: float, respect_cover := false)
 			elif d < radius * 2.5:
 				q.scare()
 	for c in police.cops + missions.hostiles():
-		if is_instance_valid(c) and not c.down and c.global_position.distance_to(pos) < radius and (not respect_cover or _blast_clear(pos, c.global_position + Vector3(0, 1.0, 0))):
+		if is_instance_valid(c) and not c.down and c.global_position.distance_to(pos) < radius and (not respect_cover or _blast_clear(pos, c.global_position + Vector3(0, 1.0, 0), c)):
 			var dir2: Vector3 = (c.global_position - pos + Vector3(0, 0.5, 0)).normalized()
 			var d2: float = c.global_position.distance_to(pos)
 			c.hit(null, dir2 * (16.0 - d2), gore)
@@ -1510,10 +1512,10 @@ func explode_at(pos: Vector3, radius: float, dmg: float, respect_cover := false)
 			if c is RigidBody3D:
 				c.apply_central_impulse(((c.global_position - pos).normalized() + Vector3(0, 0.8, 0)) * c.mass * 9.0 * f)
 	for a in police.army:
-		if is_instance_valid(a) and not a.dead and a.global_position.distance_to(pos) < radius * 1.4 and (not respect_cover or _blast_clear(pos, a.global_position + Vector3(0, 0.8, 0))):
+		if is_instance_valid(a) and not a.dead and a.global_position.distance_to(pos) < radius * 1.4 and (not respect_cover or _blast_clear(pos, a.global_position + Vector3(0, 0.8, 0), a)):
 			a.take_damage(dmg * (1.0 - a.global_position.distance_to(pos) / (radius * 1.4)) * 0.9)
 	var pd: float = player.global_position.distance_to(pos)
-	if pd < radius and not combat.dead and (not respect_cover or _blast_clear(pos, player.global_position + Vector3(0, 1.0, 0))):
+	if pd < radius and not combat.dead and (not respect_cover or _blast_clear(pos, player.global_position + Vector3(0, 1.0, 0), player)):
 		hp -= dmg * (1.0 - pd / radius) * (0.4 if player.vehicle else 1.0)
 		if player.vehicle == null:
 			combat.knockdown(((player.global_position - pos).normalized() + Vector3(0, 0.9, 0)) * (14.0 - pd), 2.8)
