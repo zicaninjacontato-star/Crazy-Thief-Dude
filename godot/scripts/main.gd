@@ -1462,7 +1462,14 @@ func _crash_reaction(c, dv: float) -> void:
 		audio.play("horn", c.global_position, 2.0)
 
 ## explosão: efeito + dano em área + empurrão
-func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
+## Linha de visão da explosão: paredes e lajes bloqueiam o dano quando solicitado pelo míssil.
+func _blast_clear(from: Vector3, to: Vector3) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(from + Vector3(0, 0.35, 0), to)
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.is_empty()
+
+func explode_at(pos: Vector3, radius: float, dmg: float, respect_cover := false) -> void:
 	FX.explosion(self, pos, clampf(radius / 6.0, 0.7, 1.6))
 	if world2.is_water(pos.x, pos.z) and pos.y < world2.WATER_Y + 3.0:
 		FX.splash(self, Vector3(pos.x, world2.WATER_Y, pos.z), 2.4)     # granada/foguete na água
@@ -1475,7 +1482,7 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 	if airport and airport.main:
 		airport.explosion(pos, radius)
 	for q in peds.duplicate():
-		if is_instance_valid(q) and not q.down:
+		if is_instance_valid(q) and not q.down and (not respect_cover or _blast_clear(pos, q.global_position + Vector3(0, 1.0, 0))):
 			var d: float = q.global_position.distance_to(pos)
 			if d < radius:
 				var dir: Vector3 = (q.global_position - pos + Vector3(0, 0.5, 0)).normalized()
@@ -1485,7 +1492,7 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 			elif d < radius * 2.5:
 				q.scare()
 	for c in police.cops + missions.hostiles():
-		if is_instance_valid(c) and not c.down and c.global_position.distance_to(pos) < radius:
+		if is_instance_valid(c) and not c.down and c.global_position.distance_to(pos) < radius and (not respect_cover or _blast_clear(pos, c.global_position + Vector3(0, 1.0, 0))):
 			var dir2: Vector3 = (c.global_position - pos + Vector3(0, 0.5, 0)).normalized()
 			var d2: float = c.global_position.distance_to(pos)
 			c.hit(null, dir2 * (16.0 - d2), gore)
@@ -1494,6 +1501,8 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 	for c in cars.duplicate():
 		if not is_instance_valid(c) or c.get("dead"):
 			continue
+		if respect_cover and not _blast_clear(pos, c.global_position + Vector3(0, 0.8, 0)):
+			continue
 		var d: float = c.global_position.distance_to(pos)
 		if d < radius * 1.4:
 			var f := 1.0 - d / (radius * 1.4)
@@ -1501,10 +1510,10 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 			if c is RigidBody3D:
 				c.apply_central_impulse(((c.global_position - pos).normalized() + Vector3(0, 0.8, 0)) * c.mass * 9.0 * f)
 	for a in police.army:
-		if is_instance_valid(a) and not a.dead and a.global_position.distance_to(pos) < radius * 1.4:
+		if is_instance_valid(a) and not a.dead and a.global_position.distance_to(pos) < radius * 1.4 and (not respect_cover or _blast_clear(pos, a.global_position + Vector3(0, 0.8, 0))):
 			a.take_damage(dmg * (1.0 - a.global_position.distance_to(pos) / (radius * 1.4)) * 0.9)
 	var pd: float = player.global_position.distance_to(pos)
-	if pd < radius and not combat.dead:
+	if pd < radius and not combat.dead and (not respect_cover or _blast_clear(pos, player.global_position + Vector3(0, 1.0, 0))):
 		hp -= dmg * (1.0 - pd / radius) * (0.4 if player.vehicle else 1.0)
 		if player.vehicle == null:
 			combat.knockdown(((player.global_position - pos).normalized() + Vector3(0, 0.9, 0)) * (14.0 - pd), 2.8)
