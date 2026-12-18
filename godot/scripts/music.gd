@@ -116,7 +116,12 @@ func _process_body(dt: float) -> void:
 			station = -1
 			_instant = true
 	var want := ""
-	if in_car and station >= 0:
+	# Prioridade absoluta: perseguição interrompe o rádio do veículo. Ao terminar,
+	# a estação volta a tocar normalmente sem perder a seleção.
+	var chase_active := enabled and not main.combat.dead and main.wanted >= 2 and main.police.knows
+	if chase_active:
+		want = _mood_tick(dt)
+	elif in_car and station >= 0:
 		var stv: Dictionary = STATIONS[station]
 		var key := "%s_%d" % [stv.style, _track_i]
 		if not tracks.has(key):
