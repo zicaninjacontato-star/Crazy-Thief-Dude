@@ -800,7 +800,7 @@ func _heli_phys(dt: float) -> void:
 		vyy = velocity.y - 10.0 * dt
 	velocity = Vector3(hv.x, vyy, hv.z)
 	move_and_slide()
-	if global_position.y < 0.0:
+	if global_position.y < 0.0 or (_fall and global_position.y <= 0.05):
 		var impact_speed := absf(velocity.y)
 		if impact_speed > 12.0:
 			explode()
