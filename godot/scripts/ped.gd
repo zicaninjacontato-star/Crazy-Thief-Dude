@@ -38,6 +38,39 @@ var robbed := false
 var blocking := false
 var _atk_cd := 0.8
 var _atk_hit := -1.0
+var _hear_t := 0.0
+var _heard_gunshot_id := 0
+var panic_dir := Vector3.ZERO
+
+## Reação barata a tiros: consulta em intervalos, não em todo quadro.
+func _hear_gunshots(dt: float) -> void:
+	_hear_t -= dt
+	if _hear_t > 0.0:
+		return
+	_hear_t = 0.28 + _rng.randf() * 0.12
+	var m = get_tree().current_scene
+	if m == null or not m.get("gunshot_id"):
+		return
+	var sid: int = m.gunshot_id
+	if sid == _heard_gunshot_id:
+		return
+	_heard_gunshot_id = sid
+	if Time.get_ticks_msec() - int(m.gunshot_msec) > 1300:
+		return
+	var source: Vector3 = m.gunshot_pos
+	var delta := global_position - source
+	delta.y = 0.0
+	var d2 := delta.length_squared()
+	if d2 > 32.0 * 32.0 or d2 < 0.01 or down or knocked > 0.0:
+		return
+	# A multidão não entra em pânico por tiros abafados/distantes; quem está perto foge.
+	panic_dir = delta.normalized()
+	if _rng.randf() < 0.18:
+		panic_dir = panic_dir.rotated(Vector3.UP, _rng.randf_range(-0.8, 0.8))
+	_end_mode()
+	mode = ""
+	flee = maxf(flee, _rng.randf_range(5.0, 8.0))
+	stagger = 0.0
 
 func setup(path: Array, start: int, rng: RandomNumberGenerator) -> void:
 	add_to_group("tmp")
@@ -893,6 +926,7 @@ func _ped_tick(dt: float) -> void:
 		knocked = minf(0.0, knocked + dt)
 		body.animate(0.0, dt)
 		return
+	_hear_gunshots(dt)
 	if _ground_tick(dt):
 		return
 	if mode in ["party", "clerk", "cower", "call", "handsup"]:
@@ -935,9 +969,13 @@ func _ped_tick(dt: float) -> void:
 			sp *= 1.15
 		else:
 			sp *= 1.9          # sem guarda-chuva: passo corrido, fugindo da chuva
-	flee -= dt
+	flee = maxf(0.0, flee - dt)
+	if flee <= 0.0:
+		panic_dir = Vector3.ZERO
 	var target: Vector3
-	if cross_to != Vector3.INF:
+	if flee > 0.0 and panic_dir.length_squared() > 0.01:
+		target = position + panic_dir * 4.5
+	elif cross_to != Vector3.INF:
 		# esperando o sinal na beira da calçada / atravessando
 		var moving := Vector2(position.x - cross_to.x, position.z - cross_to.z).length() < _cross_len - 0.3
 		if not moving and Traffic.green_at(cross_axis, cross_to) or not moving and Traffic.yellow_at(cross_axis, cross_to):
