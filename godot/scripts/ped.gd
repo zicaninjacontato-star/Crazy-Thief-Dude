@@ -41,6 +41,7 @@ var _atk_hit := -1.0
 var _hear_t := 0.0
 var _heard_gunshot_id := 0
 var panic_dir := Vector3.ZERO
+var _panic_restore_speed := -1.0
 
 ## Reação barata a tiros: consulta em intervalos, não em todo quadro.
 func _hear_gunshots(dt: float) -> void:
@@ -64,11 +65,14 @@ func _hear_gunshots(dt: float) -> void:
 	if d2 > 32.0 * 32.0 or d2 < 0.01 or down or knocked > 0.0:
 		return
 	# A multidão não entra em pânico por tiros abafados/distantes; quem está perto foge.
+	if panic_dir.length_squared() < 0.01:
+		_panic_restore_speed = speed
 	panic_dir = delta.normalized()
 	if _rng.randf() < 0.18:
 		panic_dir = panic_dir.rotated(Vector3.UP, _rng.randf_range(-0.8, 0.8))
 	_end_mode()
 	mode = ""
+	speed = maxf(speed, 1.3)   # funcionários parados também conseguem sair do balcão.
 	flee = maxf(flee, _rng.randf_range(5.0, 8.0))
 	stagger = 0.0
 
@@ -972,6 +976,9 @@ func _ped_tick(dt: float) -> void:
 	flee = maxf(0.0, flee - dt)
 	if flee <= 0.0:
 		panic_dir = Vector3.ZERO
+		if _panic_restore_speed >= 0.0:
+			speed = _panic_restore_speed
+			_panic_restore_speed = -1.0
 	var target: Vector3
 	if flee > 0.0 and panic_dir.length_squared() > 0.01:
 		target = position + panic_dir * 4.5
