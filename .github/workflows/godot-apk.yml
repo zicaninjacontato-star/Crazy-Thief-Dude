@@ -17,6 +17,7 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - name: Baixar Godot 4.3 e os modelos de exportação Android
         run: |
+          set -euo pipefail
           curl -fsSL --retry 3 -o g.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           unzip -q g.zip && mv Godot_v4.3-stable_linux.x86_64 godot-bin && chmod +x godot-bin
           curl -fsSL --retry 3 -o t.tpz https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
@@ -25,6 +26,7 @@ jobs:
           rm t.tpz g.zip
       - name: Chave de depuração e configurações do editor
         run: |
+          set -euo pipefail
           keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore "$PWD/debug.keystore" -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
           mkdir -p ~/.config/godot
           cat > ~/.config/godot/editor_settings-4.3.tres <<EOT
@@ -39,42 +41,82 @@ jobs:
           EOT
           sed -i 's/^ *//' ~/.config/godot/editor_settings-4.3.tres
           cat ~/.config/godot/editor_settings-4.3.tres
-      - name: Importar e exportar o APK
+      - name: Importar, exportar e validar identidade do APK
         env:
           GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/debug.keystore
           GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
-          # Lote 50: APK de release (o modelo de debug deixa o GDScript e o motor bem mais lentos no celular);
-          # assina com a mesma chave gerada nesta execução
           GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/debug.keystore
           GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
           GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
         run: |
+          set -euo pipefail
           cd godot
-          echo "${GITHUB_SHA::7}" > build.txt
-          ../godot-bin --headless --editor --quit --path . || true
+          SHORT_SHA="${GITHUB_SHA::7}"
+          printf '%s\n' "$SHORT_SHA" > build.txt
+          # Falha de importação precisa interromper o build; não mascarar com "|| true".
+          ../godot-bin --headless --editor --quit --path .
           mkdir -p build
           ../godot-bin --headless --path . --export-release "Android" build/CrazyThiefDudeNext.apk
-          ls -la build
           test -s build/CrazyThiefDudeNext.apk
+          unzip -t build/CrazyThiefDudeNext.apk >/dev/null
+          APK_BUILD="$(unzip -p build/CrazyThiefDudeNext.apk assets/build.txt | tr -d '\r\n')"
+          test "$APK_BUILD" = "$SHORT_SHA"
+          echo "APK build identity: $APK_BUILD"
+          sha256sum build/CrazyThiefDudeNext.apk
+          stat -c 'APK bytes: %s' build/CrazyThiefDudeNext.apk
       - uses: actions/upload-artifact@v4
-        with: { name: CrazyThiefDudeNext-apk, path: godot/build/CrazyThiefDudeNext.apk }
-      - name: Publicar APK na aba Releases
+        with:
+          name: CrazyThiefDudeNext-apk
+          path: godot/build/CrazyThiefDudeNext.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publicar e verificar o APK na aba Releases
         env:
           GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          cp godot/build/CrazyThiefDudeNext.apk CrazyThiefDudeNext.apk
-          NOTES="Build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7}). Protótipo em Godot 4.3. Instala ao lado dos outros APKs. O contador do jogo mostra b${GITHUB_SHA::7}."
-          # atualiza a release existente (apagar e recriar passou a dar HTTP 500 no GitHub)
-          if gh release view godot-slice >/dev/null 2>&1; then
-            # o GitHub às vezes responde 500 mesmo concluindo o envio: tenta de novo e confere pelo tamanho
-            SIZE=$(stat -c %s CrazyThiefDudeNext.apk)
-            for i in 1 2 3 4; do
-              gh release upload godot-slice CrazyThiefDudeNext.apk --clobber && break
-              sleep 25
-              if gh release view godot-slice --json assets --jq ".assets[] | select(.name==\"CrazyThiefDudeNext.apk\") | .size" | grep -qx "$SIZE"; then break; fi
-            done
-            gh release edit godot-slice --title "Crazy Thief Dude Next (fatia de teste Godot)" --notes "$NOTES" || true
-          else
-            gh release create godot-slice CrazyThiefDudeNext.apk --target "$GITHUB_SHA" --title "Crazy Thief Dude Next (fatia de teste Godot)" --notes "$NOTES"
+          set -euo pipefail
+          APK="godot/build/CrazyThiefDudeNext.apk"
+          ASSET="CrazyThiefDudeNext.apk"
+          TAG="godot-slice"
+          EXPECTED_SIZE="$(stat -c %s "$APK")"
+          EXPECTED_SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES="Build ${GITHUB_RUN_NUMBER} (${SHORT_SHA}). Protótipo em Godot 4.3. Instala ao lado dos outros APKs. O contador do jogo mostra b${SHORT_SHA}."
+          echo "Esperado: size=$EXPECTED_SIZE sha256=$EXPECTED_SHA commit=$GITHUB_SHA"
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Crazy Thief Dude Next (fatia de teste Godot)" --notes "Publicação em validação."
           fi
+
+          VERIFIED=0
+          for attempt in 1 2 3 4 5; do
+            echo "Upload/verificação tentativa $attempt..."
+            gh release upload "$TAG" "$APK" --clobber || true
+
+            # Não confiar no código de saída do upload nem apenas no tamanho:
+            # a API precisa confirmar o SHA-256 e o tamanho do asset remoto.
+            for poll in 1 2 3 4 5 6; do
+              REMOTE="$(gh api "repos/$REPOSITORY/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$ASSET\") | [.size, (.digest // \"\")] | @tsv" 2>/dev/null | tail -n 1 || true)"
+              REMOTE_SIZE="${REMOTE%%$'\t'*}"
+              REMOTE_DIGEST="${REMOTE#*$'\t'}"
+              if [ "$REMOTE_SIZE" = "$EXPECTED_SIZE" ] && [ "$REMOTE_DIGEST" = "sha256:$EXPECTED_SHA" ]; then
+                VERIFIED=1
+                break
+              fi
+              echo "Ainda não confirmado (remoto: size=${REMOTE_SIZE:-ausente}, digest=${REMOTE_DIGEST:-ausente}); aguardando..."
+              sleep 10
+            done
+            [ "$VERIFIED" -eq 1 ] && break
+            sleep 10
+          done
+
+          if [ "$VERIFIED" -ne 1 ]; then
+            echo "::error::O GitHub não confirmou o SHA-256 e o tamanho do APK publicado. Release não será marcada como atualizada."
+            exit 1
+          fi
+
+          # Só atualizar o texto da release depois de provar que o asset remoto é o APK deste commit.
+          gh release edit "$TAG" --title "Crazy Thief Dude Next (fatia de teste Godot)" --notes "$NOTES"
+          echo "PUBLICAÇÃO VERIFICADA: $TAG -> $SHORT_SHA ($EXPECTED_SIZE bytes, sha256:$EXPECTED_SHA)"
