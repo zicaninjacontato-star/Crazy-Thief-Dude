@@ -10168,3 +10168,6 @@ func _clerk_fight(q, delay: float) -> void:
 		missions.thugs.append(cp)
 		audio.play("shot_shotgun", pos, 2.0)
 		wanted = maxi(wanted, 1))
+
+
+# Rollback de segurança: manter o fluxo de spawn de veículos validado no pass1.
