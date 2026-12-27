@@ -242,7 +242,7 @@ func _ready() -> void:
 	_lprof("sombra em pedaços")
 	if async_load:
 		await _lstep(0.86, "Pessoas e carros")
-	_spawn_population()
+	await _spawn_population()
 	_lprof("populacao")
 	if async_load:
 		await _lstep(0.95, "Últimos detalhes")
