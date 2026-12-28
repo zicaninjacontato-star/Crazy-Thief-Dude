@@ -942,7 +942,7 @@ func _impact_at(local_dir: Vector3, sev: float) -> void:
 	# A busca das peças e a preparação da malha são caras em GDScript.
 	# Em carros NPC, agrupa batidas próximas e limita a deformação visual a 1 a cada 0,45 s.
 	# Dano, física, quebra de peças e efeitos continuam funcionando normalmente.
-	var player_car := _mainn != null and is_instance_valid(_mainn.player) and _mainn.player.vehicle == self
+	var player_car: bool = _mainn != null and is_instance_valid(_mainn.player) and _mainn.player.vehicle == self
 	if player_car or _npc_deform_cd <= 0.0:
 		var _dt0 := Time.get_ticks_usec()
 		_deform(model_root, pt, ld, depth * (1.3 if big > 1.0 else 1.0), (0.75 + depth) * big, stretch)
