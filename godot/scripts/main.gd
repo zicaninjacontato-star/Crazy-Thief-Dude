@@ -10236,3 +10236,5 @@ func _clerk_fight(q, delay: float) -> void:
 		wanted = maxi(wanted, 1))
 
 # Baseline de restauracao: manter o fluxo de spawn validado na Pass 1.
+
+# Rebuild exact Build 232 baseline; no gameplay or vehicle code changes.
