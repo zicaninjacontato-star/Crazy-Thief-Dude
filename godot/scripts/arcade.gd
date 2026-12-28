@@ -163,8 +163,8 @@ func take_damage(d: float) -> void:
 		_smoke = FX.smoke_emitter(model_root, Vector3(0, 1.2, -0.5))
 	if hp < 15.0 and _fire == null:
 		_fire = FX.fire_emitter(model_root, Vector3(0, 1.0, -0.5))
-		if kind != "boat" and global_position.y > 2.0:
-			_fall = true     # motor falha: cai girando
+		if kind != "boat" and global_position.y > 2.0 and not is_on_floor():
+			_fall = true     # motor falha: cai girando (parado num telhado/heliponto não gira)
 	if hp <= 0.0:
 		if kind == "boat":
 			_sink()      # barco destruído no mar afunda (o jogador cai na água)
@@ -186,8 +186,8 @@ signal destroyed_water(car)
 
 # ---------------------------------------------------------------- helicóptero da polícia: atiradores, piloto e hélices
 var gunners: Array = []       # [{h: Humanoid, hp, side, cool}]
-var pilot_hp := 110.0
-var rotor_hp := 140.0
+var pilot_hp := 260.0      # (Lote 60) mais resistente: antes ~5 tiros de fuzil na hélice derrubavam
+var rotor_hp := 420.0
 var crew_dead := false
 func add_gunners() -> void:
 	var Hum := preload("res://scripts/humanoid.gd")
@@ -204,7 +204,7 @@ func add_gunners() -> void:
 		h.gun_kind = "rifle"
 		h.aiming = true
 		h.animate(0, 0)
-		gunners.append({"h": h, "hp": 90.0, "side": side, "cool": randf_range(0.5, 1.5)})
+		gunners.append({"h": h, "hp": 200.0, "side": side, "cool": randf_range(0.5, 1.5)})
 	# hélice com colisão (tiro na hélice derruba)
 	# fica num corpo próprio na camada 16 (só os raios de tiro enxergam): antes o disco da hélice
 	# e a caixa da cabine eram colisão do helicóptero e barravam quem andava perto dele
@@ -351,18 +351,20 @@ func _part_hit(wp: Vector3) -> void:
 		sc._msg(what + " DANIFICADA!", true)
 
 func _gunner_down(g: Dictionary) -> void:
+	# (Lote 60) atirador baleado morre caído no banco (não sai voando em ragdoll do helicóptero)
 	var h = g.h
 	var gp: Vector3 = h.global_position
 	var sc := get_tree().current_scene
 	FX.blood_burst(sc, gp + Vector3(0, 1.0, 0), Vector3.UP, 18)
 	sc.audio.play("scream", gp, 0.0)
-	model_root.remove_child(h)
-	sc.add_child(h)
-	h.global_position = gp
-	h.scale = Vector3.ONE
-	h.sitting = false
-	h.add_to_group("tmp")
-	h.ragdoll(global_transform.basis.x * g.side * 4.0 + velocity, null, false)
+	if h.gun and is_instance_valid(h.gun):
+		h.gun.queue_free()
+		h.gun = null
+	h.gun_kind = ""
+	h.aiming = false
+	h.slumped = true
+	h.rotation.y = 0.0
+	h.animate(0, 0)
 	gunners.erase(g)
 	if gunners.is_empty():
 		crew_dead = true
@@ -792,14 +794,26 @@ func _heli_phys(dt: float) -> void:
 	if not engine_on:
 		vyy = velocity.y - 14.0 * dt
 		hv = hv.lerp(Vector3.ZERO, dt * 0.5)
-	if tail_broken and not _fall:
+	var on_gnd := is_on_floor()
+	if tail_broken and not _fall and not (on_gnd and v < 1.0 and not engine_on):
 		yaw += dt * 3.2                             # sem rotor de cauda: gira sem parar
 		vyy -= dt * 1.5
 	if _fall:
 		yaw += dt * 4.0
 		vyy = velocity.y - 10.0 * dt
+	var vy_before := vyy
 	velocity = Vector3(hv.x, vyy, hv.z)
 	move_and_slide()
+	# (Lote 60) caindo e tocou num chão/telhado: forte explode; devagar (ex.: parado no heliponto
+	# e pegando fogo) para de girar e fica no chão, queimando
+	if _fall and is_on_floor():
+		if vy_before < -9.0:
+			explode()
+			return
+		_fall = false
+		engine_on = false
+		ai_mode = ""
+		velocity = Vector3.ZERO
 	if global_position.y < 0.0:
 		if velocity.y < -9.0 or _fall:
 			explode()

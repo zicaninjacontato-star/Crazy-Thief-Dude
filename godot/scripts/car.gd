@@ -1312,6 +1312,30 @@ var _idle_chk := 0.0
 var _mainn: Node = null
 var hold_far := false       # OTIMIZAÇÃO: trânsito longe e fora da vista fica congelado (sem física) até chegar perto
 ## com roda no chão e sem cair/pular (Lote 54: só assim pode ser congelado)
+## (Lote 60) carro congelado (dormindo/fila da polícia/trânsito longe) guarda a altura sobre o chão;
+## se o apoio sumir (carro de baixo removido, carcaça que afundou, poste que caiu), ele volta a ter
+## física e cai — antes ficava parado no ar ("viatura nascendo no ar")
+var _rest_h := 0.0
+var _sup_t := 0.0
+func _ground_gap() -> float:
+	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.3, 0), global_position + Vector3(0, -8.0, 0), 1)
+	q.exclude = [get_rid()]
+	var r := get_world_3d().direct_space_state.intersect_ray(q)
+	return 99.0 if r.is_empty() else global_position.y - r.position.y
+
+func _freeze_here() -> void:
+	_rest_h = _ground_gap()
+	_sup_t = 0.5
+	freeze = true
+
+func _lost_support(dt: float) -> bool:
+	_sup_t -= dt
+	if _sup_t > 0.0:
+		return false
+	_sup_t = 0.5
+	var g := _ground_gap()
+	return g > maxf(_rest_h, 0.4) + 0.45 or _rest_h > 2.5
+
 func resting() -> bool:
 	if absf(linear_velocity.y) > 1.2:
 		return false
@@ -1343,20 +1367,20 @@ func _physics_process_body(dt: float) -> void:
 	if _mainn == null:
 		_mainn = get_tree().current_scene
 	if hold_pol:
-		if dead or (_mainn.player != null and _mainn.player.vehicle == self):
+		if dead or (_mainn.player != null and _mainn.player.vehicle == self) or _lost_support(dt):
 			hold_pol = false
 			freeze = false
 		else:
 			if not freeze:
-				freeze = true
+				_freeze_here()
 			return
 	if hold_far:
-		if dead or hp < 100.0 or (_mainn.player != null and _mainn.player.vehicle == self):
+		if dead or hp < 100.0 or (_mainn.player != null and _mainn.player.vehicle == self) or _lost_support(dt):
 			hold_far = false
 			freeze = false
 		else:
 			if not freeze:
-				freeze = true
+				_freeze_here()
 			return
 	if police:
 		for k in _lights.size():
@@ -1377,11 +1401,11 @@ func _physics_process_body(dt: float) -> void:
 		_idle_chk = 0.5
 		var pl = _mainn.get("player")
 		var far: bool = pl != null and global_position.distance_squared_to(pl.global_position) > 35.0 * 35.0
-		if freeze and not far:
+		if freeze and (not far or _lost_support(0.5)):
 			freeze = false
 		# a suspensão deixa um tremor de poucos cm/s: antes nenhum carro estacionado chegava a "dormir"
-		elif not freeze and far and linear_velocity.length_squared() < 0.06 and absf(throttle) < 0.01 and driver == null and _t > 3.0 and ai_target == null:
-			freeze = true
+		elif not freeze and far and linear_velocity.length_squared() < 0.06 and absf(throttle) < 0.01 and driver == null and _t > 3.0 and ai_target == null and resting():
+			_freeze_here()
 	if freeze:
 		return
 	if kind == "moto":

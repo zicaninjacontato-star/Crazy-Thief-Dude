@@ -156,7 +156,8 @@ func _place_roadblock(pp: Vector3, dir: Vector3) -> void:
 		var perp := Vector3(-fwd.z, 0, fwd.x)
 		var rbk := {"cars": [], "cops": [], "pos": bpos, "t": 0.0}
 		for k in 3:
-			var cp0: Vector3 = bpos + perp * (k - 1) * 4.7 + Vector3(0, 0.8, 0)
+			var cp0: Vector3 = bpos + perp * (k - 1) * 4.7
+			cp0.y = main.ground_at(Vector3(cp0.x, 0.8, cp0.z), [], 3.0) + 0.75      # (Lote 60) no chão de verdade
 			var c = main._spawn_car(cp0, atan2(perp.x, perp.z) + (0.25 if k == 1 else -0.2), Color(0.92, 0.92, 0.93), true)
 			if main.wanted >= 3 and k != 1:
 				c.paint_black()
@@ -197,6 +198,30 @@ func _los(a: Vector3, b: Vector3, self_body) -> bool:
 	return main.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 ## algum policial/viatura vê este ponto?
+## (Lote 60) dentro do prédio da delegacia (térreo ou 1º andar)?
+func in_station(pos: Vector3) -> bool:
+	var st: Dictionary = main.city.station
+	if st.is_empty() or not st.has("rect"):
+		return false
+	var r: Rect2 = st.rect
+	return r.has_point(Vector2(pos.x, pos.z)) and pos.y < float(st.roof_y) - 0.3
+
+## (Lote 60) policiais de plantão dentro da delegacia (ficam na patrulha a pé, sem estrela não fazem nada)
+func spawn_station_staff() -> void:
+	var st: Dictionary = main.city.station
+	if st.is_empty() or not st.has("staff"):
+		return
+	var k := 0
+	for path in st.staff:
+		var cp := Cop.new()
+		main.add_child(cp)
+		cp.setup(950 + k, "cop")
+		cp.global_position = path[0]
+		cp.patrol = path
+		cp.set_meta("station", true)
+		patrol_cops.append(cp)
+		k += 1
+
 func seen_by_cop(pos: Vector3) -> bool:
 	if main.ai_ignore:
 		return false
@@ -531,7 +556,7 @@ func _spawn_heli(pp: Vector3) -> void:
 		h.world2 = main.world2
 		h.destroyed.connect(main._on_vehicle_destroyed)
 		main.cars.append(h)
-	h.hp = 300.0
+	h.hp = 600.0          # (Lote 60) aguenta mais tiros (antes caía com poucos)
 	h.ai_mode = "follow"
 	h.ai_target = main.player
 	h.add_gunners()
@@ -1209,13 +1234,18 @@ func _activate_patrols(pp: Vector3) -> void:
 			c.remove_meta("patrol")
 			c.siren_on = true
 			units.append({"car": c, "kind": "moto" if c.kind == "moto" else "car", "out": false, "crew": 1 if c.kind == "moto" else 2})
+	var keep: Array = []
 	for cp in patrol_cops:
 		if is_instance_valid(cp) and not cp.down:
+			# (Lote 60) os da delegacia só saem atrás de quem está perto (não atravessam a cidade)
+			if cp.has_meta("station") and cp.global_position.distance_to(pp) > 90.0:
+				keep.append(cp)
+				continue
 			cp.patrol = []
 			cp.shot_player.connect(main.combat._on_cop_shot)
 			cp.died.connect(_on_cop_down)
 			cops.append(cp)
-	patrol_cops.clear()
+	patrol_cops = keep
 
 # ---------------------------------------------------------------- lanchas da polícia
 func _spawn_boat(pp: Vector3) -> void:

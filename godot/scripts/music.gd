@@ -35,6 +35,7 @@ var _queue: Array = []
 var _busy := false
 var station := -1         # -1 = desligado
 var last_station := 0
+var _chase_on := false
 var enabled := true        # música dinâmica
 var radio_vol := 0.8
 var _pa: AudioStreamPlayer      # tocando
@@ -116,7 +117,17 @@ func _process_body(dt: float) -> void:
 			station = -1
 			_instant = true
 	var want := ""
-	if in_car and station >= 0:
+	# (Lote 60) perseguição (polícia/gangue) tem prioridade sobre o rádio do carro: a música de
+	# tensão corta o rádio na hora; acabou a perseguição, a estação volta (a escolha fica guardada)
+	var mood: String = _mood_tick(dt) if enabled and not main.combat.dead else ""
+	var chase_on := mood != ""
+	if chase_on != _chase_on:
+		_chase_on = chase_on
+		if in_car:
+			_instant = true
+	if in_car and chase_on:
+		want = mood
+	elif in_car and station >= 0:
 		var stv: Dictionary = STATIONS[station]
 		var key := "%s_%d" % [stv.style, _track_i]
 		if not tracks.has(key):
@@ -138,7 +149,7 @@ func _process_body(dt: float) -> void:
 		want = "club_0"          # dentro da boate
 	elif enabled and not main.combat.dead:
 		# a pé só toca a tensão (polícia ou gangue atrás de você); sem perseguição não há música a pé
-		want = _mood_tick(dt)
+		want = mood
 	_mix(want, dt)
 
 func _len(key: String) -> float:

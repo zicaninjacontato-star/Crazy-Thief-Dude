@@ -24,6 +24,7 @@ var joy := Vector2.ZERO
 var _jid := -1                  # índice do toque (-2 = mouse no PC)
 var _jc := Vector2.ZERO
 var _jui: Control = null
+var _hide_joy := false
 func _joy_zone(p: Vector2) -> bool:
 	var s := get_viewport().get_visible_rect().size
 	if main and main.hud.visible:
@@ -67,7 +68,10 @@ func _input(e: InputEvent) -> void:
 		_jui.queue_redraw()
 
 func _joy_draw() -> void:
-	if not is_open() or main.hud.visible:
+	if not is_open() or main.hud.visible or _hide_joy:
+		return
+	# (Lote 60) no visor da câmera o analógico só aparece enquanto o dedo está nele
+	if _shot_ui != null and _jid == -1:
 		return
 	var s := get_viewport().get_visible_rect().size
 	var c: Vector2 = _jc if _jid != -1 else main.hud.joy_home(s)
@@ -87,7 +91,7 @@ func _ensure_joy_ui() -> void:
 
 func _process(_dt: float) -> void:
 	if _jui:
-		_jui.visible = is_open() and not main.hud.visible
+		_jui.visible = is_open() and not main.hud.visible and not _hide_joy
 
 func is_open() -> bool:
 	return _root != null or _shot_ui != null
@@ -341,12 +345,16 @@ func _take_photo() -> void:
 	if _shot_ui == null:
 		return
 	_shot_ui.visible = false
+	_hide_joy = true          # (Lote 60) o analógico não sai na foto
+	if _jui:
+		_jui.visible = false
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var img := get_viewport().get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute(DIR)
 	var name := "%s/foto_%d.png" % [DIR, Time.get_unix_time_from_system() * 1000.0]
 	img.save_png(name)
+	_hide_joy = false
 	main.audio.play("shutter", null, 0.0)
 	if main.collect:
 		main.collect.on_photo(main.cam)

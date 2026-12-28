@@ -1455,7 +1455,15 @@ func _crash_reaction(c, dv: float) -> void:
 		audio.play("horn", c.global_position, 2.0)
 
 ## explosão: efeito + dano em área + empurrão
-func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
+## (Lote 60) explosão com cobertura: parede/laje/prédio (StaticBody3D) entre a explosão e o alvo
+## segura o dano (usado pelos mísseis do caça)
+func _blast_clear(from: Vector3, to: Vector3, ex: Array = []) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(from, to, 1)
+	q.exclude = ex
+	var r := get_world_3d().direct_space_state.intersect_ray(q)
+	return r.is_empty() or not (r.collider is StaticBody3D)
+
+func explode_at(pos: Vector3, radius: float, dmg: float, cover := false) -> void:
 	FX.explosion(self, pos, clampf(radius / 6.0, 0.7, 1.6))
 	if world2.is_water(pos.x, pos.z) and pos.y < world2.WATER_Y + 3.0:
 		FX.splash(self, Vector3(pos.x, world2.WATER_Y, pos.z), 2.4)     # granada/foguete na água
@@ -1470,7 +1478,7 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 	for q in peds.duplicate():
 		if is_instance_valid(q) and not q.down:
 			var d: float = q.global_position.distance_to(pos)
-			if d < radius:
+			if d < radius and (not cover or _blast_clear(pos, q.global_position + Vector3(0, 1.0, 0))):
 				var dir: Vector3 = (q.global_position - pos + Vector3(0, 0.5, 0)).normalized()
 				q.hit(null, dir * (16.0 - d), gore)
 				_blast_gore(q, d, radius)
@@ -1478,7 +1486,7 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 			elif d < radius * 2.5:
 				q.scare()
 	for c in police.cops + missions.hostiles():
-		if is_instance_valid(c) and not c.down and c.global_position.distance_to(pos) < radius:
+		if is_instance_valid(c) and not c.down and c.global_position.distance_to(pos) < radius and (not cover or _blast_clear(pos, c.global_position + Vector3(0, 1.0, 0), [c.get_rid()])):
 			var dir2: Vector3 = (c.global_position - pos + Vector3(0, 0.5, 0)).normalized()
 			var d2: float = c.global_position.distance_to(pos)
 			c.hit(null, dir2 * (16.0 - d2), gore)
@@ -1488,7 +1496,7 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 		if not is_instance_valid(c) or c.get("dead"):
 			continue
 		var d: float = c.global_position.distance_to(pos)
-		if d < radius * 1.4:
+		if d < radius * 1.4 and (not cover or _blast_clear(pos, c.global_position + Vector3(0, 0.8, 0), [c.get_rid()])):
 			var f := 1.0 - d / (radius * 1.4)
 			c.take_damage(dmg * f)
 			if c is RigidBody3D:
@@ -1497,7 +1505,10 @@ func explode_at(pos: Vector3, radius: float, dmg: float) -> void:
 		if is_instance_valid(a) and not a.dead and a.global_position.distance_to(pos) < radius * 1.4:
 			a.take_damage(dmg * (1.0 - a.global_position.distance_to(pos) / (radius * 1.4)) * 0.9)
 	var pd: float = player.global_position.distance_to(pos)
-	if pd < radius and not combat.dead:
+	var pex: Array = [player.get_rid()]
+	if player.vehicle:
+		pex.append(player.vehicle.get_rid())
+	if pd < radius and not combat.dead and (not cover or _blast_clear(pos, player.global_position + Vector3(0, 1.0, 0), pex)):
 		hp -= dmg * (1.0 - pd / radius) * (0.4 if player.vehicle else 1.0)
 		if player.vehicle == null:
 			combat.knockdown(((player.global_position - pos).normalized() + Vector3(0, 0.9, 0)) * (14.0 - pd), 2.8)
@@ -3488,6 +3499,12 @@ func _add_wanted(n: int) -> void:
 	if jobs and jobs.excuse_crime():
 		return
 	var pos: Vector3 = player.global_position
+	if police.in_station(pos):
+		# (Lote 60) crime dentro da delegacia: os policiais de lá veem na hora (4 estrelas)
+		_raise_wanted(n)
+		police.knows = true
+		police.last_known = pos
+		return
 	if wanted > 0 or police.seen_by_cop(pos) or gang_war():
 		if not gang_war():
 			_raise_wanted(n)
@@ -3572,6 +3589,11 @@ var _cam_sph := _mk_cam_sphere()
 var _cam_sq := _mk_cam_sq()
 var _cam_uq := _mk_ray_q()
 var _cam_cq := _mk_ray_q()
+var _cam_pq := _mk_cam_pq()
+func _mk_cam_pq() -> PhysicsPointQueryParameters3D:
+	var q := PhysicsPointQueryParameters3D.new()
+	q.collision_mask = 1
+	return q
 func _mk_cam_sphere() -> SphereShape3D:
 	var sp := SphereShape3D.new()
 	sp.radius = 0.28
@@ -3592,6 +3614,8 @@ func _raise_wanted(n: int) -> void:
 	if wanted < 5:
 		heat = clampf(heat, HEAT[wanted], HEAT[wanted + 1] - 0.5)
 	heat += n
+	if police.in_station(player.global_position):
+		heat = maxf(heat, HEAT[4])        # (Lote 60) agrediu/matou/cometeu crime dentro da delegacia
 	var lv := 0
 	for i in 6:
 		if heat >= HEAT[i]:
@@ -4037,20 +4061,44 @@ func _process(dt: float) -> void:
 	sq.exclude = excl
 	var fr: PackedFloat32Array = space.cast_motion(sq)
 	var allow := 1.0
+	var cam_fix := Vector3.INF
 	if fr.size() == 2 and fr[0] < 1.0 and fr[0] > 0.001:
 		allow = fr[0]
 	elif fr.size() == 2 and fr[0] <= 0.001:
-		# esfera já encostada em algo: volta ao raio simples
-		var cq := _cam_cq
-		cq.from = focus
-		cq.to = want_pos
-		cq.exclude = excl
-		var ch := space.intersect_ray(cq)
-		if not ch.is_empty():
-			allow = maxf(0.05, (ch.position.distance_to(focus) - 0.3) / maxf(0.01, want_pos.distance_to(focus)))
+		# esfera já encostada/dentro de algo (colado na parede, agachado, escalando, ragdoll, carro
+		# raspando no prédio). (Lote 60) Antes voltava a um raio simples a partir do mesmo ponto — e um
+		# raio que nasce dentro da parede não a enxerga: a câmera atravessava e mostrava o outro lado.
+		# Agora recomeça a esfera de um ponto livre no centro do corpo/veículo.
+		var safe_o: Vector3 = tgt.global_position + Vector3(0, 1.0 if player.vehicle == null else 1.4, 0)
+		sq.transform = Transform3D(Basis(), safe_o)
+		sq.motion = want_pos - safe_o
+		var fr2: PackedFloat32Array = space.cast_motion(sq)
+		var cp: Vector3 = want_pos
+		if fr2.size() == 2 and fr2[0] < 1.0:
+			cp = safe_o + (want_pos - safe_o) * maxf(fr2[0], 0.0)
+		# fração equivalente na reta focus→want (para a suavização continuar igual ao sair daqui)
+		var dl := want_pos - focus
+		allow = clampf((cp - focus).dot(dl) / maxf(0.0001, dl.length_squared()), 0.02, 1.0)
+		cam_fix = cp
 	# encolhe na hora (parede), volta a se afastar devagar: sem o vai-e-vem perto de obstáculos
 	_cam_allow = allow if allow < _cam_allow else move_toward(_cam_allow, allow, dt * 1.6)
 	want_pos = focus + (want_pos - focus) * _cam_allow
+	if cam_fix != Vector3.INF:
+		_cam_allow = allow
+		want_pos = cam_fix
+	# (Lote 60) câmera dentro de um sólido (caixa de colisão de prédio/parede): de dentro de uma caixa
+	# as faces não aparecem e dava para ver através do prédio. Puxa para perto do foco até sair.
+	_cam_pq.position = want_pos
+	_cam_pq.exclude = excl
+	if not space.intersect_point(_cam_pq, 1).is_empty():
+		for k in 4:
+			var tt: float = 0.75 - k * 0.25
+			var wp2: Vector3 = focus + (want_pos - focus) * tt
+			_cam_pq.position = wp2
+			if space.intersect_point(_cam_pq, 1).is_empty() or k == 3:
+				want_pos = wp2
+				_cam_allow = minf(_cam_allow, tt)
+				break
 	_fp_head(fp)
 	if fp:
 		# primeira pessoa: câmera nos olhos do personagem (sentado no veículo ou a pé)
@@ -5934,6 +5982,51 @@ func _test9(v: String) -> void:
 					combat._damage(pd3, 30.0, dv, "torso")
 					print("WALL hit at ", rr.position.snapped(Vector3.ONE * 0.1), " wallblood=", FX._caps.get("wallblood", []).size())
 					break
+	if v == "stcops":
+		# (Lote 60) policiais dentro da delegacia + crime lá dentro = 4 estrelas
+		var st: Dictionary = city.station
+		var fr: Vector3 = st.front
+		if frames == 20:
+			player.global_position = fr + Vector3(-1.0, 0.1, 3.0)
+		var sc: Array = police.patrol_cops.filter(func(c): return is_instance_valid(c) and c.has_meta("station"))
+		if frames % 80 == 0:
+			var ins := 0
+			for c in sc:
+				if police.in_station(c.global_position):
+					ins += 1
+			print("STC ", frames, " staff=", sc.size(), " inside=", ins, " pl_in=", police.in_station(player.global_position), " wanted=", wanted, " cops=", police.cops.size())
+		if frames == 200 and OS.get_environment("STCRIME") != "":
+			_add_wanted(1)
+			print("STC crime -> wanted=", wanted, " heat=", heat)
+	if v == "camwall":
+		# (Lote 60) jogador colado em paredes (delegacia, hospital, prédios), câmera virada para dentro:
+		# conta quantas vezes a câmera ficou do outro lado da parede
+		var st: Dictionary = city.station
+		var r: Rect2 = st.rect
+		var spots := []
+		for k in 8:
+			spots.append([Vector3(r.position.x + 2.0 + k * 3.4, 0.3, r.position.y - 0.32), 0.0])
+			spots.append([Vector3(r.position.x - 0.32, 0.3, r.position.y + 2.0 + k * 2.0), PI * 0.5])
+		var i: int = (frames - 10) / 12
+		if frames >= 10 and i < spots.size():
+			var sp: Array = spots[i]
+			player.global_position = sp[0]
+			player.velocity = Vector3.ZERO
+			if OS.get_environment("CWCROUCH") != "":
+				player.crouch = true
+			cam_yaw = sp[1] + 0.6 * sin(frames * 0.5)
+			cam_pitch = 0.15
+			if (frames - 10) % 12 == 11:
+				var o: Vector3 = player.global_position + Vector3(0, 1.0, 0)
+				var q5 := PhysicsRayQueryParameters3D.create(o, cam.global_position, 1)
+				q5.exclude = [player.get_rid()]
+				var r5 := get_world_3d().direct_space_state.intersect_ray(q5)
+				var thru: bool = not r5.is_empty() and r5.collider is StaticBody3D
+				set_meta("cw_bad", get_meta("cw_bad", 0) + (1 if thru else 0))
+				set_meta("cw_n", get_meta("cw_n", 0) + 1)
+				print("CWS ", i, " p=", player.global_position.snapped(Vector3.ONE * 0.01), " cam=", cam.global_position.snapped(Vector3.ONE * 0.01), " thru=", thru)
+		if frames == 10 + spots.size() * 12 + 2:
+			print("CWR bad=", get_meta("cw_bad", 0), "/", get_meta("cw_n", 0))
 	if v == "v_look":
 		# câmera livre: POS=x,z  TGT=x,z  PITCH=  (HUP= altura extra)  WALK=1 anda para o alvo
 		if frames == 4 and OS.get_environment("HOUR") != "":
@@ -7866,6 +7959,39 @@ func _test_views() -> void:
 			road_snap(Vector3(rr.randf_range(-250, 300), 0, rr.randf_range(-700, 400)))
 		print("RGB nodes=", _rg_pts.size(), " segs=", _rg_segs.size(), " avg_us=", tsum / 60, " max_us=", tmax, " snap_us=", (Time.get_ticks_usec() - t1) / 60)
 	if v == "wanted":
+		if frames == 6 and OS.get_environment("SPTEST") != "":
+			# (Lote 60) pontos de nascimento da polícia pelo mapa todo: altura acima do chão
+			var rr := RandomNumberGenerator.new()
+			rr.seed = 5
+			var bad := 0
+			var tot := 0
+			for k in 400:
+				var pp := Vector3(rr.randf_range(-560, 320), 0.5, rr.randf_range(-760, 600))
+				if world2.sea_dist(pp.x, pp.z) > -5.0:
+					continue
+				for fn in ["dispatch", "spawn", "snap"]:
+					var sp: Vector3
+					if fn == "dispatch":
+						sp = police.dispatch_point(pp)[0]
+					elif fn == "spawn":
+						var a: Array = police._spawn_point(pp, 90.0)
+						if a.is_empty():
+							continue
+						sp = a[0]
+					else:
+						sp = road_snap(pp) + Vector3(0, 0.8, 0)
+					tot += 1
+					var q7 := PhysicsRayQueryParameters3D.create(sp + Vector3(0, 0.2, 0), sp + Vector3(0, -40, 0), 1)
+					var r7 := get_world_3d().direct_space_state.intersect_ray(q7)
+					var gap: float = 99.0 if r7.is_empty() else sp.y - r7.position.y
+					var q6 := PhysicsRayQueryParameters3D.create(sp, sp + Vector3(0, 30, 0), 1)
+					q6.hit_from_inside = true
+					var r6 := get_world_3d().direct_space_state.intersect_ray(q6)
+					var inside: bool = not r6.is_empty() and r6.position.distance_to(sp) < 0.05
+					if gap > 1.6 or gap < 0.2 or inside:
+						bad += 1
+						print("SPB ", fn, " pp=", pp.snapped(Vector3.ONE), " sp=", sp.snapped(Vector3.ONE * 0.1), " gap=", snappedf(gap, 0.01), " inside=", inside, " col=", r7.get("collider"))
+			print("SPT tot=", tot, " bad=", bad)
 		if frames == 2 and OS.get_environment("WPOS") != "":
 			var wp: PackedStringArray = OS.get_environment("WPOS").split(",")
 			player.global_position = Vector3(float(wp[0]), 0.5, float(wp[1]))
@@ -9642,6 +9768,7 @@ func _spawn_vehicles2() -> void:
 		cp.global_position = loopw[0] + Vector3(0, 0.1, 0)
 		cp.patrol = loopw
 		police.patrol_cops.append(cp)
+	police.spawn_station_staff()
 	_spawn_clerks()
 	_spawn_fishers()
 	gangs.populate()
@@ -10042,7 +10169,7 @@ func _spawn_fishers() -> void:
 var _rob_cds := {}
 func _rob_clerk(t: String) -> void:
 	var q = clerks.get(t)
-	if q == null or not is_instance_valid(q) or q.down or q.mode != "clerk":
+	if q == null or not is_instance_valid(q) or q.down or not (q.mode == "clerk" or (q.mode == "cower" and q.has_meta("staff_ret"))):
 		_msg("Não tem ninguém no caixa")
 		return
 	var now := Time.get_ticks_msec() / 1000.0

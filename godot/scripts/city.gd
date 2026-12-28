@@ -2272,7 +2272,14 @@ func _police_station(cx: float, cz: float) -> void:
 	for k in 4:
 		station_cars.append([Vector3(cx - h + 8.25 + k * 8.5, 0.7, (gz0 + gz1) * 0.5), 0.0])
 	station = {"cell": Vector3(x0 + cw * 0.5, 0.3, (c1 + bz) * 0.5 + 0.6), "door": Vector3(cx, 0.3, fz - 2.5),
-		"garage_out": Vector3(cx, 0.7, gz1 + 6.0), "heli": hp + Vector3(0, 0.3, 0), "front": Vector3(cx, 0.3, fz)}
+		"garage_out": Vector3(cx, 0.7, gz1 + 6.0), "heli": hp + Vector3(0, 0.3, 0), "front": Vector3(cx, 0.3, fz),
+		"rect": Rect2(x0, fz, W, bz - fz), "roof_y": 0.2 + 2.0 * 3.4,
+		# (Lote 60) policiais de plantão dentro do prédio (rondas curtas no térreo e no 1º andar)
+		"staff": [[Vector3(cx + 1.6, 0.3, fz + 5.3), Vector3(cx + 3.6, 0.3, fz + 5.3)],
+			[Vector3(cx - 3.0, 0.3, fz + 2.0), Vector3(cx - 3.0, 0.3, fz + 5.6), Vector3(cx - 1.0, 0.3, fz + 5.6)],
+			[Vector3(x0 + 3.0, 0.3, fz + 8.5), Vector3(cx + 4.0, 0.3, fz + 8.5)],
+			[Vector3(x0 + 3.0, 0.3, fz + 2.5), Vector3(x0 + 8.0, 0.3, fz + 2.5), Vector3(x0 + 8.0, 0.3, fz + 5.0)],
+			[Vector3(x0 + 3.0, 3.7, fz + 8.5), Vector3(cx + 2.0, 3.7, fz + 8.5)]]}
 
 # ---------------------------------------------------------------- hospital
 ## Prédio de 3 andares (pé-direito 4 m) ocupando a frente do quarteirão, entrada ao sul:
