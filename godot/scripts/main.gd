@@ -123,6 +123,8 @@ var _snd_t := {}
 var shark_t := 0.0
 
 func _ready() -> void:
+	if OS.get_environment("NOOCC") == "1":
+		get_viewport().use_occlusion_culling = false      # (Lote 61) comparar sem oclusão
 	FX.prewarm()          # texturas de sangue numa thread enquanto a cidade monta
 	if OS.get_environment("SPIKEGDB") != "":
 		add_child(load("res://scripts/spkwatch.gd").new())
@@ -1193,6 +1195,11 @@ func apply_settings(s: Dictionary) -> void:
 	get_viewport().scaling_3d_scale = _res_base
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q > 0 else Viewport.SCREEN_SPACE_AA_DISABLED
 	M.lod_k = [0.65, 0.85, 1.0][q]
+	if city:
+		for n in get_tree().get_nodes_in_group("city_det"):      # (Lote 61) LOD de detalhe segue a qualidade
+			if not n.has_meta("vr0") or float(n.get_meta("vr0")) > 0.0:
+				n.visibility_range_end = city.DET_RANGE * M.lod_k + city.DET_CELL * 0.71
+				n.set_meta("vr0", n.visibility_range_end)
 	# população (pedestres e trânsito; polícia e gangues não mudam): 0 muito baixo … 3 alto
 	pop_level = clampi(int(s.get("pop", 2)), 0, 3)
 	_pop_peds = POP_PEDS[pop_level]
@@ -5482,7 +5489,21 @@ func _test9(v: String) -> void:
 			for k in ks.slice(0, 30):
 				print("BSHL ", agg[k], " ", k)
 		var si: int = (frames - 10) / 14
+		if OS.get_environment("BOCCIMG") != "" and frames >= 10 and si < spots.size():
+			# (Lote 61) mesma posição com e sem oclusão, 2 quadros de diferença
+			var ff: int = (frames - 10) % 14
+			var vpo := get_viewport()
+			if ff == 12 and OS.get_environment("BOCCDBG") != "":
+				vpo.debug_draw = Viewport.DEBUG_DRAW_OCCLUDERS
+			if ff == 13 and OS.get_environment("BOCCDBG") != "":
+				vpo.get_texture().get_image().save_png(OS.get_environment("BOCCIMG") + "/dbg%d.png" % si)
+				vpo.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+			if ff == 9 or ff == 11:
+				vpo.get_texture().get_image().save_png(OS.get_environment("BOCCIMG") + "/o%d_%d.png" % [si, 1 if vpo.use_occlusion_culling else 0])
+				vpo.use_occlusion_culling = not vpo.use_occlusion_culling
 		if frames >= 10 and si < spots.size() and (frames - 10) % 14 == 13:
+			if si == spots.size() - 1:
+				print("BSETUP ms=", snappedf(float(get_meta("bsetup", 0.0)) / maxi(1, int(get_meta("bsetn", 1))), 0.01))
 			print("BSPOT ", si, " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " objs=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
 			var vpr := get_viewport().get_viewport_rid()
 			print("BSPLIT ", si, " vis_dc=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME), " vis_tri=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME), " sh_dc=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME), " sh_tri=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME), " sh_obj=", RenderingServer.viewport_get_render_info(vpr, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
@@ -5492,12 +5513,19 @@ func _test9(v: String) -> void:
 				player.global_position = spots[si][0]
 				cam_yaw = spots[si][1]
 				cam_pitch = -0.15
+				if OS.get_environment("BHIGH") != "":
+					# (Lote 61) vista do alto (como de helicóptero): jogador parado no ar a 60 m
+					player.global_position.y = 60.0
+					player.set_physics_process(false)
+					cam_pitch = -0.45
 			if f >= 8:
 				var acc: Array = get_meta("bacc", [0, 0, 0.0, 0])
 				acc[0] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 				acc[1] += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 				acc[2] += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0 + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
 				acc[3] += 1
+				set_meta("bsetup", float(get_meta("bsetup", 0.0)) + RenderingServer.get_frame_setup_time_cpu())
+				set_meta("bsetn", int(get_meta("bsetn", 0)) + 1)
 				set_meta("bacc", acc)
 		if frames == 10 + spots.size() * 14:
 			var acc2: Array = get_meta("bacc")

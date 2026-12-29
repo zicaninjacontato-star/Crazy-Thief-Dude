@@ -272,6 +272,13 @@ func _run() -> void:
 
 ## Lote 58: com a resolução dinâmica travada na escolhida, mede o mesmo ponto de vista com um efeito
 ## diferente desligado em cada cena. A diferença de GPU para a "base" = custo daquele efeito no aparelho.
+## (Lote 61) liga/desliga o sumiço de longe das peças pequenas da cidade (grupo "city_det")
+func _det_range(on: bool) -> void:
+	for n in get_tree().get_nodes_in_group("city_det"):
+		if not n.has_meta("vr0"):
+			n.set_meta("vr0", n.visibility_range_end)
+		n.visibility_range_end = n.get_meta("vr0") if on else 0.0
+
 func _gpu_ab() -> void:
 	await _put_on_foot(CITY, PI)
 	_boom_on = false
@@ -290,6 +297,7 @@ func _gpu_ab() -> void:
 	var aer0: float = env.fog_aerial_perspective
 	var fog0: bool = env.fog_enabled
 	var adj0: bool = env.adjustment_enabled
+	var occ0: bool = vp.use_occlusion_culling
 	var cases := [
 		["GPU base (tudo como está)", func(): pass],
 		["GPU sem sombras", func(): sun.shadow_enabled = false],
@@ -300,6 +308,8 @@ func _gpu_ab() -> void:
 		["GPU sem ajuste de cor", func(): env.adjustment_enabled = false],
 		["GPU resolução 3D 40%", func(): vp.scaling_3d_scale = 0.4],
 		["GPU sem a cidade (prédios/ruas)", func(): main.city.visible = false],
+		["GPU sem oclusão (Lote 61)", func(): vp.use_occlusion_culling = false],
+		["GPU sem LOD de detalhe (Lote 61)", func(): _det_range(false)],
 	]
 	var secs0 := SC_SECS
 	var set0 := SETTLE
@@ -317,6 +327,8 @@ func _gpu_ab() -> void:
 		env.adjustment_enabled = adj0
 		vp.scaling_3d_scale = res0
 		main.city.visible = true
+		vp.use_occlusion_culling = occ0
+		_det_range(true)
 		cs[1].call()
 		main.hud.joy = Vector2.ZERO
 		await _scene(cs[0])
@@ -329,6 +341,8 @@ func _gpu_ab() -> void:
 	env.adjustment_enabled = adj0
 	vp.scaling_3d_scale = res0
 	main.city.visible = true
+	vp.use_occlusion_culling = occ0
+	_det_range(true)
 	main._res_dyn = dyn0
 	SC_SECS = secs0
 	SETTLE = set0

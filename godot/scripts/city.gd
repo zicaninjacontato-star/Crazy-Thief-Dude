@@ -138,10 +138,53 @@ func _flush() -> void:
 			mi.material_override = mat
 			if ck is Vector3i and ck.z == 1:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if ck is Vector3i and ck.z == 2:
+				# lote de detalhe: a distância conta até o centro do pedaço (meia diagonal ≈ 45 m)
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visibility_range_end = DET_RANGE * M.lod_k + DET_CELL * 0.71
+				mi.visibility_range_end_margin = 6.0
+				mi.add_to_group("city_det")
 			add_child(mi)
 	_batch.clear()
 	_bcount.clear()
 	_sh_flush()
+	_occ_flush()
+
+## Lote 61: OCLUSÃO. Cada prédio maciço (corpo dos prédios da grade e das casas) ganha uma caixa de
+## oclusão um pouco MENOR que o visual (`OCC_IN` para dentro em cada lado, para nunca esconder algo que
+## aparece de verdade). O Godot desenha essas caixas num buffer de profundidade na CPU (Embree) e não
+## manda para a GPU o que ficou inteiro atrás delas: carros, pessoas, postes/árvores, pedaços da cidade.
+## Só a câmera usa (a sombra não muda). Prédios ocos (lojas, hospital, delegacia, shopping) não entram.
+const OCC_IN := 0.45
+var _occ_v := PackedVector3Array()
+var _occ_i := PackedInt32Array()
+const _OCC_TRI := [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0]
+func occ_box(xf: Transform3D, size: Vector3, center: Vector3) -> void:
+	var h := Vector3(maxf(size.x * 0.5 - OCC_IN, 0.2), maxf(size.y * 0.5 - OCC_IN, 0.2), maxf(size.z * 0.5 - OCC_IN, 0.2))
+	if size.x < 3.0 or size.z < 3.0 or size.y < 2.0:
+		return
+	var b := _occ_v.size()
+	for k in 8:
+		var y := -h.y if k < 4 else h.y
+		var q := k % 4
+		var x := -h.x if q == 0 or q == 3 else h.x
+		var z := -h.z if q < 2 else h.z
+		_occ_v.append(xf * (center + Vector3(x, y, z)))
+	for t in _OCC_TRI:
+		_occ_i.append(b + t)
+
+func _occ_flush() -> void:
+	if _occ_v.is_empty():
+		return
+	var ao := ArrayOccluder3D.new()
+	ao.set_arrays(_occ_v, _occ_i)
+	var oi := OccluderInstance3D.new()
+	oi.name = "oclusao"
+	oi.occluder = ao
+	add_child(oi)
+	print("OCC boxes=", _occ_v.size() / 8)
+	_occ_v = PackedVector3Array()
+	_occ_i = PackedInt32Array()
 
 func _center(i: int) -> float:
 	return (i - (N - 1) * 0.5) * CELL
@@ -185,8 +228,10 @@ func _vc_key(mat: Material):
 ## era UMA malha cobrindo o mapa inteiro: a câmera e principalmente a SOMBRA desenhavam a cidade
 ## toda (≈450 mil triângulos só na sombra). Mesmo material e mesma aparência; só dá para cortar.
 const BATCH_CELL := 256.0
-func _bst(mat: Material, at: Vector3, flat := false) -> SurfaceTool:
+func _bst(mat: Material, at: Vector3, flat := false, det := false) -> SurfaceTool:
 	var ck := Vector3i(floori(at.x / BATCH_CELL), floori(at.z / BATCH_CELL), 1 if flat else 0)
+	if det:
+		ck = Vector3i(floori(at.x / DET_CELL), floori(at.z / DET_CELL), 2)
 	if not _batch.has(mat):
 		_batch[mat] = {}
 	var d: Dictionary = _batch[mat]
@@ -282,14 +327,32 @@ func _batch_add(mesh: Mesh, xf: Transform3D, mat: Material) -> void:
 ## Lote 52 (vindo do Lote 42 da branch de diagnóstico): junta os vértices sem ler nada de volta da
 ## GPU — no Vulkan do celular cada leitura faz a CPU esperar a placa (ver meshcpu.gd)
 var _bcount := {}
+## Lote 61: LOD de DETALHE. Peça pequena da cidade (maior lado < DET_SIZE: placas, letreiros, aparelhos
+## de ar, bancos, lixeiras, janelinhas, molduras) vai para um lote de DET_CELL m que some de longe
+## (`visibility_range_end`); o corpo dos prédios, ruas e o que é grande continuam até o horizonte.
+## A sombra delas continua no lote "só sombra" (a sombra do sol só chega a 45–75 m mesmo).
+const DET_SIZE := 2.0
+const DET_CELL := 64.0
+const DET_RANGE := 110.0
+static var DET_ON := OS.get_environment("NODET") != "1"
+func _is_detail(arr: Array, xf: Transform3D) -> bool:
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	if vs.size() == 0 or vs.size() > 64:
+		return false
+	var ab := AABB(xf * vs[0], Vector3.ZERO)
+	for v in vs:
+		ab = ab.expand(xf * v)
+	return maxf(ab.size.x, maxf(ab.size.y, ab.size.z)) < DET_SIZE
+
 func _batch_arrays(arr: Array, xf: Transform3D, mat: Material) -> void:
 	var key = _vc_key(mat)
 	var noc := _is_flat(arr, xf)
+	var det: bool = DET_ON and SH_SPLIT and not noc and _sh_ok(mat) and _is_detail(arr, xf)
 	if not noc and SH_SPLIT and _sh_ok(mat):
 		_sh_add(arr, xf, mat)
 		noc = true
 	if key == null:
-		MCPU.append(_bst(mat, xf.origin, noc), arr, xf, _bcount)
+		MCPU.append(_bst(mat, xf.origin, noc, det), arr, xf, _bcount)
 		return
 	var vm: StandardMaterial3D = _vc_mats[key]
 	var col: Color = (mat as StandardMaterial3D).albedo_color
@@ -301,7 +364,7 @@ func _batch_arrays(arr: Array, xf: Transform3D, mat: Material) -> void:
 	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
 	var tg = arr[Mesh.ARRAY_TANGENT]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var stv: SurfaceTool = _bst(vm, xf.origin, noc)
+	var stv: SurfaceTool = _bst(vm, xf.origin, noc, det)
 	var has_tg: bool = tg != null and tg.size() >= vs.size() * 4
 	for i in ix:
 		stv.set_color(col)
@@ -446,6 +509,7 @@ func _building(lot: Rect2, downtown: float) -> void:
 	var ground_h := 4.0
 	_box(Vector3(w, ground_h, d), Vector3(c.x, ground_h * 0.5 + 0.15, c.y), M.facade(4 if style != 4 else 0))
 	_box(Vector3(w, hgt - ground_h, d), Vector3(c.x, ground_h + (hgt - ground_h) * 0.5 + 0.15, c.y), M.facade(style))
+	occ_box(Transform3D.IDENTITY, Vector3(w, hgt + 0.9, d), Vector3(c.x, (hgt + 0.9) * 0.5 + 0.15, c.y))
 	# marquise sobre o térreo
 	var awn := M.plain(Color.from_hsv(rng.randf(), 0.55, 0.55), 0.6)
 	_box(Vector3(w + 1.6, 0.25, d + 1.6), Vector3(c.x, ground_h + 0.25, c.y), awn, false)
@@ -2789,6 +2853,7 @@ func _house(base: Transform3D, L: float, pool: bool) -> void:
 	var hz := -1.5
 	_lb(base, Vector3(w, H, d), Vector3(0, H * 0.5 + 0.02, hz), wallm, true)
 	_roof(base, w, d, H + 0.05, roofm, 0.5, wallm)
+	occ_box(base, Vector3(w, H, d), Vector3(0, H * 0.5 + 0.02, hz))
 	# planta da casa para o minimapa/mapa (4 cantos no mundo)
 	var corners := PackedVector2Array()
 	for cc in [Vector3(-w * 0.5, 0, hz - d * 0.5), Vector3(w * 0.5, 0, hz - d * 0.5), Vector3(w * 0.5, 0, hz + d * 0.5), Vector3(-w * 0.5, 0, hz + d * 0.5)]:

@@ -34,6 +34,8 @@ common/max_physics_steps_per_frame=2
 
 [rendering]
 
+occlusion_culling/use_occlusion_culling=true
+
 renderer/rendering_method="mobile"
 renderer/rendering_method.mobile="mobile"
 rendering_device/fallback_to_opengl3=true
