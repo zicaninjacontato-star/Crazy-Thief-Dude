@@ -1137,10 +1137,21 @@ func show_settings(back: Callable) -> void:
 	_pb(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
 	_pb(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
 	_pb(box, "Limitar FPS (vsync): %s" % ("Ligado (60/30/20)" if settings.get("vsync", false) else "Desligado (FPS livre)"), func(): settings.vsync = not settings.get("vsync", false); _apply(); show_settings(back))
+	var gl_now: bool = main.is_gl()
+	var gl_want: bool = FileAccess.file_exists(main.RENDER_CFG)
+	_pb(box, "Motor gráfico: %s%s" % ["OpenGL (mais leve em celular fraco)" if gl_want else "Vulkan (padrão)", "" if gl_now == gl_want else " · vale ao abrir de novo"], func(): _toggle_gl(back))
 	_pb(box, "Câmera: %s" % CAMS[clampi(int(settings.get("cam", 1)), 0, 2)], func(): settings.cam = (clampi(int(settings.get("cam", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
 	_pb(box, "Direção do carro: %s" % ["Setas ◀ ▶", "Analógico"][clampi(int(settings.get("steer", 0)), 0, 1)], func(): settings.steer = 1 - clampi(int(settings.get("steer", 0)), 0, 1); _apply(); show_settings(back))
 	_pb(box, "EDITAR HUD (posição e tamanho dos botões)", func(): open_hud_editor(back))
 	_pb(box, "VOLTAR", back, true, "exit", Color(0.95, 0.2, 0.2))
+
+func _toggle_gl(back: Callable) -> void:
+	var want: bool = not FileAccess.file_exists(main.RENDER_CFG)
+	main.set_gl(want)
+	var box := _popen("MOTOR GRÁFICO", "gear")
+	_pinfo(box, "Motor %s escolhido. O jogo precisa fechar e abrir de novo para trocar.\nSe o OpenGL não abrir, o jogo volta sozinho ao Vulkan na abertura seguinte." % ("OpenGL" if want else "Vulkan"))
+	_pb(box, "SALVAR E FECHAR AGORA", func(): save_game(); get_tree().quit(), true, "exit", Color(0.95, 0.6, 0.2))
+	_pb(box, "DEPOIS (VOLTAR)", func(): show_settings(back))
 
 const CLIMA := ["Automático (muda sozinho)", "Sempre limpo", "Sempre chuva", "Tempestade"]
 const CAMS := ["Perto", "Média", "Longe", "Primeira pessoa"]

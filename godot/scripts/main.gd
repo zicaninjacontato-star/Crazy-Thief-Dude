@@ -122,7 +122,34 @@ var cine_cam := false      # câmera controlada por uma cena (lula gigante)
 var _snd_t := {}
 var shark_t := 0.0
 
+# (Lote 62) motor gráfico OpenGL opcional: user://renderer.cfg sobrescreve o project.godot na próxima abertura.
+const RENDER_CFG := "user://renderer.cfg"
+const RENDER_MARK := "user://renderer_boot"
+
+static func is_gl() -> bool:
+	return RenderingServer.get_rendering_device() == null   # Vulkan tem RenderingDevice; OpenGL não
+
+static func set_gl(on: bool) -> void:
+	if on:
+		var f := FileAccess.open(RENDER_CFG, FileAccess.WRITE)
+		f.store_string('[rendering]\n\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\n')
+		f.close()
+	elif FileAccess.file_exists(RENDER_CFG):
+		DirAccess.remove_absolute(RENDER_CFG)
+
+func _renderer_guard() -> void:
+	# a abertura anterior em OpenGL não chegou ao fim (travou/fechou): volta ao Vulkan
+	if FileAccess.file_exists(RENDER_MARK):
+		DirAccess.remove_absolute(RENDER_MARK)
+		if is_gl():
+			set_gl(false)
+			push_warning("OpenGL não terminou de abrir da última vez: volta ao Vulkan")
+	elif is_gl():
+		FileAccess.open(RENDER_MARK, FileAccess.WRITE).store_string("1")
+
 func _ready() -> void:
+	_renderer_guard()
+	print("RENDERER gl=", is_gl(), " cfg=", ProjectSettings.get_setting_with_override("rendering/renderer/rendering_method"))
 	if OS.get_environment("NOOCC") == "1":
 		get_viewport().use_occlusion_culling = false      # (Lote 61) comparar sem oclusão
 	FX.prewarm()          # texturas de sangue numa thread enquanto a cidade monta
@@ -291,6 +318,8 @@ func _ready() -> void:
 	if FX._splats.is_empty():
 		FX._make_splats()
 	_lprof("espera dos sons")
+	if FileAccess.file_exists(RENDER_MARK):
+		DirAccess.remove_absolute(RENDER_MARK)   # abriu inteiro em OpenGL
 	if async_load:
 		title.done()
 		if shot_view != "title":
