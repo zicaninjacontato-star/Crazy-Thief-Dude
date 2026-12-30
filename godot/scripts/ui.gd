@@ -1090,38 +1090,9 @@ func show_cheats(msg := "", mc := Color(0.85, 0.85, 0.88)) -> void:
 				main._msg("Saia do veículo para usar o Modo Diretor", true), true, "pin", Color(0.3, 0.8, 1.0))
 		_pb(box, "Opacidade do joystick (Modo Diretor): %d%%" % int(round(dr.joy_alpha * 100.0)), func(): dr.joy_alpha = fmod(snappedf(dr.joy_alpha, 0.2) + 0.2, 1.2); show_cheats())
 		_pb(box, "Velocidade de voo (Modo Diretor): %s" % dr.SPEED_NAMES[dr.speed_i], func(): dr.speed_i = (dr.speed_i + 1) % dr.SPEEDS.size(); show_cheats())
-		_pb(box, "MENU DE SPAWN (veículos, armas, objetos...)", func(): show_spawn(""), true, "plus", Color(1.0, 0.8, 0.2))
 		_pb(box, "Ignorado pela IA: %s" % _on(main.ai_ignore), func(): main.ai_ignore = not main.ai_ignore; show_cheats())
 		_pinfo(box, "Ignorado: inimigos e animais não atacam você, mas continuam brigando entre si.", Color(0.8, 0.8, 0.85), 17)
 	_pb(box, "VOLTAR", func(): show_pause(true), true, "exit", Color(0.95, 0.2, 0.2))
-
-## Lote 45: menu de spawn (categoria → item); o item aparece na frente do jogador
-## (ou de onde a câmera do Modo Diretor está olhando)
-func show_spawn(cat: String) -> void:
-	var dr = main.director
-	if cat == "":
-		var box := _popen("SPAWN", "plus")
-		for c in dr.catalog():
-			var cid: String = c[1]
-			_pb(box, c[0], func(): show_spawn(cid))
-		_pb(box, "Ignorado pela IA: %s" % _on(main.ai_ignore), func(): main.ai_ignore = not main.ai_ignore; show_spawn(""))
-		_pb(box, "VOLTAR", func(): show_cheats(), true, "exit", Color(0.95, 0.2, 0.2))
-		return
-	var title := ""
-	var items: Array = []
-	for c in dr.catalog():
-		if c[1] == cat:
-			title = c[0]
-			items = c[2]
-	var box2 := _popen(title, "plus")
-	for it in items:
-		var iid: String = it[1]
-		_pb(box2, it[0], func():
-			var r: String = dr.spawn(cat, iid, str(it[0]))
-			_close()
-			if r != "":
-				main._msg(r + ": " + str(it[0]), true))
-	_pb(box2, "VOLTAR", func(): show_spawn(""), true, "exit", Color(0.95, 0.2, 0.2))
 
 func show_settings(back: Callable) -> void:
 	var box := _popen("CONFIGURAÇÕES", "gear")
@@ -1130,13 +1101,11 @@ func show_settings(back: Callable) -> void:
 	_pb(box, "Qualidade gráfica: %s" % QUAL[settings.quality], func(): settings.quality = (settings.quality + 1) % 3; _apply(); show_settings(back))
 	_pb(box, "Renderização (distância): %s" % ["Baixa (neblina perto)", "Média", "Alta (sem neblina)"][clampi(int(settings.get("render", 1)), 0, 2)], func(): settings.render = (clampi(int(settings.get("render", 1)), 0, 2) + 1) % 3; _apply(); show_settings(back))
 	_pb(box, "População (pedestres/trânsito): %s" % ["Muito baixa (até 5)", "Baixa (~15)", "Média (~30)", "Alta (40+)"][clampi(int(settings.get("pop", 2)), 0, 3)], func(): settings.pop = (clampi(int(settings.get("pop", 2)), 0, 3) + 1) % 4; _apply(); show_settings(back))
-	_pb(box, "Clima: %s" % CLIMA[clampi(int(settings.get("weather", 0)), 0, 3)], func(): settings.weather = (clampi(int(settings.get("weather", 0)), 0, 3) + 1) % 4; _apply(); show_settings(back))
 	_pb(box, "Música do jogo (perseguição, praia): %s" % _on(settings.get("music", true)), func(): settings.music = not settings.get("music", true); _apply(); show_settings(back))
 	_pb(box, "Volume do rádio do carro: %d%%" % int(settings.get("radio_vol", 80)), func(): settings.radio_vol = (int(settings.get("radio_vol", 80)) + 20) % 120; _apply(); show_settings(back))
 	_pb(box, "Volume da voz do personagem: %d%%" % int(settings.get("voice_vol", 100)), func(): settings.voice_vol = (int(settings.get("voice_vol", 100)) + 20) % 120; _apply(); show_settings(back); if main.pvoice: main.pvoice.say("mg_hit"))
 	_pb(box, "Volume: %d%%" % settings.volume, func(): settings.volume = (settings.volume + 20) % 120; _apply(); show_settings(back))
 	_pb(box, "Contador de FPS: %s" % _on(settings.fps), func(): settings.fps = not settings.fps; _apply(); show_settings(back))
-	_pb(box, "Limitar FPS (vsync): %s" % ("Ligado (60/30/20)" if settings.get("vsync", false) else "Desligado (FPS livre)"), func(): settings.vsync = not settings.get("vsync", false); _apply(); show_settings(back))
 	var gl_now: bool = main.is_gl()
 	var gl_want: bool = FileAccess.file_exists(main.RENDER_CFG)
 	_pb(box, "Motor gráfico: %s%s" % ["OpenGL (mais leve em celular fraco)" if gl_want else "Vulkan (padrão)", "" if gl_now == gl_want else " · vale ao abrir de novo"], func(): _toggle_gl(back))
@@ -1153,7 +1122,6 @@ func _toggle_gl(back: Callable) -> void:
 	_pb(box, "SALVAR E FECHAR AGORA", func(): save_game(); get_tree().quit(), true, "exit", Color(0.95, 0.6, 0.2))
 	_pb(box, "DEPOIS (VOLTAR)", func(): show_settings(back))
 
-const CLIMA := ["Automático (muda sozinho)", "Sempre limpo", "Sempre chuva", "Tempestade"]
 const CAMS := ["Perto", "Média", "Longe", "Primeira pessoa"]
 
 # ---------------------------------------------------------------- editor de HUD
@@ -1592,8 +1560,10 @@ func _load_settings() -> void:
 	# Lote 49: vsync volta a DESLIGADO uma vez para quem já tinha configuração salva
 	# (com vsync o celular trava em 60/30/20/15 FPS). Depois a escolha do jogador vale.
 	if not settings.has("vsync49"):
-		settings.vsync = false
 		settings.vsync49 = true
+	# Lote 63: sem opção de limitar FPS nem de clima: vsync sempre desligado e clima sempre automático
+	settings.vsync = false
+	settings.weather = 0
 
 func apply_now() -> void:
 	_apply()

@@ -1274,8 +1274,10 @@ func _pin(p: Vector2, k: float) -> void:
 	root.draw_circle(p + Vector2(0, -12) * k, 3.5 * k, Color(1, 1, 1))
 
 # ---------------------------------------------------------------- mapa em tela cheia
+var _mf_open_ms := 0
 func open_map() -> void:
 	map_full = true
+	_mf_open_ms = Time.get_ticks_msec()
 	_mf_touch.clear()
 	_mf_btn_down = ""
 	_mf_drag = -1
@@ -1395,6 +1397,12 @@ func _map_input(e: InputEvent) -> void:
 	else:
 		return
 	var btns := _mf_buttons()
+	# (Lote 63) o toque que ABRIU o mapa (na prévia da pausa / minimapa) chegava aqui também e,
+	# ao soltar, marcava um ponto sozinho: toques que começam até 0,35 s depois de abrir são ignorados
+	if pressed and Time.get_ticks_msec() - _mf_open_ms < 350:
+		_mf_touch.erase(idx)
+		_mf_drag = -1
+		return
 	if pressed:
 		if _mf_touch.size() >= 2:
 			_mf_drag = -1

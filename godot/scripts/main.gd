@@ -7940,14 +7940,19 @@ func _test_views() -> void:
 			print("BOAT ", frames, " veh=", player.vehicle.kind if player.vehicle else "-", " anim=", vehanim.state, " swim=", player.swimming, " ride=", player.ride != null, " pos=", (player.vehicle.global_position if player.vehicle else player.global_position).snapped(Vector3.ONE * 0.1))
 	if v == "enter":
 		if frames == 4:
-			player.global_position = my_car.global_position + Vector3(3.0, 0, 3.0)
+			# ENTSIDE=p: do lado do passageiro (Lote 63); ENTSIDE=far: do outro lado com motorista
+			var es := OS.get_environment("ENTSIDE")
+			var sx := -3.0 if es == "p" else 3.0
+			player.global_position = my_car.global_transform * Vector3(sx * 0.7, 0.3, 0.6)
 			cam_yaw = 0.9
 		if frames == 6:
 			_toggle_car()
 		if frames == 90:
 			_toggle_car()
+		if OS.get_environment("ENTSHOT") != "" and frames == int(OS.get_environment("ENTSHOT")):
+			get_viewport().get_texture().get_image().save_png(shot.get_basename() + "_e%d.png" % frames)
 		if frames % 6 == 0 and frames < 150:
-			print("ENT ", frames, " st=", vehanim.state, " veh=", player.vehicle != null, " door=", snappedf(my_car.door_open, 0.01), " seat=", (seated.position.snapped(Vector3.ONE * 0.01) if seated else Vector3.ZERO), " vis=", player.visible)
+			print("ENT ", frames, " st=", vehanim.state, " ps=", vehanim.pside, " pdoor=", snappedf(my_car.pdoor_open, 0.01), " veh=", player.vehicle != null, " door=", snappedf(my_car.door_open, 0.01), " seat=", (seated.position.snapped(Vector3.ONE * 0.01) if seated else Vector3.ZERO), " vis=", player.visible)
 	if v == "interior":
 		if frames == 4:
 			player.global_position = city.shops[0].pos

@@ -22,6 +22,18 @@ var drv_info := {}         # motorista a ser retirado {drv, cols, dead}
 var _drv_from := Vector3.ZERO
 var _drv_to := Vector3.ZERO
 var rng := RandomNumberGenerator.new()
+var pside := false          # (Lote 63) entrando pela porta do passageiro
+var _slide_to_x := 0.0        # x do banco do motorista (entrada pelo passageiro)
+
+## porta usada na entrada (motorista ou passageiro)
+func _edoor() -> Vector3:
+	return car.pdoor_world() if pside else car.door_world()
+
+func _eset(a: float) -> void:
+	if pside:
+		car.set_pdoor(a)
+	else:
+		car.set_door(a)
 
 func busy() -> bool:
 	return state != ""
@@ -42,6 +54,13 @@ func start_enter(c, info := {}) -> void:
 	state = "walk"
 	t = 0.0
 	_walk_t = 0.0
+	# porta do passageiro: carro com as duas portas, sem motorista para puxar e o jogador mais
+	# perto dela (do lado de lá do carro)
+	pside = false
+	if c is VehicleBody3D and c.has_method("has_pdoor") and c.has_pdoor() and _kind(c) not in ["moto", "bus"] \
+			and (info.is_empty() or not is_instance_valid(info.get("drv"))):
+		var pp: Vector3 = main.player.global_position
+		pside = pp.distance_squared_to(c.pdoor_world()) < pp.distance_squared_to(c.door_world())
 	main.player.velocity = Vector3.ZERO
 
 func start_exit(c) -> void:
@@ -122,11 +141,22 @@ func tick(dt: float) -> void:
 	var k := clampf(t / maxf(dur, 0.001), 0.0, 1.0)
 	match state:
 		"walk":
-			var dp: Vector3 = car.door_world()
+			var dp: Vector3 = _edoor()
+			# do outro lado do carro (ex.: motorista para puxar): contorna pela frente/traseira
+			# em vez de atravessar a lataria e "teleportar" para a porta
+			var lp: Vector3 = car.global_transform.affine_inverse() * p.global_position
+			var ld: Vector3 = car.global_transform.affine_inverse() * dp
+			var hw: float = car.body_size.x * 0.5 + 0.75 if car.get("body_size") != null else 1.6
+			var hl: float = car.body_size.z * 0.5 + 0.8 if car.get("body_size") != null else 3.0
+			if signf(lp.x) != signf(ld.x) and absf(lp.x) > 0.25:
+				var cz: float = hl if lp.z > 0.0 else -hl
+				# ao lado do carro: vai até a quina do próprio lado; já na frente/atrás: quina do lado da porta
+				var cx: float = signf(lp.x) * hw if absf(lp.z) < hl - 0.3 else signf(ld.x) * hw
+				dp = car.global_transform * Vector3(cx, 0.0, cz)
 			var to: Vector3 = dp - p.global_position
 			to.y = 0
 			_walk_t += dt
-			if to.length() < 0.35 or _walk_t > 2.2:
+			if (to.length() < 0.35 and dp.distance_to(_edoor()) < 0.5) or _walk_t > 4.0:
 				_at_door()
 				return
 			var v := to.normalized() * minf(4.5, to.length() * 6.0)
@@ -140,7 +170,7 @@ func tick(dt: float) -> void:
 			p.body.animate(0, dt)
 			if p.body.pose == "break" and t >= dur * 0.5 and not car.unlocked:
 				car.unlocked = true
-				FX.sparks(main, car.global_transform * Vector3(car.body_size.x * 0.5, 1.15, car.seat.z))
+				FX.sparks(main, car.global_transform * Vector3(car.body_size.x * (-0.5 if pside else 0.5), 1.15, car.seat.z))
 				main.audio.play("crash", car.global_position, -4.0)
 				if main.police.seen_by_cop(car.global_position):
 					main._add_wanted(1)
@@ -149,7 +179,7 @@ func tick(dt: float) -> void:
 				p.body.pose = ""
 				_open_door()
 		"open0":
-			car.set_door(k)
+			_eset(k)
 			p.body.animate(0, dt)
 			if t >= dur:
 				if not drv_info.is_empty() and is_instance_valid(drv_info.get("drv")):
@@ -185,11 +215,28 @@ func tick(dt: float) -> void:
 				seated.animate(0, 0)
 			if t >= dur:
 				seated.position = _to
-				_go("close", 0.3 if _has_door(car) else 0.01)
-		"close":
-			car.set_door(1.0 - k)
+				if pside:
+					_go("slide", 0.75)
+				else:
+					_go("close", 0.3 if _has_door(car) else 0.01)
+		"slide":
+			# (Lote 63) entrou pelo passageiro: fecha a porta e passa por cima do console para o volante
+			car.set_pdoor(maxf(0.0, 1.0 - k * 2.5))
+			var e2 := k * k * (3.0 - 2.0 * k)
+			var drv: Vector3 = _to
+			drv.x = _slide_to_x
+			seated.position = _to.lerp(drv, e2) + Vector3(0, sin(k * PI) * 0.12, 0)
 			if t >= dur:
-				car.set_door(0.0)
+				car.set_pdoor(0.0)
+				seated.position = drv
+				pside = false
+				state = ""
+				main.anim_done()
+		"close":
+			_eset(1.0 - k)
+			if t >= dur:
+				_eset(0.0)
+				pside = false
 				state = ""
 				main.anim_done()
 		"x_jump":
@@ -403,17 +450,27 @@ func _begin_in() -> void:
 	if _kind(car) == "boat":
 		_from.y = 0.6
 	_to = seated.position
+	if pside:
+		_from = car.global_transform.affine_inverse() * car.pdoor_world()
+		_slide_to_x = _to.x
+		_to.x = -_to.x          # primeiro senta no banco do passageiro
 	seated.position = _from
 	seated.sitting = false
 	seated.rotation.y = 0.0
 	seated.animate(0, 0)
-	if _has_door(car) and car.door_open < 0.5:
+	if pside:
+		if car.pdoor_open < 0.5:
+			car.set_pdoor(1.0)
+	elif _has_door(car) and car.door_open < 0.5:
 		car.set_door(1.0)
 	_go("in", 0.55 if _kind(car) not in ["plane", "heli"] else 0.8)
 
 ## sai na hora (morte, derrubada, missão): sem animação
 func cancel() -> void:
 	state = ""
+	if pside and car and is_instance_valid(car) and car.has_method("set_pdoor"):
+		car.set_pdoor(0.0)
+	pside = false
 	if main.player.body:
 		main.player.body.pose = ""
 	if car and is_instance_valid(car):

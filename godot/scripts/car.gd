@@ -57,6 +57,8 @@ var paint_c := Color.WHITE
 # porta do motorista (abre na animação de entrar/sair)
 var door_info := {}
 var door_node: Node3D
+var pdoor_node: Node3D        # (Lote 63) porta do passageiro
+var pdoor_open := 0.0
 var door_cover: MeshInstance3D
 var trunk_node: Node3D
 var trunk_open := 0.0
@@ -699,6 +701,7 @@ func _light_bar() -> void:
 
 func _make_door() -> void:
 	door_node = door_info.get("node")
+	pdoor_node = door_info.get("pnode")
 	trunk_node = door_info.get("trunk")
 	hood_node = door_info.get("hood")
 	bumpers = door_info.get("bumpers", {})
@@ -712,6 +715,21 @@ func set_door(a: float) -> void:
 	door_open = a
 	if door_node:
 		door_node.rotation.y = -maxf(a * 1.2, door_ajar)
+
+## porta do passageiro (dobradiça do outro lado: gira ao contrário)
+func set_pdoor(a: float) -> void:
+	pdoor_open = a
+	if pdoor_node:
+		pdoor_node.rotation.y = a * 1.2
+
+func has_pdoor() -> bool:
+	return pdoor_node != null and not door_info.is_empty()
+
+## ponto na calçada ao lado da porta do passageiro
+func pdoor_world() -> Vector3:
+	if door_info.is_empty():
+		return global_transform * Vector3(-body_size.x * 0.5 - 0.7, 0, seat.z)
+	return global_transform * Vector3(-door_info.x - 0.75, 0, (door_info.zf + door_info.zb) * 0.5 - 0.3)
 
 func set_trunk(a: float) -> void:
 	trunk_open = a
@@ -1230,6 +1248,7 @@ func unbend() -> void:
 	door_ajar = 0.0
 	trunk_pop = 0.0
 	set_door(0.0)
+	set_pdoor(0.0)
 	set_trunk(0.0)
 	for w in wheels:
 		for n in w.get_children():

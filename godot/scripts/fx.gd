@@ -304,7 +304,7 @@ static func _ray_meshes(meshes: Array, ro: Vector3, rd: Vector3):
 
 ## monta a mancha sobre os triângulos perto do ponto (UV pela projeção no plano da mancha)
 ## peças que se mexem sozinhas (a mancha precisa ir junto); o resto da lataria é uma peça só
-const _MOVING := ["porta", "portamalas", "capo", "pc_d", "pc_t"]
+const _MOVING := ["porta", "porta_p", "portamalas", "capo", "pc_d", "pc_t"]
 static func _anchor(n: Node, car: Node3D) -> Node3D:
 	var a: Node = n
 	while a != null and a != car:
