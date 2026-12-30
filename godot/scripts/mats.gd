@@ -9,7 +9,7 @@ static func lod_vehicle() -> float:
 	# só vira caixa bem longe (antes 25–38 m: carro "lowpoly" logo ali na frente)
 	return 72.0 * lod_k
 static func lod_person() -> float:
-	return 22.0 * lod_k
+	return 42.0 * lod_k     # Lote 55: 22 → 42 m (de pouco longe já virava boneco de caixas)
 static var _facades: Array = []   # materiais de fachada (emissão das janelas à noite)
 
 static func set_night(n: float) -> void:

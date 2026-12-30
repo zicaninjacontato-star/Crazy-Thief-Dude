@@ -1,8 +1,11 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 ## Áreas fora da grade da cidade: praia + mar + píer (leste), aeroporto com heliponto (oeste),
 ## delegacia, interiores das lojas (salas afastadas do mapa, entradas por teleporte) e marcadores.
 
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 const CM := preload("res://scripts/carmodel.gd")
 const Humanoid := preload("res://scripts/humanoid.gd")
 
@@ -21,6 +24,7 @@ var plane_spots: Array = []
 var heli_spots: Array = []
 var interiors := {}           # tipo -> {origin, exit, counter, door_out}
 var beach_loop: Array = []
+var tank_parked: Array = []   # Lote 55: [pos, yaw] do tanque roubável
 var tank_spots: Array = []    # base do exército: [pos, yaw]
 var jet_spots: Array = []
 var base_gate := Vector3.ZERO
@@ -37,13 +41,23 @@ func build(m: Node3D) -> void:
 	_beach()
 	_airfield()
 	_army_base()
+	_blitz()
 	for z in _batch:
 		_flush(z)
 
 var wave_k := 0.0
 var _wo := Vector2.ZERO
 var _wq := -1.0
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	_wt += dt
 	if water:
 		var wm: StandardMaterial3D = water.material_override
@@ -64,7 +78,7 @@ const PEN_X0 := -584.0       # península estreita a oeste só com o aeroporto (
 const PEN_Z := 50.0
 var fish_spots: Array = []   # [pos do pescador, yaw]
 
-const BASE := Rect2(-244.0, 440.0, 150.0, 110.0)  # base do exército: canto noroeste da ilha (longe do aeroporto, que fica a oeste)
+const BASE := Rect2(-80.0, 560.0, 150.0, 110.0)  # base do exército (Lote 55): ilha própria ao norte, ligada por uma ponte com blitz (x=48)
 const ISLAND := Rect2(40.0, -760.0, 300.0, 270.0)  # ilha ao sul (Vila do Farol, Lote 34), ligada por ponte
 const ISLETS := [Rect2(430.0, -575.0, 95.0, 80.0), Rect2(140.0, 524.0, 95.0, 80.0), Rect2(-860.0, 250.0, 90.0, 80.0)]   # leste (ponte), norte (ponte) e oeste (só de barco)   # ilhas pequenas (islets.gd)
 const RIM_W := 7.0                                  # o mar começa logo depois do costão rochoso
@@ -106,8 +120,10 @@ static func rim_edges() -> Array:
 			var a: Vector2 = sd[0]
 			var b: Vector2 = sd[1]
 			var n: Vector2 = sd[2]
-			if bch and n.y != 0.0 and b.x > SHORE_X - 6.0:
-				b.x = SHORE_X - 6.0
+			# a duna do costão (norte/sul da ilha) termina onde a faixa da praia começa: a faixa continua
+			# além da ilha e as duas areias se cruzavam (areia por cima de areia, Lote 45)
+			if bch and n.y != 0.0 and b.x > BEACH_X0:
+				b.x = BEACH_X0
 			var L := a.distance_to(b)
 			var t := (b - a).normalized()
 			var seg_s := -1.0
@@ -172,10 +188,8 @@ func _box(zone: String, size: Vector3, pos: Vector3, mat: Material, collide := t
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		zb[mat] = st
-	var bm := BoxMesh.new()
-	bm.size = size
 	var xf := Transform3D(Basis(Vector3.UP, rot_y) * Basis.from_euler(tilt), pos)
-	var arr: Array = bm.get_mesh_arrays()
+	var arr: Array = MCPU.box(size)
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
@@ -402,6 +416,7 @@ func _interior(type: String, o: Vector3) -> void:
 	light.light_energy = 2.2
 	light.light_color = Color(1.0, 0.96, 0.9)
 	light.position = o + Vector3(0, H - 0.6, 0)
+	light.add_to_group("lim_light")
 	add_child(light)
 	# balcão + atendente
 	var counter := o + Vector3(0, 0, D * 0.5 - 3.2)
@@ -548,6 +563,49 @@ func _rocks() -> void:
 		fish_spots.append([tip - out * 1.2 + Vector3(0, 1.75, 0), yaw])
 	# (o farol da ilha do sul agora é construído pela vila: village.gd)
 
+# ---------------------------------------------------------------- blitz do exército (Lote 55)
+## Na cabeceira da ponte que leva à base (lado da ilha, x = BASE.end.x − 22, de z 422 para o norte):
+## cancela, cones, sacos de areia em zigue-zague (dá para passar devagar ou furar), placa e um jipe.
+## Passar da blitz = 5 estrelas (armybase.gd).
+var blitz_pos := Vector3.ZERO
+const BLITZ_Z0 := 422.0
+func _ramp_y(z: float) -> float:
+	return clampf((z - BLITZ_Z0) / 22.0, 0.0, 1.0) * 4.0 + 0.1
+
+func _blitz() -> void:
+	var gx: float = BASE.end.x - 22.0
+	blitz_pos = Vector3(gx, 0.3, BLITZ_Z0 + 2.0)
+	var sand := M.plain(Color(0.55, 0.5, 0.36), 0.95)
+	var red := M.plain(Color(0.9, 0.12, 0.1), 0.6)
+	var white := M.plain(Color(0.95, 0.95, 0.92), 0.6)
+	var olive := M.plain(Color(0.3, 0.34, 0.2), 0.8)
+	var dark := M.plain(Color(0.14, 0.15, 0.13), 0.6)
+	# postes da cancela (fora do tabuleiro) e braço listrado (visual: dá para furar)
+	var zc := BLITZ_Z0 + 3.0
+	for sx in [-5.6, 5.6]:
+		_box("base", Vector3(0.6, 1.6, 0.6), Vector3(gx + sx, _ramp_y(zc) + 0.7, zc), dark, true)
+	for k in 5:
+		_box("base", Vector3(2.0, 0.16, 0.16), Vector3(gx - 4.0 + k * 2.0, _ramp_y(zc) + 1.15, zc), red if k % 2 == 0 else white, false)
+	# sacos de areia em zigue-zague no tabuleiro
+	for b in [[gx - 2.6, BLITZ_Z0 + 7.0], [gx + 2.6, BLITZ_Z0 + 12.0]]:
+		var bz: float = b[1]
+		_box("base", Vector3(4.6, 0.9, 1.1), Vector3(b[0], _ramp_y(bz) + 0.4, bz), sand, true)
+		_box("base", Vector3(3.6, 0.45, 0.9), Vector3(b[0], _ramp_y(bz) + 1.05, bz), sand, false)
+	# cones
+	for k in 6:
+		var cz := BLITZ_Z0 - 4.0 + k * 1.6
+		_box("base", Vector3(0.36, 0.6, 0.36), Vector3(gx + (3.4 if k % 2 == 0 else -3.4), _ramp_y(cz) + 0.3, cz), M.plain(Color(1.0, 0.45, 0.05), 0.6), false)
+	# barraca de lona, placa (a oeste da cabeceira: a rua chega pelo leste) e o jipe
+	_box("base", Vector3(3.0, 2.4, 3.0), Vector3(gx - 11.0, 1.2, BLITZ_Z0 + 8.0), olive, true)
+	_box("base", Vector3(3.4, 0.2, 3.4), Vector3(gx - 11.0, 2.5, BLITZ_Z0 + 8.0), olive, false)
+	var sp := Vector3(gx - 7.0, 0, BLITZ_Z0 - 2.0)
+	_box("base", Vector3(0.2, 2.6, 0.2), sp + Vector3(0, 1.3, 0), dark, true)
+	_box("base", Vector3(3.4, 1.4, 0.12), sp + Vector3(0, 3.0, 0), M.plain(Color(0.12, 0.14, 0.1), 0.7), false)
+	for sd in [[-0.08, PI], [0.08, 0.0]]:
+		_label("BLITZ DO EXÉRCITO", sp + Vector3(0, 3.35, sd[0]), 64, Color(1.0, 0.85, 0.2), sd[1], 0.01).double_sided = false
+		_label("PARE · ÁREA MILITAR", sp + Vector3(0, 2.75, sd[0]), 52, Color(1.0, 0.3, 0.2), sd[1], 0.01).double_sided = false
+	mil_vehicles.append([Vector3(gx - 10.0, 0.8, BLITZ_Z0 - 9.0), PI * 0.5, "offroad"])
+
 # ---------------------------------------------------------------- base do exército (canto isolado)
 ## muro com portão, quartéis, hangar dos caças com pista curta, garagem dos tanques, torres de vigia,
 ## heliponto e mastro. É de lá que saem os tanques e os caças a 5 estrelas.
@@ -660,13 +718,8 @@ func _army_base() -> void:
 		_box("base", Vector3(0.5, 5.0, 12.0), Vector3(gx + sx, 2.5, gz), olive, true)
 	_box("base", Vector3(21.0, 0.5, 13.0), Vector3(gx, 5.2, gz), dark, true)
 	tank_spots = [[Vector3(gx - 5.0, 0.6, gz), PI], [Vector3(gx + 5.0, 0.6, gz), PI]]
-	# tanque estacionado (decoração com colisão) ao lado da garagem
-	var tk := Vector3(gx + 18.0, 0.0, gz + 2.0)
-	_box("base", Vector3(3.4, 1.2, 6.4), tk + Vector3(0, 0.9, 0), olive, true)
-	_box("base", Vector3(0.9, 0.9, 6.6), tk + Vector3(-1.75, 0.45, 0), dark, true)
-	_box("base", Vector3(0.9, 0.9, 6.6), tk + Vector3(1.75, 0.45, 0), dark, true)
-	_box("base", Vector3(2.4, 0.9, 2.6), tk + Vector3(0, 1.95, -0.3), olive, true)
-	_box("base", Vector3(0.22, 0.22, 3.6), tk + Vector3(0, 2.0, 2.6), dark, false)
+	# Lote 55: tanque estacionado ao lado da garagem — agora é um veículo de verdade (dá para roubar)
+	tank_parked = [Vector3(gx + 18.0, 0.3, gz + 2.0), PI]
 	mil_vehicles = [[Vector3(x1 - 6.0, 0.8, z0 + 14.0), PI, "offroad"], [Vector3(x1 - 6.0, 0.8, z0 + 22.0), PI, "offroad"], [Vector3(x1 - 8.0, 0.9, z0 + 34.0), PI, "truck"], [Vector3(cx - 22.0, 0.8, z0 + 12.0), PI * 0.5, "offroad"]]
 	# torres de vigia nos cantos (com plataforma em que soldados ficam)
 	for c in [Vector3(x0 + 2.0, 0, z0 + 2.0), Vector3(x1 - 2.0, 0, z0 + 2.0), Vector3(x0 + 2.0, 0, z1 - 2.0), Vector3(x1 - 2.0, 0, z1 - 2.0)]:

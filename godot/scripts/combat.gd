@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Combate do jogador:
 ## - armas (soco em combo, pistola, submetralhadora, espingarda, fuzil, sniper, bazuca, granada);
 ## - tiro "do quadril" com mira automática, ou MIRA manual (raio pela câmera, retícula no centro);
@@ -49,6 +51,11 @@ func cop_crime(t, n: int, killed: bool) -> void:
 			main.police.seen = true
 			main.police.last_known = main.player.global_position
 		return
+	# Lote 47: a vítima é um policial: ele mesmo viu → estrela na hora (antes dependia de testemunha
+	# e bater num policial da patrulha a pé não dava nada)
+	if t in cops and not main.ai_ignore:
+		main.police.assaulted(main.player.global_position, n)
+		return
 	main._add_wanted(n)
 
 func setup(m: Node3D) -> void:
@@ -61,15 +68,19 @@ func cycle() -> void:
 	for k in W.ORDER.size():
 		i = (i + 1) % W.ORDER.size()
 		var w: String = W.ORDER[i]
-		if owned.get(w, false) and (w == "fist" or ammo.get(w, 0) > 0):
+		if owned.get(w, false) and (w == "fist" or ammo.get(w, 0) > 0 or (w == "pistol" and banana > 0)):
 			weapon = w
+			if w == "pistol" and ammo.get(w, 0) <= 0:
+				vsel["pistol"] = "banana"
 			break
 	_equip()
 
 func select(w: String) -> void:
 	reload_t = 0.0
-	if owned.get(w, false) and (w == "fist" or ammo.get(w, 0) > 0):
+	if owned.get(w, false) and (w == "fist" or ammo.get(w, 0) > 0 or (w == "pistol" and banana > 0)):
 		weapon = w
+		if w == "pistol" and ammo.get(w, 0) <= 0 and banana > 0:
+			vsel["pistol"] = "banana"
 		_equip()
 
 func _equip() -> void:
@@ -103,7 +114,10 @@ func vid(w: String) -> String:
 		var ow := owned_variants("grenade")
 		var sel: String = str(vsel.get(w, "frag"))
 		return sel if ow.has(sel) or ow.is_empty() else ow[0]
-	return str(vsel.get(w, vs[0].id))
+	var sv := str(vsel.get(w, vs[0].id))
+	if sv == "banana" and banana <= 0:
+		return vs[0].id
+	return sv
 func owned_variants(w: String) -> Array:
 	var vs: Array = W.variants(w)
 	if w == "grenade":
@@ -118,9 +132,24 @@ func owned_variants(w: String) -> Array:
 	var have: Array = vown.get(w, [])
 	var out: Array = []
 	for v in vs:
-		if v.id == vs[0].id or have.has(v.id):
+		if v.get("secret", false):
+			if v.id == "banana" and banana > 0:
+				out.append(v.id)
+		elif v.id == vs[0].id or have.has(v.id):
 			out.append(v.id)
 	return out
+## Lote 47: arma banana (classe pistola) — munição própria, não se compra, volta à cabana ao morrer/dormir
+var banana := 0
+func banana_on() -> bool:
+	return weapon == "pistol" and banana > 0 and vid("pistol") == "banana"
+func give_banana(n: int) -> void:
+	banana = mini(25, banana + n)
+	if not owned.get("pistol", false):
+		owned["pistol"] = true
+		ammo["pistol"] = ammo.get("pistol", 0)
+	vsel["pistol"] = "banana"
+	weapon = "pistol"
+	_equip()
 ## dados da arma com o modelo escolhido
 func wd(w: String) -> Dictionary:
 	return W.vdata(w, vid(w))
@@ -179,6 +208,8 @@ func _clip(w: String) -> int:
 	return mini(clip[w], ammo.get(w, 0))
 
 func reload() -> void:
+	if banana_on():
+		return
 	if not MAG.has(weapon) or reload_t > 0.0 or ammo.get(weapon, 0) <= _clip(weapon) or _clip(weapon) >= mag_of(weapon):
 		return
 	reload_t = RELOAD[weapon] * vmult(weapon, "reload")
@@ -192,12 +223,23 @@ func label() -> String:
 	var d: Dictionary = wd(weapon)
 	if weapon == "fist":
 		return d.name
+	if banana_on():
+		return "%s  %d" % [d.name, banana]
 	if MAG.has(weapon):
 		var c := _clip(weapon)
 		return "%s  %d/%d%s" % [d.name, c, maxi(0, ammo.get(weapon, 0) - c), "  ⟳" if reload_t > 0.0 else ""]
 	return "%s  %d" % [d.name, ammo.get(weapon, 0)]
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if main.god and not force_dead:
 		main.hp = 100.0
 	if reload_t > 0.0:
@@ -205,7 +247,7 @@ func _process(dt: float) -> void:
 		if reload_t <= 0.0 and MAG.has(weapon):
 			clip[weapon] = mini(mag_of(weapon), ammo.get(weapon, 0))
 			main.audio.play("click", main.player.global_position, -4.0)
-	elif MAG.has(weapon) and _clip(weapon) <= 0 and ammo.get(weapon, 0) > 0 and main.player.vehicle == null:
+	elif MAG.has(weapon) and _clip(weapon) <= 0 and ammo.get(weapon, 0) > 0 and main.player.vehicle == null and not banana_on():
 		reload()
 	cool -= dt
 	aim_t -= dt
@@ -242,22 +284,37 @@ func _process(dt: float) -> void:
 			var in_water: bool = main.world2.is_water(hp0.x, hp0.z) and hp0.y < main.world2.WATER_Y + 0.5
 			if hv.y < fall_peak:
 				fall_peak = hv.y
+			# Lote 54: dano em CADA batida forte (rolando morro abaixo, quicando): a batida é a perda
+			# brusca de velocidade do quadril/tronco entre um quadro e outro (antes só contava a maior
+			# velocidade de queda, uma vez, quando o corpo parava)
+			_rag_imp_cd -= dt
+			var vmax_dv := 0.0
+			for k in mini(2, p.body.parts.size()):
+				var pr = p.body.parts[k]
+				if is_instance_valid(pr):
+					var vnow: Vector3 = pr.linear_velocity
+					var vprev: Vector3 = _rag_prev[k] if k < _rag_prev.size() else vnow
+					vmax_dv = maxf(vmax_dv, (vnow - vprev).length())
+					if k < _rag_prev.size():
+						_rag_prev[k] = vnow
+					else:
+						_rag_prev.append(vnow)
+			if not in_water and vmax_dv > 11.0 and _rag_imp_cd <= 0.0 and _down_total > 0.05:
+				_rag_imp_cd = 0.22
+				var dmg_i := (vmax_dv - 11.0) * 7.5
+				main.hp -= dmg_i
+				main.audio.play("hit", hp0, 4.0)
+				FX.blood_burst(main, hp0, Vector3.UP, 8 + int(minf(dmg_i, 40.0) * 0.3))
+				if vmax_dv > 17.0:
+					main.audio.play("bones", hp0, 6.0)
+					p.body.add_wound("any", Vector3.DOWN, true)
+				fall_peak = 0.0
 			# na água o corpo boia e balança: não espera parar (antes ficava subindo e descendo sem fim)
 			if in_water:
 				fall_peak = 0.0
 				down_t = minf(down_t, 0.6)
 			elif hv.length() > 3.0 and _down_total < 9.0:
 				down_t = maxf(down_t, 0.8)
-			elif fall_peak < -13.0:
-				main.hp -= (-fall_peak - 13.0) * 8.0
-				main.audio.play("hit", p.body.parts[0].global_position, 4.0)
-				FX.blood_burst(main, p.body.parts[0].global_position, Vector3.UP, 12)
-				if fall_peak < -16.5:
-					# impacto forte: ossos quebrando + ferimentos
-					main.audio.play("bones", p.body.parts[0].global_position, 6.0)
-					for k in 3:
-						p.body.add_wound("any", Vector3.DOWN, true)
-				fall_peak = 0.0
 		if down_t <= 0.0:
 			_get_up()
 		return
@@ -268,12 +325,23 @@ func _process(dt: float) -> void:
 	# queda livre de um lugar alto: vira ragdoll ainda no ar (antes caía duro e só amolecia no chão)
 	# com paraquedas e ainda alto: não vira ragdoll (dá tempo de abrir); sem abrir, a ~7 m vira
 	var chute_ok: bool = p.chute or (main.has_chute and p.velocity.y > -40.0 and main.height_above_ground() > 7.0)
-	if not p.is_on_floor() and not p.swimming and p.pk_t < 0.0 and p.velocity.y < -13.0 and not main.vehanim.busy() and not chute_ok:
+	# Lote 55: grito de queda do protagonista já no ar (antes só gritava se o ragdoll começasse
+	# com mais de 7 m livres embaixo: pulando de prédio o ragdoll só liga a -13 m/s, já perto do
+	# chão, e com paraquedas nem vira ragdoll) — uma vez por queda
+	if p.is_on_floor() or p.swimming:
+		_fall_yell = false
+	elif not _fall_yell and p.velocity.y < -9.0 and main.pvoice != null:
+		_fall_yell = true
+		if main.height_above_ground() > 7.0:
+			main.pvoice.say("fall")
+	# Lote 55: com o código Super pulo a queda não derruba nem machuca (senão o próprio pulo matava)
+	var sj: bool = main.cheats != null and main.cheats.is_on("jump")
+	if not p.is_on_floor() and not p.swimming and p.pk_t < 0.0 and p.velocity.y < -13.0 and not main.vehanim.busy() and not chute_ok and not sj:
 		knockdown(p.velocity, 3.2)
 		return
 	# queda: dano ao bater no chão rápido demais
 	if p.is_on_floor():
-		if _vy < -12.0 and not p.swimming:
+		if _vy < -12.0 and not p.swimming and not sj:
 			var impact := -_vy
 			main.hp -= (impact - 12.0) * 7.0
 			main.audio.play("hit", p.global_position, 2.0)
@@ -313,6 +381,9 @@ func shoot() -> void:
 	var fwd := Vector3(sin(main.cam_yaw + PI), 0, cos(main.cam_yaw + PI))
 	if weapon == "fist":
 		_punch(fwd)
+		return
+	if banana_on():
+		_banana_shot(p, fwd)
 		return
 	if ammo.get(weapon, 0) <= 0:
 		cycle()
@@ -379,6 +450,7 @@ func shoot() -> void:
 	else:
 		main.audio.play("shot_" + weapon if main.audio.sounds.has("shot_" + weapon) else "shot", muzzle, 2.0 if weapon in ["shotgun", "sniper"] else 0.0)
 	var pellets: int = d.get("pellets", 1)
+	_boom_pt = Vector3.INF
 	for k in pellets:
 		var sd: Vector3 = (dir + Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 0.5), rng.randf_range(-1, 1)) * d.spread).normalized()
 		var end: Vector3
@@ -390,27 +462,27 @@ func shoot() -> void:
 			if vis_aim or _los(muzzle, head_pt):
 				if rng.randf() < (0.97 if pellets == 1 else 0.7):
 					_damage(aim_who, d.dmg, sd, aim_zone if vis_aim else "head")
-					W.tracer(main, tip, aim_pt if vis_aim else head_pt)
+					_tr(tip, aim_pt if vis_aim else head_pt)
 					continue
 		if t != null and not aim:
 			if rng.randf() < (0.9 if pellets == 1 else 0.6):
 				end = t.global_position + Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.9, 1.5), rng.randf_range(-0.2, 0.2))
 				var rz := rng.randf()
 				_damage(t, d.dmg, sd, "torso" if rz < 0.55 else ("leg" if rz < 0.75 else ("arm" if rz < 0.9 else "head")))
-				W.tracer(main, tip, end)
+				_tr(tip, end)
 				continue
 		var h := _ray_hit(muzzle, sd, d.range)
-		var vh := _vehicle_parts(muzzle, sd, muzzle.distance_to(h.pos) + 0.3)
+		var vh := _vehicle_parts(muzzle, sd, muzzle.distance_to(h.pos) + 0.3, h.get("car"))
 		if not vh.is_empty():
 			end = vh.pos
 			_hit_vehicle_part(vh, d.dmg)
-			W.tracer(main, tip, end)
+			_tr(tip, end)
 			continue
 		end = h.pos
 		var wc: Vector3 = main.water_cross(muzzle, end)
 		if wc != Vector3.INF:
 			FX.splash(main, wc, 0.25)       # tiro na água: respingo
-			W.tracer(main, tip, wc)
+			_tr(tip, wc)
 			continue
 		if h.car != null and h.car.has_method("burst_tire"):
 			var lp: Vector3 = h.car.global_transform.affine_inverse() * end
@@ -427,7 +499,10 @@ func shoot() -> void:
 			if hc != null and hc is Node and hc.has_meta("pump") and main.places:
 				main.places.hit_pump(hc, d.dmg)       # bomba de gasolina
 			main.bullet_mark(end, h.get("normal", -sd), hc)
-		W.tracer(main, tip, end)
+		_tr(tip, end)
+	# Lote 55: código Tiros explosivos — o ponto onde o tiro parou explode (uma vez por disparo)
+	if _boom_pt != Vector3.INF and main.cheats != null and main.cheats.is_on("boom") and _boom_pt.distance_to(p.global_position) > 4.5:
+		main.explode_at(_boom_pt, 4.5, 110.0)
 	# tiros assustam quem está perto (com silenciador quase ninguém ouve: só quem está do lado)
 	var hear: float = 6.0 if silenced() else 28.0
 	if main.dogs:
@@ -489,7 +564,7 @@ func _los(a: Vector3, b: Vector3) -> bool:
 	return r.is_empty() or a.distance_to(r.position) > a.distance_to(b) - 0.35
 
 ## pneus e motoristas na linha do tiro (antes do primeiro obstáculo)
-func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float) -> Dictionary:
+func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float, hit_car = null) -> Dictionary:
 	var best := {}
 	var bt := maxd
 	for c in main.cars:
@@ -497,6 +572,9 @@ func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float) -> Dictionary:
 			continue
 		if c.global_position.distance_to(from) > maxd + 6.0:
 			continue
+		# Lote 46: o raio para na lataria (caixa de colisão do carro), mas quem está sentado lá
+		# dentro fica atrás dela: para o próprio carro atingido, olha até o outro lado da cabine
+		var lim: float = bt + (3.2 if c == hit_car else 0.0)
 		for w in c.wheels:
 			var cpos: Vector3 = w.global_position
 			var t := (cpos - from).dot(dir)
@@ -506,12 +584,23 @@ func _vehicle_parts(from: Vector3, dir: Vector3, maxd: float) -> Dictionary:
 				bt = t
 				best = {"kind": "wheel", "car": c, "w": w, "pos": from + dir * t}
 		var drv = main.traffic_sys.driver_of(c)
-		if drv and is_instance_valid(drv):
-			var dc: Vector3 = drv.global_transform * Vector3(0, 1.15, 0)
-			var t2 := (dc - from).dot(dir)
-			if t2 > 0.3 and t2 < bt and (from + dir * t2).distance_to(dc) < 0.38:
-				bt = t2
-				best = {"kind": "driver", "car": c, "pos": from + dir * t2}
+		if drv == null and c.has_meta("drv_node"):
+			drv = c.get_meta("drv_node")       # Lote 45: motorista/piloto da polícia também leva tiro
+		var occ: Array = []
+		if drv and is_instance_valid(drv) and drv is Node3D and not drv.slumped:
+			occ.append(["driver", drv])
+		var pas = c.get_meta("pas_node") if c.has_meta("pas_node") else null
+		if pas and is_instance_valid(pas) and not pas.slumped:
+			occ.append(["pas", pas])
+		for o in occ:
+			# cabeça e peito (sentado): antes só a cabeça, com raio pequeno
+			for hy in [[1.15, 0.36], [0.72, 0.42]]:
+				var dc: Vector3 = o[1].global_transform * Vector3(0, hy[0], 0)
+				var t2 := (dc - from).dot(dir)
+				if t2 > 0.3 and t2 < minf(lim, bt + (3.2 if c == hit_car else 0.0)) and (from + dir * t2).distance_to(dc) < hy[1]:
+					bt = t2
+					lim = bt
+					best = {"kind": o[0], "car": c, "pos": from + dir * t2}
 	return best
 
 func _hit_vehicle_part(vh: Dictionary, dmg: float) -> void:
@@ -519,9 +608,20 @@ func _hit_vehicle_part(vh: Dictionary, dmg: float) -> void:
 	if vh.kind == "wheel":
 		c.burst_tire(vh.w)
 		main.audio.play("hit", vh.pos, 2.0)
+	elif vh.kind == "pas":
+		FX.blood_burst(main, vh.pos, Vector3.UP, 14)
+		if c.has_method("break_glass"):
+			c.break_glass()
+		main.police.shoot_passenger(c, dmg)
+		main.audio.play("scream", vh.pos, -4.0)
 	else:
 		FX.blood_burst(main, vh.pos, Vector3.UP, 14)
+		if main.police.shoot_driver(c, dmg):
+			main.audio.play("scream", vh.pos, -4.0)
+			return
 		main.traffic_sys.kill_driver(c)
+		if c.has_meta("pas_node"):
+			main.get_tree().create_timer(2.2).timeout.connect(func(): main.police.partner_out(c))
 		if c.get("police") == true:
 			main.police.cop_attacked(c.global_position)      # atirou no policial: +2 estrelas na hora
 		else:
@@ -540,8 +640,21 @@ func _ray_hit(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	var who = null
 	var head := false
 	var zone := "torso"
+	var rag_part = null
 	for c in main.peds + cops + main.missions.hostiles() + (main.islets.alive_animals().filter(func(a): return not a.water) if main.islets else []):
 		if not is_instance_valid(c) or c.down:
+			continue
+		# Lote 54: caído (ragdoll, ainda vivo): o tiro acerta as peças do corpo deitado (antes testava
+		# o eixo em pé no lugar onde ele estava = a bala passava por dentro até ele levantar)
+		var cb = c.get("body")
+		if cb != null and is_instance_valid(cb) and cb.get("ragdolled") == true and cb.parts.size() > 0:
+			var hr: Array = _rag_ray(cb, from, dir, best_t)
+			if not hr.is_empty():
+				best_t = hr[0]
+				who = c
+				zone = hr[1]
+				head = zone == "head"
+				rag_part = hr[2]
 			continue
 		var base: Vector3 = c.global_position
 		# ponto do raio mais próximo do eixo vertical do corpo
@@ -591,7 +704,52 @@ func _ray_hit(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 		main.shootables.erase(shot_x)
 		shot_x.cb.call(dir)
 		return {"pos": from + dir * best_t, "who": null, "car": null, "hit": true, "head": false, "zone": "torso"}
+	if rag_part != null and who != null and is_instance_valid(rag_part):
+		rag_part.apply_impulse(dir * 9.0, (from + dir * best_t) - rag_part.global_position)
 	return {"pos": from + dir * best_t, "who": who, "car": null, "hit": who != null, "head": head, "zone": zone}
+
+## raio × peças do ragdoll (cápsulas): [distância, zona, peça] ou []
+func _rag_ray(cb, from: Vector3, dir: Vector3, max_t: float) -> Array:
+	var best: Array = []
+	var bt := max_t
+	var order: Array = cb.RAG_ORDER
+	for k in mini(order.size(), cb.parts.size()):
+		var rb = cb.parts[k]
+		if not is_instance_valid(rb) or rb.has_meta("torn"):
+			continue
+		var n: String = order[k]
+		var sp: Dictionary = cb.spec.get(n, {"len": 0.4, "rad": 0.1})
+		var down := 1.0 if n in ["chest", "head", "hips"] else -1.0
+		var a0: Vector3 = rb.global_position
+		var a1: Vector3 = a0 + rb.global_transform.basis.y.normalized() * (down * float(sp.len))
+		# menor distância entre o raio (from + dir·t) e o segmento a0..a1
+		var u := a1 - a0
+		var w0 := from - a0
+		var aa := dir.dot(dir)
+		var bb := dir.dot(u)
+		var cc := u.dot(u)
+		var dd := dir.dot(w0)
+		var ee := u.dot(w0)
+		var den := aa * cc - bb * bb
+		var tr := 0.0
+		var sr := 0.0
+		if den > 1e-6:
+			sr = clampf((aa * ee - bb * dd) / den, 0.0, 1.0)
+		tr = (bb * sr - dd) / aa
+		if tr < 0.3 or tr > bt:
+			continue
+		var dist := (from + dir * tr).distance_to(a0 + u * sr)
+		if dist < float(sp.rad) + 0.07:
+			bt = tr
+			var zn := "torso"
+			if n == "head":
+				zn = "head"
+			elif n.begins_with("thigh") or n.begins_with("shin"):
+				zn = "leg"
+			elif n.begins_with("upper") or n.begins_with("fore"):
+				zn = "arm"
+			best = [tr, zn, rb]
+	return best
 
 # ---------------------------------------------------------------- soco em combo
 func _punch(fwd: Vector3) -> void:
@@ -638,8 +796,23 @@ func _punch(fwd: Vector3) -> void:
 				main.audio.play("swoosh", t.global_position, -4.0)
 				return
 			var dmg: float = {0: 12.0, 1: 14.0, 4: 18.0, 3: 26.0, 2: 30.0}[kind]
+			_melee_witness(t)
 			if main.places:
 				dmg *= main.places.punch_mult()        # academia: força
+			# Lote 55: código Super soco — o alvo sai voando
+			if main.cheats != null and main.cheats.is_on("punch"):
+				_melee_witness(t)
+				main.audio.play("explosion" if kind >= 2 else "kick", t.global_position, 2.0)
+				var fly: Vector3 = to.normalized() * 26.0 + Vector3(0, 11.0, 0)
+				if t in cops:
+					cop_crime(t, 2, true)
+				elif main.wanted == 0 and not (t in main.missions.hostiles()):
+					main._add_wanted(1)
+				if t.has_method("hit"):
+					t.hit(p, fly, false)
+				else:
+					_damage(t, 9999.0, to.normalized())
+				return
 			if t.get("mode") == "brawl" and t.get("blocking"):
 				dmg *= 0.35
 			main.audio.play("kick" if kind == 2 else "punch", t.global_position, 2.0 if kind >= 2 else 0.0)
@@ -676,6 +849,23 @@ func _punch(fwd: Vector3) -> void:
 				cop_crime(t, 1, false)
 			return
 	main.audio.play("swoosh", p.global_position, -6.0)
+
+## Lote 47: quem vê o jogador bater em alguém reage (antes só tiro/morte assustava; os clientes do
+## shopping e os atendentes ficavam parados olhando). 1 vez a cada 1,5 s.
+var _mw_t := 0
+func _melee_witness(t) -> void:
+	var now := Time.get_ticks_msec()
+	if now - _mw_t < 1500:
+		return
+	_mw_t = now
+	var tp: Vector3 = _tpos(t)
+	for q in main.peds:
+		if is_instance_valid(q) and q != t and not q.down and absf(q.global_position.y - tp.y) < 3.0 and q.global_position.distance_to(tp) < 14.0:
+			if q.mode in ["brawl", "hostage", "handsup", "escort"]:
+				continue
+			if q.mode == "clerk" and not q.has_meta("shopper"):
+				continue
+			q.scare()
 
 ## posição real do alvo (no chão o corpo é o ragdoll, não o nó)
 func _tpos(t) -> Vector3:
@@ -760,7 +950,7 @@ func dodge() -> void:
 
 ## NPC brigando acerta o jogador
 func melee_hit_player(dmg: float, from: Vector3) -> void:
-	if dead or down_t > 0.0 or main.player.vehicle != null:
+	if dead or down_t > 0.0 or main.player.vehicle != null or main.ai_ignore:
 		return
 	if dodge_t > 0.0:
 		main.audio.play("swoosh", main.player.global_position, -4.0)
@@ -778,6 +968,52 @@ func melee_hit_player(dmg: float, from: Vector3) -> void:
 		p.body.hurt_side = 1.0 if rng.randf() < 0.5 else -1.0
 	if dmg > 15.0 and rng.randf() < 0.35 and main.hp > 0.0:
 		knockdown(dir * 3.0 + Vector3(0, 1.0, 0), 1.8)
+
+# ---------------------------------------------------------------- banana explosiva (Lote 47)
+func _banana_shot(p, fwd: Vector3) -> void:
+	if p.vehicle != null:
+		return
+	banana -= 1
+	aim_t = 1.6
+	main.police.armed_t = 5.0
+	var muzzle: Vector3 = p.global_position + Vector3(0, 1.38, 0)
+	var dir := fwd
+	if aim:
+		var ray := _aim_ray()
+		var hit := _ray_hit(ray[0], ray[1], 120.0)
+		dir = (hit.pos - muzzle).normalized()
+		_face(hit.pos)
+	else:
+		var t = _target(fwd, 60.0, 0.55)
+		if t:
+			dir = (t.global_position + Vector3(0, 1.0, 0) - muzzle).normalized()
+			_face(t.global_position)
+	if aim:
+		main.cam_pitch = minf(main.cam_pitch + 0.05, 1.0)
+	muzzle += Vector3(dir.x, 0, dir.z).normalized() * 0.65
+	main.audio.play("swoosh" if main.audio.sounds.has("swoosh") else "shot", muzzle, 2.0)
+	var n := Node3D.new()
+	var yel := M.plain(Color(0.97, 0.83, 0.16), 0.55)
+	for k in 3:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.09, 0.09, 0.16)
+		mi.mesh = bm
+		mi.material_override = yel if k < 2 else M.plain(Color(0.3, 0.2, 0.08), 0.8)
+		mi.position = Vector3(0, -absf(k - 1.0) * 0.05 + 0.05, (k - 1.0) * 0.14)
+		mi.rotation.x = (k - 1.0) * 0.45
+		n.add_child(mi)
+	main.add_child(n)
+	n.add_to_group("tmp")
+	n.global_position = muzzle
+	n.look_at(muzzle + dir, Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT)
+	rockets.append({"n": n, "dir": dir, "t": 0.0, "spd": 34.0, "spin": true})
+	if banana <= 0:
+		vsel["pistol"] = W.variants("pistol")[0].id
+		if ammo.get("pistol", 0) <= 0:
+			cycle()
+		else:
+			_equip()
 
 # ---------------------------------------------------------------- foguete e granada
 func _fire_rocket(from: Vector3, dir: Vector3) -> void:
@@ -811,6 +1047,19 @@ func _vehicle_weapons(dt: float) -> void:
 	var dir: Vector3 = -main.cam.global_transform.basis.z
 	if c.kind == "plane":
 		dir = (b.z * 0.75 + dir * 0.25).normalized()
+	# Lote 55: tanque — canhão pela ponta do cano (para onde a torre aponta), metralhadora de cima
+	if c.kind == "tank":
+		nose = c.global_position + Vector3(0, 3.2, 0) + dir * 1.5
+		if missile_held and _vm_cool <= 0.0:
+			_vm_cool = 1.8
+			var tip: Vector3 = c.barrel_tip()
+			var bd: Vector3 = (tip - (c.barrel.global_position)).normalized()
+			_fire_rocket(tip, bd)
+			rockets[-1]["spd"] = 85.0
+			rockets[-1]["ex"] = [c.get_rid()]
+			main.audio.play("tank" if main.audio.sounds.has("tank") else "explosion", tip, 6.0)
+			main.police.armed_t = 5.0
+			return
 	if fire_held and _vg_cool <= 0.0:
 		_vg_cool = 0.075
 		main.audio.play("shot_smg" if main.audio.sounds.has("shot_smg") else "shot", nose, 3.0)
@@ -917,6 +1166,8 @@ func _projectiles(dt: float) -> void:
 			if is_instance_valid(c) and not c.down and c.global_position.distance_to(to - Vector3(0, 1.0, 0)) < 1.0:
 				boom = true
 		n.global_position = to
+		if r.get("spin", false):
+			n.rotate_object_local(Vector3.RIGHT, dt * 14.0)     # banana girando no ar
 		if boom:
 			main.explode_at(to, 7.0, 220.0)
 			n.queue_free()
@@ -965,6 +1216,30 @@ func _target(fwd: Vector3, rng_max: float, cone: float):
 			best = c
 	return best
 
+## Lote 45: tiro de perto com arma pesada arranca a parte atingida (espingarda até 6 m; fuzil,
+## sniper e Barrett até 4 m; cabeça só com espingarda/sniper)
+func _shot_gore(t, zone: String) -> void:
+	if not main.gore or t.get("body") == null or not is_instance_valid(t.body) or not t.body.ragdolled:
+		return
+	var w: String = weapon
+	var d: float = t.global_position.distance_to(main.player.global_position)
+	var reach: float = {"shotgun": 6.5, "sniper": 4.5, "rifle": 3.5}.get(w, 0.0)
+	if d > reach:
+		return
+	var bone := ""
+	var sd := "L" if randf() < 0.5 else "R"
+	match zone:
+		"head":
+			bone = "head" if w in ["shotgun", "sniper"] else ""
+		"arm":
+			bone = ("upper" if randf() < 0.6 else "fore") + sd
+		"leg":
+			bone = ("thigh" if randf() < 0.6 else "shin") + sd
+	if bone == "" and w == "shotgun" and d < 3.0:
+		bone = ["upperL", "upperR", "thighL", "thighR"][randi() % 4]
+	if bone != "":
+		t.body.gore_tear(1 + (1 if w == "shotgun" and d < 2.2 else 0), bone)
+
 func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
 	if t.get("is_animal") == true:
 		t.damage(dmg, dir, main.gore)       # animal: sem estrela
@@ -988,6 +1263,7 @@ func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
 			main.missions.on_kill(t)
 		return
 	if t.damage(dmg, dir, main.gore, null, zone):
+		_shot_gore(t, zone)
 		if not hostile:
 			main._add_wanted(2 if was_cop else 1)
 		main.audio.play("scream", t.global_position, -4.0)
@@ -996,6 +1272,12 @@ func _damage(t, dmg: float, dir: Vector3, zone := "torso") -> void:
 		main._add_wanted(1)
 	elif not was_cop and not hostile and main.wanted == 0:
 		main._add_wanted(1)
+
+var _fall_yell := false
+var _boom_pt := Vector3.INF
+func _tr(tip: Vector3, pt: Vector3) -> void:
+	_boom_pt = pt
+	W.tracer(main, tip, pt)
 
 ## dinheiro: nota no chão quando um pedestre morre
 func drop_cash(pos: Vector3) -> void:
@@ -1051,8 +1333,10 @@ func _cash_tick() -> void:
 			cash.erase(c)
 
 func _on_cop_shot(dmg: float, _from: Vector3) -> void:
+	if main.ai_ignore:
+		return
 	main.audio.play("shot_rifle" if main.wanted >= 3 else "shot_pistol", _from, -3.0)
-	if dead or dmg <= 0.0:
+	if dead or dmg <= 0.0 or (main.director and main.director.active):
 		return
 	var d: float = dmg * (0.4 if main.player.vehicle != null else 1.0)
 	if main.player.vehicle != null and main.player.vehicle.has_method("take_damage"):
@@ -1075,6 +1359,8 @@ func clear_police() -> void:
 # ---------------------------------------------------------------- derrubada, morte, prisão
 ## joga o jogador no chão (ragdoll) e ele levanta depois de 'dur' segundos
 var fall_peak := 0.0
+var _rag_prev: Array = []      # velocidade anterior do quadril/tronco do jogador em ragdoll (batidas)
+var _rag_imp_cd := 0.0
 var _down_total := 0.0
 var force_dead := false
 var carrying: Node3D = null     # corpo no ombro
@@ -1087,6 +1373,8 @@ func knockdown(impulse: Vector3, dur := 2.4) -> void:
 	if dead or down_t > 0.0 or p.body.ragdolled:
 		return
 	fall_peak = minf(0.0, impulse.y)
+	_rag_prev = []
+	_rag_imp_cd = 0.15
 	p.ride = null
 	drop_body()
 	# entrando/saindo de um veículo: a explosão interrompe a animação (antes o jogador voava e depois
@@ -1156,10 +1444,9 @@ func request_respawn() -> void:
 	await main.get_tree().process_frame
 	var vl = main.city.village
 	if vl.has("clinic") and preload("res://scripts/village.gd").in_village(main.player.global_position):
-		_respawn(vl.clinic.pos, "Você acordou no Posto de Saúde da Vila (-$100)")
+		await _respawn(vl.clinic.pos, "Você acordou no Posto de Saúde da Vila (-$100)")
 	else:
-		_respawn(main.city.hospital_pos, "Você acordou no hospital (-$100)")
-	await main.get_tree().process_frame
+		await _respawn(main.city.hospital_pos, "Você acordou no hospital (-$100)")
 	main.ui.loading(false)
 	_respawning = false
 
@@ -1170,15 +1457,24 @@ func _die() -> void:
 	dead_t = 0.0
 	down_t = 0.0
 	var p = main.player
-	if p.vehicle != null:
+	# Lote 45: morreu dentro do veículo = o corpo fica lá dentro (caído no banco). Moto/bicicleta/jet ski
+	# não têm onde ficar: o corpo cai.
+	var inside: bool = p.vehicle != null and str(p.vehicle.get("kind")) not in ["moto"] and p.vehicle.get("subkind") != "jetski" and main.seated != null and is_instance_valid(main.seated)
+	if p.vehicle != null and not inside:
 		main.eject_player(Vector3.UP * 3.0)
 	p.collision_layer = 0
 	p.collision_mask = 0
-	if not p.body.ragdolled:
+	if inside:
+		if main.vehanim.busy():
+			main.vehanim.cancel()
+		main.seated.slumped = true
+		main.seated.animate(0, 0)
+		FX.blood_burst(main, main.seated.global_position + Vector3(0, 1.0, 0), Vector3.UP, 12)
+	elif not p.body.ragdolled:
 		p.body.ragdoll(Vector3(rng.randf_range(-2, 2), 2.0, rng.randf_range(-2, 2)), null, false)
-	FX.blood_burst(main, p.global_position + Vector3(0, 1.2, 0), Vector3.UP, 20)
+	if not inside:
+		FX.blood_burst(main, p.global_position + Vector3(0, 1.2, 0), Vector3.UP, 20)
 	main.hud.wasted = "CPF CANCELADO"
-	main.audio.play("scream", p.global_position)
 	main.missions.fail("Você morreu")
 	_dead_ms = Time.get_ticks_msec()
 	_respawn_btn = false
@@ -1201,8 +1497,7 @@ func busted() -> void:
 		main.ui.loading(true, "Levando para a delegacia...")
 		await main.get_tree().process_frame
 		await main.get_tree().process_frame
-		_busted_end()
-		await main.get_tree().process_frame
+		await _busted_end()
 		main.ui.loading(false))
 
 func _busted_end() -> void:
@@ -1212,7 +1507,7 @@ func _busted_end() -> void:
 	ammo = {}
 	weapon = "fist"
 	main.money += 100 - lost      # _respawn tira mais 100
-	_respawn(main.city.station.cell, "PRESO! Você está na cela da delegacia (perdeu as armas e $%d). Saia pela porta da frente." % lost)
+	await _respawn(main.city.station.cell, "PRESO! Você está na cela da delegacia (perdeu as armas e $%d). Saia pela porta da frente." % lost)
 	main.hud.wasted = ""
 
 ## mordida do tubarão etc.: morre mesmo com vida infinita
@@ -1227,6 +1522,8 @@ func pick_body(ped) -> void:
 	carry_cols = ped._cols.duplicate()
 	# mesmo corpo de antes: roupa de praia e ferimentos (antes virava "outra pessoa" ao pegar/soltar)
 	carry_ex = {"beach": ped.beach}
+	if ped.has_meta("charred"):
+		carry_ex["charred"] = true
 	carry_wounds = ped.body.wound_data.duplicate() if ped.body else []
 	for part in ped.body.parts:
 		if is_instance_valid(part):
@@ -1241,6 +1538,8 @@ func _make_carried() -> void:
 	h.build(carry_cols[0], carry_cols[1], carry_cols[2], carry_cols[3], carry_ex)
 	h.pose = "carried"
 	p.body.bones.chest.add_child(h)
+	if carry_ex.get("charred", false):
+		_burnt(h)
 	h.scale = Vector3.ONE * 0.95
 	h.position = Vector3(0.05, 0.45, -0.1)
 	h.rotation = Vector3(0, PI * 0.5, PI * 0.5)
@@ -1280,6 +1579,20 @@ func drop_body(throw := false) -> void:
 		main.audio.play("hit", pos, -4.0)
 	d.body.ragdoll(fwd * 7.5 + Vector3(0, 3.2, 0) if throw else Vector3(0, -1, 0), main.player, false)
 	d._rag = d.body.parts
+	if carry_ex.get("charred", false):
+		d.set_meta("charred", true)
+		_burnt(d.body)
+		for part in d.body.parts:
+			if is_instance_valid(part):
+				_burnt(part)
+
+## Lote 54: corpo carbonizado (todo preto) — o mesmo visual do fogo, também no corpo carregado
+static var _burnt_mat: Material
+func _burnt(root: Node) -> void:
+	if _burnt_mat == null:
+		_burnt_mat = preload("res://scripts/mats.gd").plain(Color(0.07, 0.06, 0.055), 0.95)
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		mi.material_override = _burnt_mat
 
 ## põe o corpo carregado no porta-malas (ou tira de lá)
 func trunk_action(car) -> void:
@@ -1334,6 +1647,15 @@ func reset_player_state(pos: Vector3) -> void:
 			if is_instance_valid(part):
 				part.queue_free()
 	p.rebuild_body(false)      # acorda curado: sem ferimentos
+	# Lote 54: renasce SEMPRE de mãos vazias e sem tiro "preso" (o dedo no ATIRAR na hora da morte
+	# deixava o botão apertado e ele atirava sozinho ao voltar)
+	weapon = "fist"
+	fire_held = false
+	pending_shot = 0.0
+	if main.hud:
+		main.hud._release_all()
+		main.hud.fire = false
+		main.hud.fire_tap = false
 	_equip()
 	main.leave_interior()
 	p.swimming = false
@@ -1343,9 +1665,11 @@ func reset_player_state(pos: Vector3) -> void:
 	p.collision_mask = 1
 
 func _respawn(pos: Vector3, text: String) -> void:
+	main._lt = Time.get_ticks_msec()
 	main.end_tuning()
 	var p = main.player
 	reset_player_state(pos)
+	main._lprof("renascer: jogador")
 	main.hp = 100.0
 	main.cam_yaw = 0.0
 	main.money = maxi(0, main.money - 100)
@@ -1355,7 +1679,8 @@ func _respawn(pos: Vector3, text: String) -> void:
 	main.tod = rng.randf_range(0.0, 24.0)
 	if main.estate:
 		main.estate.sync_time()
-	main.reset_world()
+	main._lprof("renascer: hora/policia")
+	await main.reset_world_staged()
 	main._msg(text)
 
 # ---------------------------------------------------------------- arma apontada: reações, assalto e refém
@@ -1447,6 +1772,7 @@ func rob_target() -> void:
 	var q = _nearest_handsup()
 	if q == null:
 		return
+	main.pvoice.say("rob_npc")
 	var v := rng.randi_range(15, 380)
 	main.money += v
 	main._msg("Assalto: +$%d" % v)
@@ -1488,9 +1814,11 @@ func npc_out(car, how: String) -> void:
 		var info: Dictionary = main.traffic_sys.release(car)
 		if info.is_empty() or not is_instance_valid(info.get("drv")):
 			return
+		var lk: Array = info.drv.get("build_args") if info.drv.get("build_args") != null else []
 		info.drv.queue_free()
 		var Cop := preload("res://scripts/cop.gd")
 		var t = Cop.new()
+		t.look = lk.duplicate()          # Lote 47: o motorista sai com a mesma roupa
 		main.add_child(t)
 		t.setup(rng.randi(), "thug")
 		var tp: Vector3 = car.door_world() + car.global_transform.basis.x * 0.8

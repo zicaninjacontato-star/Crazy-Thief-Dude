@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 ## Vida no mar:
 ## - peixes pequenos (cardumes) perto da costa: não atacam, fogem quando você chega perto;
 ## - baleia em mar aberto (>320 m da ilha): bate no barco e afunda;
@@ -43,7 +45,16 @@ func setup(m: Node3D) -> void:
 		fish.append({"p": Vector3(0, -100, 0), "v": Vector3.ZERO, "t": 0.0, "c": Color.from_hsv(_rng.randf_range(0.05, 0.6), 0.6, 0.9)})
 		mm.set_instance_color(i, fish[i].c)
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	if main == null or main.player == null:
 		return
 	var pp: Vector3 = main.player.global_position

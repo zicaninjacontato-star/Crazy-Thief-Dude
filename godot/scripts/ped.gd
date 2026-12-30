@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 const M := preload("res://scripts/mats.gd")
 ## Pedestre: caminha pela calçada em volta da quadra e às vezes atravessa na faixa (só quando o
 ## semáforo fecha para os carros daquela rua). Colisão estilo "Euphoria": encostar andando empurra
@@ -365,6 +367,12 @@ func scare() -> void:
 		return
 	if mode in ["cower", "leap", "crawl"]:
 		return
+	if mode == "clerk" and has_meta("shopper") and not down:
+		_shopper_react()
+		return
+	if mode == "clerk" and not down and not has_meta("gang_giver"):
+		_staff_react()
+		return
 	if not down and mode != "hostage" and mode != "handsup" and mode != "clerk" and mode != "call":
 		_end_mode()
 		if flee <= 0.0:
@@ -485,6 +493,59 @@ func _party_tick(dt: float) -> void:
 	body.animate(0.0, dt)
 
 ## crime perto: corre pelo terraço, parte para cima, se abaixa com medo ou (raro) pula lá de cima
+## Lote 47: cliente do shopping (parado olhando vitrine/comendo) reage a briga/tiro: corre pelo
+## hall, se encolhe com medo ou, raramente, parte para cima
+func _shopper_react() -> void:
+	var main := get_tree().current_scene
+	var pl = main.player
+	var near_pl: bool = pl.global_position.distance_to(global_position) < 6.0
+	var r := _rng.randf()
+	body.arm_pose = ""
+	if r < 0.5:
+		mode = ""
+		var y := global_position.y
+		var rr: Rect2 = get_meta("shopper")
+		loop = [Vector3(rr.position.x, y, rr.position.y), Vector3(rr.end.x, y, rr.position.y), Vector3(rr.end.x, y, rr.end.y), Vector3(rr.position.x, y, rr.end.y)]
+		idx = _rng.randi() % 4
+		speed = 1.2
+		flee = 12.0
+		cross_to = Vector3.INF
+		main.audio.play("scream", global_position, -6.0)
+	elif r < 0.62 and near_pl:
+		mode = ""
+		start_brawl()
+	else:
+		mode = "cower"
+		mode_t = _rng.randf_range(10.0, 16.0)
+		body.arm_pose = "cower"
+		main.audio.play("scream", global_position, -8.0)
+
+## (Lote 60) atendentes, equipe do hospital, recepcionistas e quem fica parado dentro dos lugares:
+## tiro/explosão perto = se abaixa atrás do balcão com as mãos na cabeça, ou levanta as mãos se você
+## está armado e perto; grita às vezes; passado o susto volta ao posto (não sai andando pelas paredes)
+func _staff_react() -> void:
+	var main := get_tree().current_scene
+	var pl = main.player
+	var d: float = pl.global_position.distance_to(global_position)
+	var armed: bool = main.combat.weapon not in ["fist", ""]
+	set_meta("staff_ret", true)
+	if mode == "clerk":
+		set_meta("staff_yaw", body.rotation.y)
+	mode = "cower"
+	mode_t = _rng.randf_range(9.0, 15.0)
+	if armed and d < 7.0 and _rng.randf() < 0.55:
+		set_meta("cpose", "handsup")
+		var to: Vector3 = pl.global_position - global_position
+		body.rotation.y = atan2(to.x, to.z)
+	else:
+		set_meta("cpose", "cower")
+	body.arm_pose = get_meta("cpose")
+	if _rng.randf() < 0.6:
+		main.audio.play("scream", global_position, -8.0)
+	var _vo = main.get("voices")
+	if _vo:
+		_vo.say(self, "handsup" if get_meta("cpose") == "handsup" else "scared", 0.5)
+
 func _party_react() -> void:
 	_set_prop("")
 	body.arm_pose = ""
@@ -623,11 +684,18 @@ func _mode_tick(dt: float) -> void:
 		_party_tick(dt)
 		return
 	if mode == "cower":
-		body.arm_pose = "cower"
+		body.arm_pose = get_meta("cpose", "cower")
 		body.animate(0.0, dt)
 		mode_t -= dt
 		if mode_t <= 0.0:
-			mode = "party"
+			if has_meta("staff_ret"):
+				# passou o susto: volta ao posto (olhando para onde olhava)
+				mode = "clerk"
+				body.rotation.y = get_meta("staff_yaw", body.rotation.y)
+				remove_meta("staff_ret")
+				remove_meta("cpose")
+			else:
+				mode = "clerk" if has_meta("shopper") else "party"
 			body.arm_pose = ""
 		return
 	if mode == "leap":
@@ -712,7 +780,16 @@ func _mode_tick(dt: float) -> void:
 var _acc := 0.0
 var _far_t := 0.0
 var _is_far := false
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	_far_t -= dt
 	if _far_t <= 0.0:
 		_far_t = 0.4 + _rng.randf() * 0.2

@@ -1,4 +1,6 @@
 extends Node
+static var prof_on := false
+static var prof_us := 0
 ## Sons sintetizados no próprio jogo (sem arquivos de áudio): motor contínuo, sirene da polícia,
 ## batida, impacto em pedestre, grito, passos e buzina.
 
@@ -91,7 +93,13 @@ func _ready() -> void:
 	_pending.append(["tank", _tank_shot])
 	_pending.append(["jet", _jet])
 	_pending.append(["jet_loop", _jet_loop])
+	_pending.append(["rotor_loop", _rotor_loop])
 	_pending.append(["horror", _horror])
+	_pending.append(["train_loop", _train_loop])
+	_pending.append(["horn_loop", _horn_loop])
+	sounds["drill"] = []
+	for k in 2:
+		_pending.append(["drill", _drill.bind(k)])
 	sounds["bark"] = []
 	for k in 3:
 		_pending.append(["bark", _bark.bind(k)])
@@ -121,9 +129,21 @@ func set_engine(on: bool, rpm: float, throttle: float) -> void:
 	eng_target_vol = (0.16 + throttle * 0.22) if on else 0.0
 
 func set_siren(on: bool, dist: float) -> void:
-	sir_target = clampf(1.0 - dist / 120.0, 0.0, 1.0) * 0.35 if on else 0.0
+	# Lote 47: ouve de longe, mas baixinho, e cresce chegando perto (antes caía em linha reta:
+	# a 60 m ainda estava pela metade do volume)
+	var k := 1.0 / (1.0 + pow(maxf(0.0, dist) / 14.0, 1.5))
+	sir_target = (k * 0.35 if dist < 280.0 else 0.0) if on else 0.0
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(_dt: float) -> void:
+	if not prof_on:
+		_process_body(_dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(_dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(_dt: float) -> void:
 	_fill_engine()
 	_fill_siren()
 	# sons pesados (vozes, baleia, turbina...) são gerados numa thread de fundo, um de cada vez:
@@ -293,6 +313,42 @@ func _bones() -> AudioStreamWAV:
 		out[i] += y * 3.0 * exp(-i / (0.07 * RATE))
 	return _wav(out)
 
+## Lote 46: parafusadeira/furadeira da oficina: motor que acelera (dente de serra + harmônicos),
+## chiado das engrenagens no ritmo do motor e o "tac-tac" do parafuso; 2 apertos seguidos
+func _drill(v: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7100 + v
+	var bursts: Array = [[0.0, 0.55 + 0.15 * v], [0.75 + 0.1 * v, 1.25 + 0.2 * v]]
+	var dur: float = bursts[1][1] + 0.25
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var ph := 0.0
+	var y := 0.0
+	var f_top: float = 360.0 + 60.0 * v
+	for b in bursts:
+		var t0: float = b[0]
+		var t1: float = b[1]
+		for i in range(int(t0 * RATE), mini(n, int((t1 + 0.22) * RATE))):
+			var t: float = i / RATE - t0
+			var on: bool = t < t1 - t0
+			# acelera em 0,12 s; ao soltar o gatilho desacelera em 0,2 s
+			var f: float = f_top * (minf(1.0, 0.25 + t / 0.12) if on else maxf(0.0, 1.0 - (t - (t1 - t0)) / 0.2))
+			f *= 1.0 + 0.02 * sin(TAU * 7.0 * t)
+			ph = fmod(ph + f / RATE, 1.0)
+			var saw: float = ph * 2.0 - 1.0
+			var mot: float = saw * 0.35 + sin(TAU * ph * 2.0) * 0.2 + sin(TAU * ph * 3.0) * 0.1
+			y += 0.35 * ((rng.randf() * 2.0 - 1.0) - y)
+			var grit: float = y * (0.5 + 0.5 * sin(TAU * ph * 4.0)) * 0.5
+			# carga: o parafuso aperta no fim de cada burst (motor "segura" e engasga)
+			var load: float = clampf((t - (t1 - t0) * 0.6) / ((t1 - t0) * 0.4), 0.0, 1.0) if on else 0.0
+			var tac: float = 0.0
+			if load > 0.0 and fmod(t, 0.05) < 0.006:
+				tac = (rng.randf() * 2.0 - 1.0) * 0.6
+			var env: float = minf(1.0, t / 0.01) * (1.0 if on else maxf(0.0, 1.0 - (t - (t1 - t0)) / 0.2))
+			out[i] += tanh((mot * (1.0 - 0.3 * load) + grit + tac) * 1.6) * env * 0.55
+	return _wav(out)
+
 func _noise_burst(dur: float, attack: float, lp_hz: float, gain: float) -> AudioStreamWAV:
 	var n := int(dur * RATE)
 	var out := PackedFloat32Array()
@@ -320,6 +376,24 @@ func _horn() -> AudioStreamWAV:
 		s = tanh(s * 0.9) * 0.6
 		out[i] = s * minf(1.0, t / 0.015) * minf(1.0, (dur - t) / 0.05) * 0.5
 	return _wav(out)
+
+## Lote 55: buzina contínua (motorista morto caído em cima): mesmo timbre da buzina, 1 s em laço
+## (415 e 520 Hz fecham ciclos inteiros em 1 s: o laço não estala)
+func _horn_loop() -> AudioStreamWAV:
+	var n := int(RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		var t := i / RATE
+		var s := 0.0
+		for f in [415.0, 520.0]:
+			s += sin(TAU * f * t) + 0.45 * sin(TAU * f * 2.0 * t) + 0.2 * sin(TAU * f * 3.0 * t)
+		out[i] = tanh(s * 0.9) * 0.3
+	var wv := _wav(out)
+	wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wv.loop_begin = 0
+	wv.loop_end = n
+	return wv
 
 ## latido: 1–2 "au" (pulso glotal grave com formantes de cachorro e ruído áspero); seed 9 = ganido
 func _bark(seed: int) -> AudioStreamWAV:
@@ -721,6 +795,31 @@ func _jet_loop() -> AudioStreamWAV:
 	w.loop_end = n
 	return w
 
+## Lote 45: helicóptero passando ao longe — batida das pás (~11 Hz) sobre ronco grave, em laço
+func _rotor_loop() -> AudioStreamWAV:
+	var dur := 2.0
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var y := 0.0
+	var y2 := 0.0
+	for i in n:
+		var t := i / RATE
+		var w := randf() * 2.0 - 1.0
+		y += 0.12 * (w - y)
+		y2 += 0.02 * (w - y2)
+		var slap := pow(maxf(0.0, sin(TAU * 11.0 * t)), 6.0)
+		out[i] = y * (0.25 + slap * 1.6) + y2 * 2.4 + sin(TAU * 55.0 * t) * 0.08 * (0.5 + slap)
+	var fade := int(0.1 * RATE)
+	for i in fade:
+		var k := float(i) / fade
+		out[n - fade + i] = out[n - fade + i] * (1.0 - k) + out[i] * k
+	var wv := _wav(out)
+	wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wv.loop_begin = fade
+	wv.loop_end = n
+	return wv
+
 ## pneu cantando (freada/derrapagem): chiado agudo com tom que oscila, em laço sem emenda
 func _skid_loop() -> AudioStreamWAV:
 	# Lote 40: o tom senoidal com vibrato parecia "gato gemendo". Agora é RUÍDO filtrado (como pneu
@@ -762,6 +861,45 @@ func _skid_loop() -> AudioStreamWAV:
 			grit = rs.randf_range(0.7, 1.0)
 		out[i] = (o * 1.9 + hp * 0.12) * grit
 	var fade := int(0.1 * RATE)
+	for i in fade:
+		var k := float(i) / fade
+		out[n - fade + i] = out[n - fade + i] * (1.0 - k) + out[i] * k
+	var wv := _wav(out)
+	wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wv.loop_begin = fade
+	wv.loop_end = n
+	return wv
+
+## Lote 54: trem andando (laço de 2 s): ronco grave de motor elétrico + chiado de trilho e o
+## "tá-tum tá-tum" das rodas passando nas emendas (2 batidas por segundo)
+func _train_loop() -> AudioStreamWAV:
+	var dur := 2.0
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rs := RandomNumberGenerator.new()
+	rs.seed = 9191
+	var lp := 0.0
+	var lp2 := 0.0
+	var hp := 0.0
+	var px := 0.0
+	var clacks := [0.0, 0.16, 1.0, 1.16]
+	for i in n:
+		var t := i / RATE
+		var x := rs.randf() * 2.0 - 1.0
+		lp += (x - lp) * 0.02          # ronco grave
+		lp2 += (lp - lp2) * 0.05
+		hp = 0.85 * (hp + x - px)
+		px = x
+		var hum := sin(TAU * 62.0 * t) * 0.10 + sin(TAU * 124.0 * t) * 0.05 + sin(TAU * 310.0 * t) * 0.02
+		var o := lp2 * 2.6 + hum + hp * 0.025
+		for ct in clacks:
+			var dt: float = t - float(ct)
+			if dt >= 0.0 and dt < 0.09:
+				var e := exp(-dt * 55.0)
+				o += (sin(TAU * 95.0 * dt) * 0.55 + (rs.randf() - 0.5) * 0.5) * e
+		out[i] = o * 0.75
+	var fade := int(0.08 * RATE)
 	for i in fade:
 		var k := float(i) / fade
 		out[n - fade + i] = out[n - fade + i] * (1.0 - k) + out[i] * k

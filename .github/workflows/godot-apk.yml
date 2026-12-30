@@ -44,12 +44,17 @@ jobs:
           GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/debug.keystore
           GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+          # Lote 50: APK de release (o modelo de debug deixa o GDScript e o motor bem mais lentos no celular);
+          # assina com a mesma chave gerada nesta execução
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
         run: |
           cd godot
           echo "${GITHUB_SHA::7}" > build.txt
           ../godot-bin --headless --editor --quit --path . || true
           mkdir -p build
-          ../godot-bin --headless --path . --export-debug "Android" build/CrazyThiefDudeNext.apk
+          ../godot-bin --headless --path . --export-release "Android" build/CrazyThiefDudeNext.apk
           ls -la build
           test -s build/CrazyThiefDudeNext.apk
       - uses: actions/upload-artifact@v4

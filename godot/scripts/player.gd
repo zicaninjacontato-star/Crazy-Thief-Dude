@@ -1,4 +1,6 @@
 extends CharacterBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Jogador a pé: movimento relativo à câmera com aceleração progressiva, pulo e gravidade.
 
 const Humanoid := preload("res://scripts/humanoid.gd")
@@ -37,6 +39,7 @@ func _ready() -> void:
 	add_child(cs)
 	rebuild_body()
 	floor_snap_length = 0.3
+	floor_max_angle = deg_to_rad(52.0)   # encostas dos morros
 	collision_layer = 2
 	collision_mask = 1
 
@@ -69,6 +72,13 @@ func make_body():
 		"work": {"cop": "police", "medic": "doctor"}.get(st, "")})
 	return h
 
+## Lote 55: códigos (super pulo / super velocidade)
+func _cheat(fn: String) -> float:
+	var mn = get_tree().current_scene
+	if mn and mn.get("cheats") != null:
+		return mn.cheats.call(fn)
+	return 1.0
+
 func jump() -> void:
 	if crouch:
 		crouch = false               # agachado: PULAR só levanta
@@ -83,13 +93,35 @@ func jump() -> void:
 			return
 	if is_on_floor() and not swimming:
 		# de frente para um muro/obstáculo (até 3,1 m): pula por cima ou escala; senão pulo normal
+		# Lote 54: direção = para onde o analógico manda (encostado no muro, a velocidade "escorrega"
+		# ao longo da parede e o raio nunca batia no muro: só funcionava parado). Tenta o analógico,
+		# depois a frente do corpo e por último a velocidade.
+		var dirs: Array = []
+		if move_input.length() > 0.2:
+			var f := Vector3(sin(cam_yaw), 0, cos(cam_yaw))
+			var r := Vector3(-f.z, 0, f.x)
+			var want := (f * move_input.y + r * move_input.x)
+			if want.length() > 0.05:
+				dirs.append(want.normalized())
+		dirs.append(Vector3(sin(body.rotation.y), 0, cos(body.rotation.y)))
 		var hv := Vector3(velocity.x, 0, velocity.z)
-		var fwd := hv.normalized() if hv.length() > 0.5 else Vector3(sin(body.rotation.y), 0, cos(body.rotation.y))
-		if _try_parkour(fwd):
-			return
-		velocity.y = jump_v
+		if hv.length() > 0.5:
+			dirs.append(hv.normalized())
+		for fwd in dirs:
+			if _try_parkour(fwd):
+				return
+		velocity.y = jump_v * _cheat("jump_mult")
 
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	if vehicle != null or body.ragdolled:
 		return
 	if pk_t >= 0.0:
@@ -118,7 +150,7 @@ func _physics_process(dt: float) -> void:
 	if sprint and crouch:
 		crouch = false               # correr levanta
 	var walk_top := walk_speed * (1.95 if mag > 0.85 else 1.6)
-	var target_speed := lerpf(0.0, run_speed if sprint else walk_top, mag)
+	var target_speed := lerpf(0.0, (run_speed if sprint else walk_top) * _cheat("speed_mult"), mag)
 	if crouch:
 		target_speed = lerpf(0.0, walk_speed * 0.75, mag)
 	body.crouching = crouch and not swimming

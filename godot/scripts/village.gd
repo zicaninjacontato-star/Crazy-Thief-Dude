@@ -13,7 +13,8 @@ const W2 := preload("res://scripts/world2.gd")
 const MAIN_X := 210.0
 const RING := Rect2(120.0, -640.0, 160.0, 80.0)      # x 120..280, z −640..−560 (a leste fica a praia)
 const HILL := Vector2(85.0, -708.0)
-const LH_H := 24.0                                    # altura da galeria do farol
+const LH_H := 24.0
+const HOME_NEAR := Vector3(186.0, 0.0, -545.0)          # Lote 45: casa inicial do jogador (perto da ponte)                                    # altura da galeria do farol
 
 var c                     # city.gd
 var r := RandomNumberGenerator.new()
@@ -155,6 +156,11 @@ func build(city) -> Dictionary:
 	var lot := Rect2(171.0, -712.0, 34.0, 24.0)
 	occ.append(lot.grow(0.5))
 	_parking(lot)
+	# Lote 54: esconderijo da Gangue Verde na cidade velha (quarteirão x 120..165, z −680..−640;
+	# portão para a rua z = −640). Reservado antes dos barracos; sem sorteio próprio
+	var gden := Vector2(142.5, -660.0)
+	occ.append(Rect2(gden - Vector2(15.5, 15.5), Vector2(31.0, 31.0)))
+	c._gang_den(gden.x, gden.y, "g", 0.0, [Vector3(130, 0, -640), Vector3(155, 0, -640), Vector3(120, 0, -655), Vector3(120, 0, -670), Vector3(165, 0, -655), Vector3(165, 0, -672), Vector3(142, 0, -680), Vector3(100, 0, -640), Vector3(185, 0, -640)])
 	# ---- farol (reserva a casa do faroleiro)
 	_lighthouse(lh)
 	occ.append(Rect2(lh.x - 21.0, lh.z - 8.0, 12.0, 12.0))
@@ -177,7 +183,11 @@ func build(city) -> Dictionary:
 					if r.randf() < 0.1:
 						_empty_lot(base)
 					else:
-						_shack(base, w, d)
+						var dx := _shack(base, w, d)
+						# Lote 45: a casinha do jogador (novo jogo começa aqui) = o 1º barraco perto da
+						# entrada da vila; mobília sem sorteio (o mapa não muda)
+						if not info.has("home") and base.origin.distance_to(HOME_NEAR) < 26.0 and st[2] >= 7.0:
+							info["home"] = {"base": base, "w": w, "d": d, "dx": dx, "street": st}
 					t += w + r.randf_range(2.5, 4.5)
 				else:
 					t += 2.0
@@ -216,6 +226,8 @@ func build(city) -> Dictionary:
 	_pole_line(Vector3(MAIN_X + 4.8, 0, -520), Vector3(MAIN_X + 4.8, 0, -718), Vector3(0, 0, -1))
 	_pole_line(Vector3(60, 0, -530 - 4.6), Vector3(312, 0, -530 - 4.6), Vector3(1, 0, 0))
 	_pole_line(Vector3(60, 0, -640 + 5.0), Vector3(312, 0, -640 + 5.0), Vector3(1, 0, 0))
+	if info.has("home"):
+		_furnish_home(info.home)
 	# ---- pedestres: um laço por quarteirão (pela beira das ruas)
 	c.village_loops = []
 	for i in XS.size() - 1:
@@ -239,7 +251,7 @@ func _mat(col: Color, rough := 0.9) -> Material:
 
 ## barraco: paredes de tijolo (ou reboco desbotado com faixa), porta de madeira, janela com grade,
 ## telhado de zinco de uma água, caixa d'água azul, às vezes laje inacabada com ferros, varal, cadeira
-func _shack(base: Transform3D, w: float, d: float) -> void:
+func _shack(base: Transform3D, w: float, d: float) -> float:
 	var H := r.randf_range(2.6, 3.0)
 	var wc: Color = _wall_cols[r.randi() % _wall_cols.size()]
 	var bricky := r.randf() < 0.45
@@ -314,6 +326,42 @@ func _shack(base: Transform3D, w: float, d: float) -> void:
 		var wp: Vector3 = base * q
 		corners.append(Vector2(wp.x, wp.z))
 	c.map_houses.append(corners)
+	return dx
+
+## Lote 45: casa simples do jogador (barraco mobiliado): cama, mesinha, TV velha, geladeira, fogão,
+## caixa d'água e vaga na rua para o carro. Sem sorteio (não muda o mapa)
+func _furnish_home(h: Dictionary) -> void:
+	var base: Transform3D = h.base
+	var w: float = h.w
+	var d: float = h.d
+	var dx: float = h.dx
+	var zb: float = 0.3 + d - 0.2          # parede do fundo (interna)
+	var side: float = 1.0 if dx < 0.0 else -1.0       # lado oposto à porta
+	var bx: float = side * (w * 0.5 - 1.25)
+	# cama de solteiro encostada no fundo
+	c._lb(base, Vector3(1.0, 0.4, 2.0), Vector3(bx, 0.35, zb - 1.15), M.wood(), true)
+	c._lb(base, Vector3(0.95, 0.16, 1.95), Vector3(bx, 0.63, zb - 1.15), _mat(Color(0.85, 0.84, 0.8), 0.95), false)
+	c._lb(base, Vector3(0.96, 0.06, 1.25), Vector3(bx, 0.73, zb - 0.85), _mat(Color(0.25, 0.4, 0.65), 0.95), false)
+	c._lb(base, Vector3(0.7, 0.14, 0.4), Vector3(bx, 0.76, zb - 1.9), _mat(Color(0.95, 0.95, 0.92), 0.95), false)
+	# geladeira e fogão no outro canto do fundo
+	var kx: float = -side * (w * 0.5 - 0.55)
+	c._lb(base, Vector3(0.7, 1.7, 0.7), Vector3(kx, 0.95, zb - 0.45), _mat(Color(0.92, 0.92, 0.9), 0.4), true)
+	c._lb(base, Vector3(0.6, 0.85, 0.6), Vector3(kx + side * 0.75, 0.5, zb - 0.4), _mat(Color(0.85, 0.85, 0.82), 0.5), true)
+	c._lb(base, Vector3(0.62, 0.04, 0.62), Vector3(kx + side * 0.75, 0.95, zb - 0.4), _mat(Color(0.1, 0.1, 0.1), 0.5), false)
+	# mesinha com TV de tubo e cadeira de plástico
+	var tz: float = zb - 2.9
+	c._lb(base, Vector3(0.9, 0.7, 0.5), Vector3(kx + side * 0.2, 0.42, tz), M.wood(), true)
+	c._lb(base, Vector3(0.55, 0.45, 0.45), Vector3(kx + side * 0.2, 1.0, tz), _mat(Color(0.18, 0.18, 0.2), 0.6), false)
+	c._lb(base, Vector3(0.42, 0.32, 0.02), Vector3(kx + side * 0.2, 1.0, tz + side * 0.0 - 0.24), _mat(Color(0.05, 0.08, 0.1), 0.2), false)
+	c._chair(base * Vector3(kx + side * 1.2, 0, tz - 0.9), base.basis.get_euler().y + PI * 0.5 * side, Color(0.92, 0.92, 0.9))
+	# tapete
+	c._lb(base, Vector3(1.4, 0.02, 1.0), Vector3(0.0, 0.16, zb - 2.6), _mat(Color(0.6, 0.2, 0.18), 1.0), false)
+	var st: Array = h.street
+	var dirv: Vector3 = (st[1] - st[0]).normalized()
+	var car_p: Vector3 = base * Vector3(side * 1.2, 0.7, -3.6 - 1.5)
+	info["home_info"] = {"door": base * Vector3(dx, 0.3, -0.9), "bed": base * Vector3(bx - side * 0.8, 0.1, zb - 1.15),
+		"spawn": base * Vector3(dx, 0.3, 1.4), "sign": base * Vector3(dx + (1.0 if dx < 0.0 else -1.0) * 1.3, 2.4, 0.08),
+		"sign_yaw": base.basis.get_euler().y + PI, "garage": [[car_p, atan2(dirv.x, dirv.z)]]}
 
 func _empty_lot(base: Transform3D) -> void:
 	# terreno baldio: muro de bloco pela metade, entulho, mato

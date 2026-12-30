@@ -8,6 +8,7 @@ config/description="Fatia de teste: um bairro, personagem a pé, carro com físi
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
 config/icon="res://icon.svg"
+config/project_settings_override="user://renderer.cfg"
 
 [audio]
 
@@ -17,6 +18,7 @@ general/text_to_speech=true
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
+window/vsync/vsync_mode=0
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=4
@@ -32,6 +34,8 @@ common/max_physics_steps_per_frame=2
 3d/physics_engine="DEFAULT"
 
 [rendering]
+
+occlusion_culling/use_occlusion_culling=true
 
 renderer/rendering_method="mobile"
 renderer/rendering_method.mobile="mobile"

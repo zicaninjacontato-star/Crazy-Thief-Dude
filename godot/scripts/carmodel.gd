@@ -5,6 +5,7 @@ extends RefCounted
 ## Frente = +Z, chão em y = 0.
 
 const M := preload("res://scripts/mats.gd")
+const MCPU := preload("res://scripts/meshcpu.gd")
 
 const KINDS := {
 	"sedan": {"L": 4.65, "W": 1.82, "wb": 2.75, "wr": 0.33, "belt": 0.95,
@@ -93,14 +94,19 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	var d_zf := zc1 - 0.05
 	var d_zb: float = b_pillar if kind != "pickup" else zc0 + 0.1
 	var d_piv := Vector3(W * 0.5, 0.0, d_zf)
+	var dp_piv := Vector3(-W * 0.5, 0.0, d_zf)     # (Lote 63) porta do passageiro, espelhada
 	var t_piv := Vector3(0.0, _top(top, zc0 - 0.12), zc0 - 0.12)
 	var has_trunk: bool = kind in ["sedan", "sport", "police", "taxi", "super"] or (kind == "hatch")
 	var dst := {}
+	var dpst := {}
 	var tst := {}
 	for kst in [st_p, st_d, st_g, st_t]:
 		var sa := SurfaceTool.new()
 		sa.begin(Mesh.PRIMITIVE_TRIANGLES)
 		dst[kst] = sa
+		var sp := SurfaceTool.new()
+		sp.begin(Mesh.PRIMITIVE_TRIANGLES)
+		dpst[kst] = sp
 		var sb := SurfaceTool.new()
 		sb.begin(Mesh.PRIMITIVE_TRIANGLES)
 		tst[kst] = sb
@@ -118,6 +124,8 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	h_in.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var d_in := SurfaceTool.new()
 	d_in.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var dp_in := SurfaceTool.new()
+	dp_in.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var t_in := SurfaceTool.new()
 	t_in.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in NZ:
@@ -156,6 +164,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 				if j == 2 and absf(zc) > L * 0.5 - 0.45:
 					st = st_t
 				var in_door: bool = side > 0 and j >= 2 and j <= 7 and zc > d_zb and zc < d_zf
+				var in_pdoor: bool = side < 0 and j >= 2 and j <= 7 and zc > d_zb and zc < d_zf
 				var in_trunk: bool = has_trunk and j >= 8 and zc < zc0 - 0.12 and zc > -L * 0.5 + 0.12
 				var in_hood: bool = has_hood and j >= 7 and zc > h_z0 and zc < h_z1 and st != st_g
 				if in_hood:
@@ -171,6 +180,11 @@ static func build(kind: String, paint: Color) -> Dictionary:
 					_quad(dst[st], p00 - o, p10 - o, p11 - o, p01 - o)
 					if j <= 5:      # face interna só na chapa (abaixo do vidro): antes cobria a janela de preto
 						_quad(d_in, p00 - o + Vector3(-0.03, 0, 0), p01 - o + Vector3(-0.03, 0, 0), p11 - o + Vector3(-0.03, 0, 0), p10 - o + Vector3(-0.03, 0, 0))
+				elif in_pdoor:
+					var op := dp_piv
+					_quad(dpst[st], p00 - op, p01 - op, p11 - op, p10 - op)
+					if j <= 5:
+						_quad(dp_in, p00 - op + Vector3(0.03, 0, 0), p10 - op + Vector3(0.03, 0, 0), p11 - op + Vector3(0.03, 0, 0), p01 - op + Vector3(0.03, 0, 0))
 				elif in_trunk:
 					var o2 := t_piv
 					if side > 0:
@@ -223,6 +237,13 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	for kd in dst:
 		_add(door_node, dst[kd], mats[kd])
 	_add(door_node, d_in, inner_m)
+	var pdoor_node := Node3D.new()
+	pdoor_node.name = "porta_p"
+	pdoor_node.position = dp_piv
+	root.add_child(pdoor_node)
+	for kd in dpst:
+		_add(pdoor_node, dpst[kd], mats[kd])
+	_add(pdoor_node, dp_in, inner_m)
 	var trunk_node: Node3D = null
 	if has_trunk:
 		trunk_node = Node3D.new()
@@ -260,7 +281,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 		bst.begin(Mesh.PRIMITIVE_TRIANGLES)
 		_ell(bst, Vector3.ZERO, Vector3(W * 0.88, 0.2, 0.22), Color.WHITE)
 		var bmi := MeshInstance3D.new()
-		bmi.mesh = bst.commit()
+		bmi.mesh = MCPU.commit(bst)
 		bmi.material_override = paint_m
 		bmi.name = "pc_body"
 		bn.add_child(bmi)
@@ -308,12 +329,12 @@ static func build(kind: String, paint: Color) -> Dictionary:
 	var chrome := Color(0.78, 0.79, 0.8)
 	var pc: Color = Color(0.04, 0.04, 0.05) if police else paint
 	var za := _first_cabin_z(top, belt, true)
-	_details(det, lit, litf, mir, door_node, kind, L, W, wr, belt, top, wheel_z, zc0, zc1, d_zf, d_zb, d_piv, police, taxi)
+	_details(det, lit, litf, mir, door_node, pdoor_node, kind, L, W, wr, belt, top, wheel_z, zc0, zc1, d_zf, d_zb, d_piv, police, taxi)
 	# interior: bancos da frente logo atrás do volante (antes ficavam no meio da cabine: na van o
 	# motorista ia sentado lá atrás), banco traseiro só em cabine longa; altura pela linha de cintura
 	var seat_c := Color(0.09, 0.09, 0.1)
 	var seat_y := clampf(belt - 0.45, 0.36, 0.85)
-	var drv_z := maxf(zc1 - 1.15, zc0 + 0.5)
+	var drv_z := maxf(zc1 - 0.85, zc0 + 0.5)   # 1,15 deixava o motorista atrás da coluna B (parecia o banco de trás)
 	var z_lo := maxf(zc0 - 0.1, -L * 0.5 + 0.45)
 	var z_hi := zc1 + 0.12
 	var floor_y := minf(0.36, seat_y - 0.12)
@@ -399,7 +420,7 @@ static func build(kind: String, paint: Color) -> Dictionary:
 			n.material_override = vc_mat()
 			wheels.append({"node": n, "pos": Vector3((W * 0.5 - 0.15) * s, wr, wz), "front": wz > 0})
 	var seat_z := drv_z
-	var door := {"zf": d_zf, "zb": d_zb, "y0": 0.32, "y1": belt + 0.02, "x": W * 0.5, "node": door_node, "trunk": trunk_node, "trunk_z": zc0, "L": L, "hood": hood_node, "bumpers": bumpers, "hood_z": [h_z0, h_z1]}
+	var door := {"zf": d_zf, "zb": d_zb, "y0": 0.32, "y1": belt + 0.02, "x": W * 0.5, "node": door_node, "pnode": pdoor_node, "trunk": trunk_node, "trunk_z": zc0, "L": L, "hood": hood_node, "bumpers": bumpers, "hood_z": [h_z0, h_z1]}
 	return {"root": root, "wheels": wheels, "wr": wr, "seat": Vector3(0.38, seat_y, seat_z), "size": Vector3(W, roof_max, L), "door": door, "paint": paint, "floor": floor_y}
 
 static func _first_cabin_z(top: Array, belt: float, front: bool) -> float:
@@ -446,7 +467,7 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
 ## tampa: cada triângulo com a própria normal (sem suavizar com as laterais)
 static func _add_flat(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 	st.generate_normals()
-	var mesh := st.commit()
+	var mesh := MCPU.commit(st)
 	if mesh.get_surface_count() == 0:
 		return
 	var mi := MeshInstance3D.new()
@@ -458,7 +479,7 @@ static func _add_flat(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 static func _add(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 	st.index()
 	st.generate_normals()
-	var mesh := st.commit()
+	var mesh := MCPU.commit(st)
 	if mesh.get_surface_count() == 0:
 		return
 	var mi := MeshInstance3D.new()
@@ -487,7 +508,9 @@ static func vc_lit() -> StandardMaterial3D:
 	return _vl
 
 static func _prim(st: SurfaceTool, mesh: Mesh, xf: Transform3D, col: Color) -> void:
-	var arr: Array = mesh.get_mesh_arrays()
+	_prim_arr(st, MCPU.prim(mesh), xf, col)
+
+static func _prim_arr(st: SurfaceTool, arr: Array, xf: Transform3D, col: Color) -> void:
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -507,13 +530,11 @@ static func _ell(st: SurfaceTool, pos: Vector3, size: Vector3, col: Color) -> vo
 	_prim(st, _sph, Transform3D(Basis().scaled(size), pos), col)
 
 static func _box(st: SurfaceTool, size: Vector3, pos: Vector3, col: Color) -> void:
-	var b := BoxMesh.new()
-	b.size = size
-	_prim(st, b, Transform3D(Basis(), pos), col)
+	_prim_arr(st, MCPU.box(size), Transform3D(Basis(), pos), col)
 
 static func _commit(root: Node3D, st: SurfaceTool, mat: Material) -> void:
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
+	mi.mesh = MCPU.commit(st)
 	mi.material_override = mat
 	root.add_child(mi)
 
@@ -623,14 +644,14 @@ static func wheel_mesh(wr: float, s: float, style: Array) -> ArrayMesh:
 		var a := TAU * q / 5.0
 		_ell(st, Vector3(xo + s * 0.012, cos(a) * ri * 0.19, sin(a) * ri * 0.19), Vector3(0.018, 0.022, 0.022), Color(0.8, 0.8, 0.82))
 	_ell(st, Vector3(xo + s * 0.014, 0, 0), Vector3(0.012, ri * 0.16, ri * 0.16), Color(0.12, 0.12, 0.13))
-	var m := st.commit()
+	var m := MCPU.commit(st)
 	_wcache[key] = m
 	return m
 
 ## detalhes da lataria (1d): faróis com carcaça e luz diurna, grade com frisos, lanternas com seta e
 ## ré, retrovisores com espelho, maçanetas, frisos das janelas, soleiras, caixas de roda fechadas,
 ## limpadores e antena. Tudo em malhas que já existiam (det/lit/litf/mir) = sem draw call a mais.
-static func _details(det: SurfaceTool, lit: SurfaceTool, litf: SurfaceTool, mir: SurfaceTool, door_node: Node3D, kind: String, L: float, W: float, wr: float, belt: float, top: Array, wheel_z: Array, zc0: float, zc1: float, d_zf: float, d_zb: float, d_piv: Vector3, police: bool, taxi: bool) -> void:
+static func _details(det: SurfaceTool, lit: SurfaceTool, litf: SurfaceTool, mir: SurfaceTool, door_node: Node3D, pdoor_node: Node3D, kind: String, L: float, W: float, wr: float, belt: float, top: Array, wheel_z: Array, zc0: float, zc1: float, d_zf: float, d_zb: float, d_piv: Vector3, police: bool, taxi: bool) -> void:
 	var zf := L * 0.5
 	var yf: float = _top(top, zf - 0.15)
 	var hwf := W * 0.5 * 0.84
@@ -685,16 +706,12 @@ static func _details(det: SurfaceTool, lit: SurfaceTool, litf: SurfaceTool, mir:
 		# traseira alta (jipe/van/SUV): zc0 caía além da carroceria e o friso "saía" para trás como um fio
 		var z_a := maxf(zc0 + 0.05, -zf + 0.12)
 		var z_b := minf(zc1 - 0.05, zf - 0.12)
-		if s < 0.0:
-			_box(det, Vector3(0.03, 0.025, z_b - z_a), Vector3(x_bl, y_bl, (z_a + z_b) * 0.5), black)
-		else:
+		if true:      # (Lote 63) os dois lados têm porta recortada
 			if d_zb > z_a:
 				_box(det, Vector3(0.03, 0.025, d_zb - z_a), Vector3(x_bl, y_bl, (z_a + d_zb) * 0.5), black)
 			if z_b > d_zf:
 				_box(det, Vector3(0.03, 0.025, z_b - d_zf), Vector3(x_bl, y_bl, (d_zf + z_b) * 0.5), black)
-		# maçaneta traseira (a da porta do motorista vai na porta)
-		if s < 0.0:
-			_ell(det, Vector3((W * 0.5 - 0.005) * s, belt - 0.08, 0.25), Vector3(0.03, 0.03, 0.15), chrome)
+		# maçaneta traseira (as das portas da frente vão nas portas)
 		if d_zb - 0.75 > zc0 - 0.2:
 			_ell(det, Vector3((W * 0.5 - 0.005) * s, belt - 0.08, -0.75), Vector3(0.03, 0.03, 0.15), chrome)
 	# porta do motorista: friso e maçaneta presos na própria porta (abrem junto)
@@ -703,6 +720,12 @@ static func _details(det: SurfaceTool, lit: SurfaceTool, litf: SurfaceTool, mir:
 	_box(dd, Vector3(0.03, 0.025, d_zf - d_zb), Vector3(W * 0.5 * 0.94, belt + 0.015, (d_zf + d_zb) * 0.5) - d_piv, black)
 	_ell(dd, Vector3(W * 0.5 - 0.005, belt - 0.08, d_zb + 0.25) - d_piv, Vector3(0.03, 0.03, 0.15), chrome)
 	_commit(door_node, dd, vc_mat())
+	var dpp := Vector3(-W * 0.5, 0.0, d_zf)
+	var dq := SurfaceTool.new()
+	dq.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_box(dq, Vector3(0.03, 0.025, d_zf - d_zb), Vector3(-W * 0.5 * 0.94, belt + 0.015, (d_zf + d_zb) * 0.5) - dpp, black)
+	_ell(dq, Vector3(-(W * 0.5 - 0.005), belt - 0.08, d_zb + 0.25) - dpp, Vector3(0.03, 0.03, 0.15), chrome)
+	_commit(pdoor_node, dq, vc_mat())
 	# grade: moldura cromada, fundo preto e frisos horizontais
 	# entre os faróis, acima do para-choque
 	var gy := hy - 0.01

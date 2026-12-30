@@ -1,4 +1,6 @@
 extends CharacterBody3D
+static var prof_on := false
+static var prof_us := 0
 ## Tanque do exército (5 estrelas): segue as ruas até o jogador, gira a torre e dispara obuses
 ## que explodem no impacto. Aguenta muito (só cai com bazuca/granadas ou muito tiro de fuzil).
 
@@ -86,7 +88,16 @@ var _last_p := Vector3.ZERO
 var _stuck := 0
 var _rev_t := 0.0
 var _rev_side := 1.0
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _physics_process(dt: float) -> void:
+	if not prof_on:
+		_physics_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_physics_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _physics_process_body(dt: float) -> void:
 	_shell_tick(dt)
 	if dead or main == null:
 		return
@@ -162,7 +173,7 @@ func _physics_process(dt: float) -> void:
 	turret.rotation.y += clampf(atan2(lt.x, lt.z), -dt * 1.4, dt * 1.4)
 	barrel.rotation.x = clampf(-atan2(tgt.y + 1.0 - barrel.global_position.y, Vector2(tgt.x - barrel.global_position.x, tgt.z - barrel.global_position.z).length()), -0.35, 0.15)
 	_cool -= dt
-	if _cool <= 0.0 and d < 70.0 and absf(atan2(lt.x, lt.z)) < 0.12:
+	if _cool <= 0.0 and d < 70.0 and get_tree().current_scene.get("ai_ignore") != true and absf(atan2(lt.x, lt.z)) < 0.12:
 		_cool = rng.randf_range(3.5, 5.0)
 		_fire(tgt)
 

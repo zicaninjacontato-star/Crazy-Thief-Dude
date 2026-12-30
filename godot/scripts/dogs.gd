@@ -1,4 +1,6 @@
 extends Node3D
+static var prof_on := false
+static var prof_us := 0
 ## Cachorros da cidade: com dono (coleira presa na mão de um pedestre) e de rua (andam pelas calçadas,
 ## param para cheirar, sentam). Latem para o jogador que chega perto ou corre, fogem de tiros e
 ## explosões (com dono: a coleira solta e o cachorro vira de rua). Não são alvo (não levam dano).
@@ -158,7 +160,16 @@ func _free_leash(d: Dictionary) -> void:
 					d.idx = i
 
 var _fr := 0
+## Lote 49: tempo deste script por quadro (top 3 de CPU no contador; só mede com prof_on)
 func _process(dt: float) -> void:
+	if not prof_on:
+		_process_body(dt)
+		return
+	var _pt0 := Time.get_ticks_usec()
+	_process_body(dt)
+	prof_us += Time.get_ticks_usec() - _pt0
+
+func _process_body(dt: float) -> void:
 	if dogs.is_empty() or main == null or get_tree().paused:
 		return
 	var cam := get_viewport().get_camera_3d()
